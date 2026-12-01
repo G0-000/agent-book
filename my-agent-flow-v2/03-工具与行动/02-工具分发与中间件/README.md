@@ -1,7 +1,15 @@
 # 第 03.2 章　工具分发与中间件
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 中间件的进入与退出](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langchain/08_production_patterns.md)
+
+**知识点**　统一执行入口有机会在执行前校验，在执行后记录输出和错误。链上顺序决定某个拒绝是否能被审计。
+
+**动手观察**　运行执行器和中间件测试，画出检查、执行、审计顺序。再用 03 篇拒绝样例确认被拒绝动作的输出和日志。
+
 > 状态：✅ 正文按六节写完；`ToolExecutor` + `AuditMiddleware` + `PolicyMiddleware` 已接 `/api/chat`，7 个执行器/中间件用例通过。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)、[`h:persistence/audit_log.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/audit_log.py)、[`h:tools/tool_result_shaper.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_result_shaper.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

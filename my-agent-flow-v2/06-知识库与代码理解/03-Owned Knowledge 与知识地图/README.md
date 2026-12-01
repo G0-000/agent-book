@@ -1,40 +1,51 @@
 # 第 06.3 章　Owned Knowledge 与知识地图
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 06 篇　知识库与代码理解
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 知识库隔离与检索策略](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/04_retrieval_strategies.md)
+
+**知识点**　知识库可见性先限定候选来源，混合检索再组合稀疏、向量或图上的候选。最终回答可带引用用于复核。
+
+**动手观察**　先找 06 篇的无命中分支，再查原仓 Owned Knowledge 的可见性检查。记录同一查询用不同身份为什么可能返回不同候选。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Owned Knowledge 与知识地图。
+把自有文档的所有权、来源与图关系串进一次检索。
 
-**知识点如何体现**：所有权、来源、文档编解码、访问控制。
-
-**最小验收**：导入自有文档 → 回答带来源。
+- 库 ID 划定访问范围，文档 ID 区分同名来源，chunk ID 对应可引用片段。
+- 知识图谱的边与向量相似度各表达一种关系。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+原仓从 Owned Knowledge 路由进入 service，读 kb_visible_to_principal、上传和 ask/search。再从知识图库代码取一条三元组沿边追到展示数据。
 
-- 最小闭环：导入自有文档 → 回答带来源
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`create_base`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/knowledge_owned.py#L161)
+2. [`kb_visible_to_principal`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/service.py#L575)
+3. [`ask`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/service.py#L2250)
+4. [`h:knowledge/owned/kg.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/kg.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：版本、权限、知识冲突。
+## 3. 仿写与练习
+
+用仿写用例建立不同 owner scope 的库，在其中一库上传 Markdown 并写一条实体关系，记录库、文档、片段 ID。对照原仓 kb_visible_to_principal 的 principal 分支和 ask 的来源返回。
+
+仿写代码对照见 [`h:knowledge/owned/service.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/owned/service.py)、[`h:knowledge/owned/kg.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/owned/kg.py)、[`t:test_ch05_03_owned.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch05_03_owned.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch05_03_owned.py -q
+```
+
+能列出允许访问范围内的库，导入产生 chunks，关系图显示预期节点与边。产品验收再加未授权查询和含来源回答。
 
 ## 5. 完整化
 
-版本、权限、知识冲突。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓这组用例证明所有权过滤、切块与图存储。原仓的问答入口、知识地图与问答界面各有自己的契约。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

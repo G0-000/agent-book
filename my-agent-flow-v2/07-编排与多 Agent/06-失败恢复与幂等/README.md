@@ -1,40 +1,51 @@
 # 第 07.6 章　失败恢复与幂等
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 07 篇　编排与多 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 幂等键与失败恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
+
+**知识点**　幂等键识别同一个业务意图，运行次数和事件序号可以各有编号。恢复时先识别已完成步骤，再决定是否重跑失败步骤。
+
+**动手观察**　运行仿写幂等测试，列出第一次与重试请求的业务键；给 07 篇研究步骤加一次可控错误，观察下游没有执行。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：失败恢复与幂等。
+让同一任务的重复请求、失败重试与进程恢复可验证。
 
-**知识点如何体现**：重试、去重键、补偿。
-
-**最小验收**：重复请求只产生一次副作用。
+- 幂等键标识同一逻辑动作，租约处理执行权，epoch 区分新旧运行。
+- 恢复应按已持久化结果推进，外部副作用要有独立的去重证据。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+从 workflow_reconcile_runner 找恢复驱动，经 workflow_reconciler、runner_epoch 查看状态判定，再由 retry_wave 重新推进可运行节点。
 
-- 最小闭环：重复请求只产生一次副作用
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`h:collab/runner_epoch.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/runner_epoch.py)
+2. [`h:collab/workflow_reconciler.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_reconciler.py)
+3. [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
+4. [`g:workflow_reconcile_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/workflow_reconcile_runner.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：事务、死信、人工介入。
+## 3. 仿写与练习
+
+运行仿写的幂等和 Workflow 恢复用例，画出相同请求与显式重试各走哪条分支。设计一个失败点，发生于外部动作返回后、账本提交前。
+
+仿写代码对照见 [`h:session_execution/idempotency.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/session_execution/idempotency.py)、[`h:plans/workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/workflow.py)、[`t:test_ch07_05_idempotency.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_05_idempotency.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch07_05_idempotency.py -q
+```
+
+重复键复用结果，失败步骤可继续；额外的产品验收应能证明旧执行者不能覆盖新状态，并能检查外部动作是否重复。
 
 ## 5. 完整化
 
-事务、死信、人工介入。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写已有幂等与工作流组件用例。多进程、崩溃后补偿和真实外部动作的去重仍需集成验证。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

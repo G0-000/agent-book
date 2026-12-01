@@ -1,7 +1,15 @@
 # 第 01.5 章　工具调用循环
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Function Calling 与调用 ID](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/02_function_calling.md)
+
+**知识点**　工具 schema 描述模型可以提出什么请求。应用完成执行后把原调用 ID 带回，模型才能关联观察结果。
+
+**动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写仓的 ToolMessage 断言。
+
 > 状态：✅ 正文按六节写完；模型 ↔ 工具循环已接 `/api/chat`（统一走 `ToolExecutor` 中间件链），3 个循环用例通过。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

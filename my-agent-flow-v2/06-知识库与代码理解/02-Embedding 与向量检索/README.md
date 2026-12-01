@@ -1,40 +1,52 @@
 # 第 06.2 章　Embedding 与向量检索
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 06 篇　知识库与代码理解
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Embedding 和相似度](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/03_embeddings_vectordb.md)
+
+**知识点**　向量检索要让文档与查询使用一致的向量空间，候选再按相似度或过滤策略筛选；教学实验先用词重叠展示候选排序。
+
+**动手观察**　在 06 篇比较 tests 与 publishing 是否命中同段，再用仿写向量测试核对召回排序、缓存和维度校验的断言。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Embedding 与向量检索。
+把文档片段变成向量，并解释命中顺序和失败原因。
 
-**知识点如何体现**：向量化、相似度、索引、recall@k。
-
-**最小验收**：3 篇文档 → 查询 → top1。
+- Embedding 将查询和片段映射到同一向量空间。
+- 维度相同仍需用同一模型。
+- top-k 是返回窗口，recall@k 以已标注的相关项计算。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+原仓的 process_file 取数据集模型和维度，写 chunk，再写向量，最后标 ready。查询从知识库 service.search 沿向量存储读取命中。
 
-- 最小闭环：3 篇文档 → 查询 → top1
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`process_file`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/processor.py#L40)
+2. [`h:knowledge/embedding/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/embedding/registry.py)
+3. [`VectorStore`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/vector/sqlite_vec.py#L83)
+4. [`search`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/service.py#L534)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：混合检索、重排、索引更新。
+## 3. 仿写与练习
+
+先构造同维的三个小向量，观察查询的 top1。再读仿写的本地 embedding 和缓存测试，用不同维度写入并对照拒绝断言。读原仓的 processor 和 VectorStore，标出正文向量与摘要向量各自的来源。
+
+仿写代码对照见 [`h:knowledge/embedding/local_provider.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py)、[`h:knowledge/vector/sqlite_vec.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/vector/sqlite_vec.py)、[`t:test_ch05_02_vector.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch05_02_vector.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch05_02_vector.py -q
+```
+
+手工可预测的向量排第一，错维失败。准备三个有标准答案的查询，对每个记录期望片段，计算 recall@1 和 recall@3。
 
 ## 5. 完整化
 
-混合检索、重排、索引更新。每加一项都要有独立测试；没有测试的扩展不算完成。
+离线 provider 验证接口和确定性。真实 embedding 模型的语义召回、批量限流、重建与检索质量需要独立验证。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

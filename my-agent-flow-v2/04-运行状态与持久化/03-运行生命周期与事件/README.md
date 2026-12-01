@@ -1,7 +1,15 @@
 # 第 04.3 章　运行生命周期与事件
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 状态机和事件序号](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/05_observability.md)
+
+**知识点**　run_id 标识一次执行，序号标识执行中的位置。客户端重连时可以请求某个序号之后的内容。
+
+**动手观察**　跑 04 篇并将 after 改为 2，验证结果为空。再从原仓追停止请求如何把运行状态过渡到结束。
+
 > 状态：✅ 正文按六节写完；`RunRegistry`、`/api/chat/cancel`、SSE 事件与终态已接，4 个生命周期用例通过。
 > 所属：第 04 篇　运行状态与持久化
+
+本章 EvoFlow 源码阅读顺序为 [`h:session_execution/lifecycle.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/session_execution/lifecycle.py)、[`g:routers/runs.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/runs.py)、[`g:v4/durable_replay.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/v4/durable_replay.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

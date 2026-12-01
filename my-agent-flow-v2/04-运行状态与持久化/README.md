@@ -1,53 +1,51 @@
 # 第 04 篇　运行状态与持久化
 
-> 状态：✅ 正文完成；4 章全部写完并接到代码/测试。
+[上一篇](../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7/README.md)
 
-## 能力域
-
-本篇负责「运行状态与持久化」这一层能力。每章先跑独立最小闭环，篇末再串成本篇闭环。
+学习阶段为「逐个加功能」。将一轮 answer、done 放进 SQLite，用新对象从指定游标读出剩余事件。
 
 ## 篇级最小闭环
 
-中断后从 checkpoint 恢复，消息不丢不乱序
+### 让输出在重启后可回读
 
-## 章节
+run_id 定位运行，sequence 定位事件。事务提交一组终止事件，游标查询只取更大的序号。会话历史和图检查点有不同的查询目标。
 
-| 章 | 功能 | 知识点 | 最小闭环 | 状态 |
-|---|---|---|---|---|
-| [04.1](01-消息与会话持久化/README.md) | 消息与会话持久化 | 关系模型、追加写、会话索引、事务 | 写消息 → 重载 → 顺序一致 | ✅ 正文 |
-| [04.2](02-Checkpoint 与恢复/README.md) | Checkpoint 与恢复 | checkpoint 类型、状态快照、恢复语义 | 中断 → 存 checkpoint → 从下一节点恢复 | ✅ 正文 |
-| [04.3](03-运行生命周期与事件/README.md) | 运行生命周期与事件 | 状态机、取消、超时、清理 | start → cancel → 终态 | ✅ 正文 |
-| [04.4](04-分享、导出与一致性/README.md) | 分享、导出与一致性 | 分享 token、快照隔离、脱敏 | 只读分享；敏感字段不泄露 | ✅ 正文 |
+从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+
+```bash
+uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab04.py
+```
+
+<<< ../../public/my-agent-flow-v2/labs/lab04.py
+
+看到 `OK 04:` 即通过文件中的断言。依次把 after 改成 0、1、2，分别断言读到两条、一条和零条。再换一个 run_id 核对隔离。
+
+## 读 EvoFlow 源码
+
+- **消息与会话持久化**。[`g:routers/chat_sessions.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/chat_sessions.py) → [`h:persistence/chat_session_service.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/chat_session_service.py) → [`h:persistence/session_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/session_repositories.py)
+- **Checkpoint 与恢复**。[`h:agents/checkpointer/provider.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/provider.py) → [`h:agents/checkpointer/omit_transcript.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py) → [`h:agents/checkpointer/thread_state_reader.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/thread_state_reader.py)
+- **运行生命周期与事件**。[`h:session_execution/lifecycle.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/session_execution/lifecycle.py) → [`g:routers/runs.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/runs.py) → [`g:v4/durable_replay.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/v4/durable_replay.py)
+
+按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-- 代码仓：/Users/main/my-agent-flow/backend
-- 本地配置：backend/config.local.yaml（不入库，已被 .gitignore 忽略，fresh clone 必须按步骤 0 自行创建）
+在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
 
-步骤：
-0) 创建本地配置（config.local.yaml 不入库，fresh clone 必做）
-   cd /Users/main/my-agent-flow/backend
-   cp config.example.yaml config.local.yaml
-   打开 config.local.yaml，参考 config.example.yaml 中「离线开发替身
-   （stub）」注释段，把 models 条目切到 stub：vendor 改成 stub、use 改成
-   myagentflow.models.providers.stub:StubChatModel、model 改成 stub，
-   并让 primary_model 指向该条目；同时删掉该条目里 openai 专用的
-   base_url、api_key、request_timeout、max_retries 四个字段，并把
-   checkpointer 的 type 改成 memory（与注释段一致；fresh clone 里
-   backend/data/ 尚不存在）。
-1) 安装依赖并选择本地配置
-   cd /Users/main/my-agent-flow/backend
-   uv sync
-   export MYAGENTFLOW_CONFIG_PATH="$(pwd)/config.local.yaml"
-2) 运行本篇测试
-   uv run pytest -q tests/chapters/test_ch04_*.py
-3) 可选演示脚本（当脚本存在时）
-   uv run python scripts/ch04_checkpoint_demo.py
-   预期生成 tmp/ch04/resume.txt，首行以 "OK: " 开头。
+```bash
+uv run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch02_02_lifecycle.py tests/chapters/test_ch04_04_shares_api.py -q
+```
 
-常见问题：
-- 数据库路径：默认 sqlite 在 data/app/dev.sqlite，若删库请先创建父目录。
-- 无法联网：确认使用了 config.local.yaml（stub provider），本篇不依赖外网。
+这个实验验证已提交事件的重开与回放。实时写入、取消和图节点恢复由相应的原仓或仿写测试覆盖。
+
+## 章节
+
+| 章节 | 对应知识 |
+|---|---|
+| [04.1 消息与会话持久化](./01-%E6%B6%88%E6%81%AF%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%8C%81%E4%B9%85%E5%8C%96/README.md) | [agent_learning · 会话读写契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/02_api_service.md) |
+| [04.2 Checkpoint 与恢复](./02-Checkpoint%20%E4%B8%8E%E6%81%A2%E5%A4%8D/README.md) | [agent_learning · Checkpoint 与继续执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) |
+| [04.3 运行生命周期与事件](./03-%E8%BF%90%E8%A1%8C%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F%E4%B8%8E%E4%BA%8B%E4%BB%B6/README.md) | [agent_learning · 状态机和事件序号](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/05_observability.md) |
+| [04.4 分享、导出与一致性](./04-%E5%88%86%E4%BA%AB%E3%80%81%E5%AF%BC%E5%87%BA%E4%B8%8E%E4%B8%80%E8%87%B4%E6%80%A7/README.md) | [agent_learning · 分享读模型与撤销](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md) |
 
 ## v1 参考
 

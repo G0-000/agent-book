@@ -1,6 +1,12 @@
 # 第 04.1 章　消息与会话持久化
 
-> 状态：✅ 正文按六节写完；`/api/chat` 双写消息表与会话表，3 个仓储用例通过。**聊天仍不回读消息表**。
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 会话读写契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/02_api_service.md)
+
+**知识点**　用户看到的会话及聊天记录需要一个稳定查询入口。运行时状态可能由另一套持久化层负责。
+
+**动手观察**　用同一 session 读两轮会话，标记 transcript 行怎样记录用户和助手消息，再从原仓查这个 session 如何关联 thread。
+
+> 状态：✅ 正文按六节写完；`/api/chat` 双写消息表与会话表（3 个仓储用例），并已实现聊天回读：检查点非空优先、为空时从消息表回填（`tests/chapters/test_ch04_01_readback.py` 4 个用例）。
 > 所属：第 04 篇　运行状态与持久化
 
 ## 1. 功能与知识点
@@ -15,7 +21,7 @@
 4. **会话行**：`upsert_session_row` 维护标题与 `updated_at`；标题只在非空时更新。
 5. **清理**：`delete_messages_for_session` → 先删消息再删会话，返回删掉的行数。
 
-`/api/chat` 现在只写不读：历史仍由 checkpointer 提供。
+`/api/chat` 先读后写：入口先 `_history_from_table` 读消息表历史（读失败降级为空历史，只记日志），再写本轮消息；起点由 `_initial_state` 决定——检查点有消息以检查点为准，检查点为空用消息表回填。
 
 ### 知识点如何体现
 
@@ -34,13 +40,16 @@
 
 ```mermaid
 flowchart TD
-    A[/api/chat] --> B[upsert_session_row]
+    A[/api/chat] --> H[_history_from_table 读消息表历史]
+    H --> B[upsert_session_row]
     B --> C[append_message user]
     C --> D[图运行]
     D --> E[on_final append assistant]
     E --> F[list_messages 审计/导出]
     F --> G[delete_messages_for_session]
 ```
+
+回读结果交给 `_initial_state`：检查点非空以检查点为准；检查点为空才用消息表回填本轮起点。先读后写，否则刚写入的 user 消息会被当成「上一轮」重复送给模型。
 
 ### 2.1 入库
 
@@ -65,6 +74,7 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 ### 2.3 失败点
 
 - 内容为空：`_safe_append` 直接 return，不写空行。
+- 读历史失败：`_history_from_table` 抛错时按空历史继续，回答不被阻断（只记日志）。
 - 库被锁：`busy_timeout` 只对检查点库设置，应用库没有；高并发写会抛 `database is locked`。
 - 进程崩溃在写 user 后、写 assistant 前：消息表会出现「只有用户问题」的半轮记录，这是可接受的审计事实，不需要回滚。
 
@@ -75,8 +85,9 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 | 1 | `persistence/db.py` | 连接与锁 | `get_db`、`db_connection_lock` |
 | 2 | `persistence/chat_message_repositories.py` | 消息 CRUD | `append_message`、`list_messages` |
 | 3 | `persistence/session_repositories.py` | 会话行 | `upsert_session_row`、`delete_sessions_by_thread_id` |
-| 4 | `app/gateway/routers/chat.py` | 双写 | `_safe_append` |
+| 4 | `app/gateway/routers/chat.py` | 双写 + 回读 | `_safe_append`、`_history_from_table`、`_initial_state`、`_checkpoint_messages`、`_log_consistency` |
 | 5 | `tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
+| 6 | `tests/chapters/test_ch04_01_readback.py` | 聊天回读 + 会话/消息只读接口 | 4 个用例 |
 
 ### 3.1 为什么 `seq` 不交给应用计数器
 
@@ -87,11 +98,11 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 - 消息表做主：人读的事实源稳定，但要让图「重建状态」需要投影逻辑。
 - 检查点做主：图恢复开箱即用，但消息表可能缺行，导出/审计不完整。
 
-当前双写、检查点做主；谁做主的问题留到完整化里解决。
+当前双写：检查点非空以检查点为准；检查点为空时从消息表回填；两源不一致由 `_log_consistency` 只告警、不自动修复（修复策略留给 04.2）。
 
 ### 3.3 上游对照
 
-EvoFlow 还有：会话列表 API、消息分页、软删、按用户隔离、导出任务。本章只有仓储与双写。
+EvoFlow 还有：软删、按用户隔离、导出任务；会话列表与分页本章已补（`app/gateway/routers/sessions.py`）。
 
 ## 4. 测试
 
@@ -102,45 +113,51 @@ EvoFlow 还有：会话列表 API、消息分页、软删、按用户隔离、�
 | 正常 | `test_append_and_list` | seq 连续、会话独立、最近 N 条、计数 |
 | 边界 | `test_delete_messages_for_session` | 删除返回条数，重复删 0 |
 | 接线 | `test_session_row_lifecycle` | upsert 不覆盖标题、倒序、删除后查不到 |
+| 回读 | `test_chat_seeds_history_from_message_table` | 检查点为空时消息表回填，模型看到旧问题/旧回答，本轮 user 不重复 |
+| 回读 | `test_history_limit_from_config` | `chat.history_limit` 进配置，缺省按配置条数回读 |
+| 接线 | `test_consistency_mismatch_logs_but_does_not_block` | 两源不一致只告警，不阻断回答 |
+| 接线 | `test_sessions_and_message_pagination` | 会话列表、`before_seq` 分页游标、会话不存在 404 |
+
+仓储 3 例在 `tests/chapters/test_ch01_03_messages.py`；回读 4 例在 `tests/chapters/test_ch04_01_readback.py`（文件自述覆盖 04.1 / 01.2）。
 
 ### 4.2 运行
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py -q
+uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
-当前结果：`3 passed`。
+预期：`7 passed`（仓储 3 + 回读 4）。
 
 ## 5. 完整化
 
-1. **聊天回读**：进入 `/api/chat` 时先 `list_messages`，与检查点历史做一致性校验。
-2. **会话列表 API**：`GET /api/sessions` 走 `list_sessions_for_ui`；现在没有路由。
-3. **分页与游标**：`limit` 之外要有 `before_seq`，否则长会话只能拉最近 N 条。
+1. ~~聊天回读~~：已实现——`_history_from_table` 读表，`_initial_state` 检查点优先/空时回填，`_log_consistency` 只告警。
+2. ~~会话列表 API~~：已实现——`GET /api/sessions` 走 `list_sessions_for_ui`（`app/gateway/routers/sessions.py`）。
+3. ~~分页与游标~~：已实现——`before_seq` 游标 + `next_before_seq`（`list_session_messages`）。
 4. **写补偿**：`_safe_append` 失败入 outbox，后台重试；当前缺行只进日志。
 5. **应用库并发**：加 WAL 与 busy_timeout，或换连接池。
 6. **导出**：Markdown/JSON 导出 + 脱敏规则，04.4 会接分享。
 
-每项都要有独立测试；当前只完成双写。
+每项都要有独立测试；聊天回读、会话列表、分页已带测试完成，写补偿、并发、导出未做。
 
 ## 6. 边界与验收
 
 ### 本章不做什么
 
-- 不做聊天回读消息表，历史仍由检查点提供。
-- 不做会话列表路由、不做分页游标。
+- 回读只还原 user/assistant 正文，不还原 tool 消息；两源不一致只告警、不自动修复。
 - 不做写失败补偿，缺行只能查日志。
 - 不做按用户隔离；`thread_id` 由客户端提供。
+- 不做软删、不做导出任务（04.4 接分享）。
 
 ### 验收
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py -q
+uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
-预期：`3 passed`。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。
+预期：`7 passed`（仓储 3 + 回读 4）。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。
 
 ### 下一章依赖
 
-04.2 的检查点恢复要能回答「消息表与检查点谁缺了」；如果本章不做一致性校验，恢复后会出现「图记得、表里没有」的对话。
+04.2 的检查点恢复要能回答「消息表与检查点谁缺了」；本章只做不一致告警，自动修复仍归 04.2，否则恢复后仍会出现「图记得、表里没有」的对话。

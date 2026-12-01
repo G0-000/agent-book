@@ -1,40 +1,52 @@
 # 第 09.6 章　Trace、Eval 与成本
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 09 篇　产品化与治理
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 链路追踪、评估与成本](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/05_observability.md)
+
+**知识点**　结构化事件回答一次请求经过哪里，Eval 衡量结果或轨迹是否符合目标，成本记录模型及工具开销。
+
+**动手观察**　为一次仿写运行写下 run_id、一个质量断言和可取得的开销字段，再比较原仓录制器与计费用量表的职责。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Trace、Eval 与成本。
+把一次运行的 trace、用量与质量评估关联到可复查的记录。
 
-**知识点如何体现**：可观测性、span、评测集、成本/延迟。
-
-**最小验收**：一次运行生成 trace；3 条 eval。
+- Trace 串起一次运行，span 表示阶段。
+- 用量按模型与时间口径归集。
+- Eval 用固定输入和期望行为检查回归，成本与答案质量分别观察。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+读 recorder 到 Gateway 的 observability 入口和 usage_ledger，再到 eval_engine 查看评测执行和判分。
 
-- 最小闭环：一次运行生成 trace；3 条 eval
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`h:observability/recorder.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/observability/recorder.py)
+2. [`g:routers/observability.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/observability.py)
+3. [`h:persistence/usage_ledger.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/usage_ledger.py)
+4. [`h:eval/eval_engine.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/eval/eval_engine.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：回归、告警、成本预算。
+## 3. 仿写与练习
+
+用仿写 trace 记录一个示例阶段，再运行评测组件。编三条固定问题覆盖成功、边界和失败，每条保存期望及实际得分。
+
+仿写代码对照见 [`h:observability/trace.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/observability/trace.py)、[`h:eval/runner.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/eval/runner.py)、[`t:test_ch11_05_eval.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_05_eval.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch11_05_eval.py -q
+```
+
+可从一次运行找回相关观测，评测结果含可解释的通过条件，为成本声明保留用量单位和记录来源。
 
 ## 5. 完整化
 
-回归、告警、成本预算。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写有轻量 trace 与 eval 组件。真实用量费率、模型账单、多阶段观测与产品 dashboard 各需自己的证据。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

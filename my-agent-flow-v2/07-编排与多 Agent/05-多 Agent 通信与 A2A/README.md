@@ -1,40 +1,59 @@
 # 第 07.5 章　多 Agent 通信与 A2A
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 07 篇　编排与多 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md)
+
+**知识点**　Agent Card 描述对端能力，任务请求和回执需要可关联的 ID。分布式实现还要考虑重试和对端状态。
+
+**动手观察**　从原仓 A2A 路由追到编排者，画出发现、发起、回传三步，逐步记录使用的标识；用 07 篇结果映射作本地对照。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：多 Agent 通信与 A2A。
+比较跨进程 A2A、同系统伙伴协作和本地外部 Agent 适配。
 
-**知识点如何体现**：协议、能力卡、消息封装。
-
-**最小验收**：两个 Agent 交换任务。
+- A2A 的 Agent Card 告知对端能力，任务 ID 用于跟踪状态，流式订阅传递进展。
+- 适配器翻译输入与结果，权限由实际边界判定。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+先从 a2a 路由看 Agent Card、任务流入口，再看 orchestrator。对比 collab/peer 与 external_agents 注册表分别维护的数据和调用边界。
 
-- 最小闭环：两个 Agent 交换任务
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`g:routers/a2a.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/a2a.py)
+2. [`h:a2a/agent_card.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/a2a/agent_card.py)
+3. [`h:a2a/orchestrator.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/a2a/orchestrator.py)
+4. [`h:collab/peer/service.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/peer/service.py)
+5. [`h:external_agents/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/external_agents/registry.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：发现、鉴权、超时。
+## 3. 仿写与练习
+
+用仿写 adapter.to_request 构造一个虚构任务，再用 to_summary 格式化已知结果。画出隔两个进程后需要添加的发现、鉴权、状态查询和取消契约。
+
+仿写代码对照见 [`h:subagents/adapter.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/subagents/adapter.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run python - <<'PYTHON'
+from myagentflow.subagents.adapter import ExternalAgent, to_request, to_summary
+
+agent = ExternalAgent("reader", "http://localhost.invalid")
+assert to_request("读取资料") == {"task": "读取资料", "context": {}}
+assert "完成" in to_summary(agent, {"result": "资料已读"})
+assert "失败" in to_summary(agent, {"error": "示例失败"})
+PYTHON
+```
+
+练习使用合成响应。三个断言分别验证请求、成功摘要和失败摘要。协议练习另用本地替身对端观察任务 ID、终态与错误。
 
 ## 5. 完整化
 
-发现、鉴权、超时。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓当前的适配函数可用于练习结构翻译。A2A 传输、Agent Card 端点和跨进程通信有待实现与验收。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

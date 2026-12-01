@@ -1,7 +1,15 @@
 # 第 05.1 章　长期记忆写入：atom 与 namespace
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 长期条目与命名空间](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
+
+**知识点**　条目需要可定位的来源和作用域。工作区、身份与业务键组合后，同名偏好可在各自作用域单独保存。
+
+**动手观察**　在 05 篇给另一个工作区保存同名 key，保持用户一致，核对两个查询得到各自的值。
+
 > 状态：✅ 正文按六节写完；atom 写入、命名空间、subject 替换与噪声过滤已实现，9 个记忆用例通过。**未接聊天入口**。
 > 所属：第 05 篇　长期记忆与资产
+
+本章 EvoFlow 源码阅读顺序为 [`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/namespaces.py)、[`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/store.py)、[`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/document_codec.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

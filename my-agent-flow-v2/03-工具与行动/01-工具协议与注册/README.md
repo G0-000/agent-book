@@ -1,7 +1,15 @@
 # 第 03.1 章　工具协议与注册
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 可发现的工具契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/03_custom_tools.md)
+
+**知识点**　注册表把工具名称、参数规范和执行入口绑在一起。描述帮助模型选择，应用仍需校验参数。
+
+**动手观察**　对比同一个工具在注册表与模型请求里的名称和必填字段，跑 schema 相关测试并记下参数缺失落在哪层。
+
 > 状态：✅ 正文按六节写完；`ToolRegistry` 已接图（`bind_tools(schemas)`），echo/文件/命令工具共用同一张表。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`h:tools/minimal_schema.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/minimal_schema.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

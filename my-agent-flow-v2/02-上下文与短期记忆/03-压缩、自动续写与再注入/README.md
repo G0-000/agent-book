@@ -1,7 +1,15 @@
 # 第 02.3 章　压缩、自动续写与再注入
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 压缩与再注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/03_long_horizon.md)
+
+**知识点**　历史摘要是下一轮的输入材料，需要保留任务目标、约束和待办，并把它与当前请求组合起来。
+
+**动手观察**　跑压缩用例，记录触发前后消息数和保留的事实。加入一个未完成步骤，检查摘要中对它还有明确记录。
+
 > 状态：✅ 正文按六节写完；压缩与续写已接进 `build_graph`，摘要按轮再注入。
 > 所属：第 02 篇　上下文与短期记忆
+
+本章 EvoFlow 源码阅读顺序为 [`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/compaction_trigger.py)、[`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/context_compaction_core.py)、[`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

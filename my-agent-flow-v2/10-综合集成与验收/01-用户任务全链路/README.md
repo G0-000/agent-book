@@ -1,40 +1,50 @@
 # 第 10.1 章　用户任务全链路
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 10 篇　综合集成与验收
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 端到端任务的观测点](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/05_practice_production_agent.md)
+
+**知识点**　全链路练习需要有输入、可跟踪执行、交付物和失败回执。最终文本只是其中一项。
+
+**动手观察**　运行 10 篇，逐项写出访问校验、认领、检索、编排、持久化和回读的证据；再用仿写 HTTP 用例检查跨过入口之后的范围。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：用户任务全链路。
+用一条用户任务检验各能力接到了真实入口。
 
-**知识点如何体现**：端到端组合、故障传播。
-
-**最小验收**：网关 → Agent → 工具 → 记忆 → 回答。
+- 端到端证据来自同一个入口、执行标识和结果链。
+- 组件串联检查部件协作，入口测试检查实际装配。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+在 EvoFlow 先沿网关执行路径和 Agent 装配读取一轮，再读 cross_module_saga 了解跨模块场景如何搭测试。
 
-- 最小闭环：网关 → Agent → 工具 → 记忆 → 回答
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/langgraph_proxy.py)
+2. [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)
+3. [`h:eval/scenarios/cross_module_saga.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/eval/scenarios/cross_module_saga.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：多任务、并发、失败恢复。
+## 3. 仿写与练习
+
+用两节点任务约定依赖与授权，给模型替身一条工具请求，保存入口请求、运行 ID、同线程消息和结果。将取消、重连和失败复跑记录在同一张验证表。
+
+仿写代码对照见 [`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
+```
+
+现有 test_full_chain 串起图、消息表、记忆与 SSE 组件。完整验收还要从同一个 HTTP 请求观察工具调用、持久化和可读取的结果。
 
 ## 5. 完整化
 
-多任务、并发、失败恢复。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写已有组件串联和单独的 HTTP 流式用例。跨 IM、工作流、知识库、网页与桌面的一体化还需真实入口证据。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

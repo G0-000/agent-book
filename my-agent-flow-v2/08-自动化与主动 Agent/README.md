@@ -1,23 +1,52 @@
 # 第 08 篇　自动化与主动 Agent
 
-> 状态：📋 篇骨架；4 章。
+[上一篇](../07-%E7%BC%96%E6%8E%92%E4%B8%8E%E5%A4%9A%20Agent/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86/README.md)
 
-## 能力域
-
-本篇负责「自动化与主动 Agent」这一层能力。每章先跑独立最小闭环，篇末再串成本篇闭环。
+学习阶段为「多功能协作」。使用固定时间和 SQLite 唯一键，让两次认领同一任务和时段只成功一次。
 
 ## 篇级最小闭环
 
-定时触发 → 执行任务 → 通知送达
+### 让工作流按时段执行一次
+
+计划规则产生候选时刻。认领把时刻标准化后与任务组合成唯一键。执行结果和通知送达是两个后续状态。
+
+从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+
+```bash
+uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab08.py
+```
+
+<<< ../../public/my-agent-flow-v2/labs/lab08.py
+
+看到 `OK 08:` 即通过文件中的断言。保持 task 和时刻不变但切换时区显示，预期第二次认领为 False。把时间推迟一分钟应允许新的认领。
+
+## 读 EvoFlow 源码
+
+- **Automation 定义与执行**。[`automation_task_create`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/automation_scheduler.py#L357) → [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/automation_repositories.py) → [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/automation_runner.py)
+- **调度器与重启补偿**。[`automation_schedule_preview`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/automation_scheduler.py#L196) → [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/automation_runner.py) → [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/automation_repositories.py)
+- **Heartbeat 与主动任务**。[`ProactiveEngine`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/engine.py#L141) → [`h:proactive/schedule.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/schedule.py) → [`h:proactive/runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/runner.py)
+- **通知投递与任务管理**。[`h:proactive/push_policy.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/push_policy.py) → [`h:proactive/feishu_notify.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/feishu_notify.py) → [`g:channel_result_push.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/channel_result_push.py)
+
+按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
+
+## 运行与验收
+
+在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+
+```bash
+uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08_02_scheduler.py tests/chapters/test_ch08_03_heartbeat.py tests/chapters/test_ch08_04_notify.py -q
+```
+
+这个实验验证跨时区同一分钟、重复认领和重开数据库。Cron、重启补偿、心跳与通知由对应章节深入。
 
 ## 章节
 
-| 章 | 功能 | 知识点 | 最小闭环 | 状态 |
-|---|---|---|---|---|
-| [08.1](01-Automation 定义与执行/README.md) | Automation 定义与执行 | 触发-动作、执行历史 | 手动触发 → 执行动作 | 📋 设计卡 |
-| [08.2](02-调度器与重启补偿/README.md) | 调度器与重启补偿 | cron、持久化调度、漏跑补偿 | 设定时 → 重启 → 补跑 | 📋 设计卡 |
-| [08.3](03-Heartbeat 与主动任务/README.md) | Heartbeat 与主动任务 | 心跳、空闲检测、主动预算 | 一次 tick → 生成任务 | 📋 设计卡 |
-| [08.4](04-通知投递与任务管理/README.md) | 通知投递与任务管理 | 渠道、至少一次、去重、升级 | 通知 → 重试 → 只送达一次 | 📋 设计卡 |
+| 章节 | 对应知识 |
+|---|---|
+| [08.1 Automation 定义与执行](./01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md) | [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md) |
+| [08.2 调度器与重启补偿](./02-%E8%B0%83%E5%BA%A6%E5%99%A8%E4%B8%8E%E9%87%8D%E5%90%AF%E8%A1%A5%E5%81%BF/README.md) | [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
+| [08.3 Heartbeat 与主动任务](./03-Heartbeat%20%E4%B8%8E%E4%B8%BB%E5%8A%A8%E4%BB%BB%E5%8A%A1/README.md) | [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md) |
+| [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md) |
 
 ## v1 参考
 

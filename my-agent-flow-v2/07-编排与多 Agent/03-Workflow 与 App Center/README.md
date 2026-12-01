@@ -1,40 +1,51 @@
 # 第 07.3 章　Workflow 与 App Center
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 07 篇　编排与多 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 工作流 DAG 与发布](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/06_practice_workflow_agent.md)
+
+**知识点**　定义负责描述节点与依赖，运行负责解析输入、调度节点和保存结果。发布时可以先拒绝无效图。
+
+**动手观察**　将 07 篇中两个节点连成回路，验证无节点执行；用仿写 Workflow 测试追运行结果如何关联定义。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Workflow 与 App Center。
+把多节点流程定义为可验证、可恢复、可重跑的工作流。
 
-**知识点如何体现**：DAG、触发器、重试。
-
-**最小验收**：两节点 workflow 跑通。
+- 定义保存节点和依赖，发布校验环与参数引用，运行持有本次输入和节点状态。
+- 结果成为下游输入前必须完成或显式允许降级。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+从 apps 路由看定义入口，读 validate_app_definition；运行从 start 进入 advance_dag，终态经 continue_after_step 推进新一波可执行节点。
 
-- 最小闭环：两节点 workflow 跑通
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`g:routers/apps.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/apps.py)
+2. [`validate_app_definition`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_validator.py#L70)
+3. [`start`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
+4. [`continue_after_step`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L40)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：条件分支、人工节点、版本。
+## 3. 仿写与练习
+
+给仿写 Workflow 放两个步骤，让第一步第一次失败。按测试检查失败时的中间态，然后恢复。对照原仓发布定义时的节点校验、运行时的波次推进和表单参数引用。
+
+仿写代码对照见 [`h:plans/workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/workflow.py)、[`t:test_ch07_03_workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_03_workflow.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch07_03_workflow.py -q
+```
+
+失败后下游不执行，恢复后完成剩余步骤。再用原仓测试区分发布环拒绝、上游失败和下游接收参数。
 
 ## 5. 完整化
 
-条件分支、人工节点、版本。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓覆盖串行步骤的停止与恢复。画布发布、DAG 并行、审批、节点级状态和出参聚合在 EvoFlow 有各自入口。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

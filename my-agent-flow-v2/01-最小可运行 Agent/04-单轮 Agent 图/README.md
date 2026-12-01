@@ -1,7 +1,15 @@
 # 第 01.4 章　单轮 Agent 图
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 图与停止条件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/04_conditional_routing.md)
+
+**知识点**　节点处理状态，边决定下一步。条件边读取模型结果，就可以在「交付回答」和「执行工具」间切换。
+
+**动手观察**　从图的入口追模型节点和 END，运行图测试并说明是什么字段让调用停止。对照 01 篇试验的两条分支。
+
 > 状态：✅ 正文按六节写完；`build_graph()` 的 START → call_model → END 已接 HTTP，两轮历史由 checkpointer 累积。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)、[`h:agents/lead_agent/graph_cache.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/graph_cache.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

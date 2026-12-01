@@ -1,7 +1,15 @@
 # 第 01.1 章　配置与模型调用
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 模型请求和 Provider](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/04_api_basics.md)
+
+**知识点**　应用固定消息与回复契约，把供应商差异放进模型适配器。替身能够确定地返回固定结果，便于复现配置或路由错误。
+
+**动手观察**　从模型工厂追选用的模型名，运行配置测试并找出无效配置、默认选择和替身返回的断言。
+
 > 状态：✅ 正文按六节写完；配置解析、模型解析与工厂已接进 `/api/chat`，9 个配置测试通过（含 stub 工厂 3 个）。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`h:config/app_config.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/config/app_config.py)、[`h:config/models_yaml.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/config/models_yaml.py)、[`h:models/factory.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/models/factory.py)、[`h:models/resolver.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/models/resolver.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

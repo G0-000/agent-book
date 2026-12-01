@@ -1,7 +1,15 @@
 # 第 02.1 章　Context Window 与预算
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md)
+
+**知识点**　系统指令、用户输入、历史、tool schema 和工具结果都会占用模型输入空间。先给输出保留额度，再为可删部分分配预算。
+
+**动手观察**　把 02 篇里 limit 从 18 改成 17，验证最近一轮整体被裁掉；对照原仓的估算入口查工具定义在哪计入。
+
 > 状态：✅ 样板章（正文按六节写完；预算组件已通过 `ContextManager` 接进图，接线边界见 §6）。
 > 所属：第 02 篇　上下文与短期记忆
+
+本章 EvoFlow 源码阅读顺序为 [`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/model_request_token_estimate.py)、[`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/capability_token_estimate.py)、[`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/tool_tokens.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -173,39 +181,20 @@ def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_04_budget.py -q
+uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
 ```
 
-当前结果：`4 passed`。
+基线共 7 个用例。新增三项断言覆盖分层配额总量、旧工具结果裁剪和 `prepare` 的历史配额。
 
 ## 5. 完整化
 
-1. **接入模型循环（已做最小版）**：`ContextManager.prepare()` 每轮用 `estimate_tokens` 选 full/滑窗/摘要；超过阈值时按 `refill_target` 回填。剩余缺口是 system/工具 schema/历史的分层预算。
-2. **分层预算**：system prompt、工具定义、历史消息、工具结果各留配额；先保 system 与最近一轮，再压缩旧历史。
-3. **工具中间件**：在工具返回处统一走 `formatted_truncate_tool_output` 或 `maybe_persist`，避免每个工具自己截断。
-4. **上下文引用登记**：落盘信封登记到 `context_ref_lru`，让模型按需回读并淘汰旧引用；当前 `thread_id` 参数被 `del`，尚未实现。
-5. **成本估算**：记录估算 token、实际 usage、压缩次数；估算偏差持续超过 20% 时调整系数。
-6. **安全边界**：截断不能把 system prompt 或安全声明截掉；压缩摘要不得吞掉工具错误码。
+`context/budget.py` 的 `layered_quotas` 将阈值分给 system、工具 schema 和历史等组成部分。`ContextManager.prepare` 接收 `tool_tokens`，按历史配额选策略，并经 `prune_tool_results` 裁剪旧轮的工具结果，保留最近一组消息。对应的模型前装配在 `agents/lead_agent/graph.py`。
 
-每项都要有独立测试；接线测试和组件测试分开写。
+逐步补完整结果引用回读、统一工具输出落盘与预算观测。成本用模型实际 usage 计算，预算估算用于决策与告警。
 
 ## 6. 边界与验收
 
-### 本章不做什么
-
-- `context/budget.py` 已被 `context/short_term.py` 的 `ContextManager` 调用，并在 `build_graph` 每轮调模型前生效；但只做历史总预算，没有分层配额。
-- `maybe_persist` 当前没有被工具执行器引用；落盘是组件能力，不是端到端已生效。
-- 估算不是精确 tokenizer；它的目标是“宁可高估”，不能拿它做计费。
-- 本章不实现摘要压缩算法；只定义触发阈值与回填预算，摘要属于 02.3。
-
-### 验收
-
-```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_04_budget.py -q
-```
-
-预期：`4 passed`。失败时先看三处：`ABSOLUTE_CAP` 是否被改动、`max_tokens` 是否为 0、落盘目录 `MYAF_DATA_DIR/large_tool_results` 是否可写。
+先用覆盖矩阵中的中英文本和大工具结果跑基础用例，再用分层用例检查配额与最近一组消息。期望 7 项通过。失败时分别检查阈值、工具 schema 估算、历史预算以及落盘目录的写权限。落盘信封当前仅有组件用例。
 
 ### 下一章依赖
 

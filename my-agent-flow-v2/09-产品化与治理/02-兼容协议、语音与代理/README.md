@@ -1,40 +1,68 @@
 # 第 09.2 章　兼容协议、语音与代理
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 09 篇　产品化与治理
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 协议适配与语音管道](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/03_voice_interaction.md)
+
+**知识点**　兼容接口需要在外部字段和内部运行间做映射。语音输入还多出转写或合成，所以错误可能来自不同服务。
+
+**动手观察**　分别读正文列出的兼容聊天和语音入口，各记一组输入、输出及失败状态；用 09 篇 SSE 格式作文本响应对照。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：兼容协议、语音与代理。
+把模型兼容请求、工作流兼容端点和音频链路放进各自的协议边界。
 
-**知识点如何体现**：OpenAI 兼容、适配器、音频。
-
-**最小验收**：兼容请求 → 同一回答。
+- 兼容层翻译消息、模型标识、响应结构和错误。
+- ASR 将音频变文字，TTS 将文字变音频。
+- 流式语音与 SSE 文本需要独立验收。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+原仓对比分别挂载模型与应用的 OpenAI 兼容路由，再看 speech 的 ASR WebSocket 与 TTS 流入口，最后在 LangGraph 模块查看已运行任务的续接流。
 
-- 最小闭环：兼容请求 → 同一回答
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`g:routers/openai_compat_apps.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/openai_compat_apps.py)
+2. [`g:routers/openai_compat_models.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/openai_compat_models.py)
+3. [`g:routers/speech.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/speech.py)
+4. [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/langgraph_proxy.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：多协议、语音链路。
+## 3. 仿写与练习
+
+读仿写 completions 和主图调用，对照如何抽取最后一条用户消息和组装选择项。用本地替身列出正常 JSON、缺用户消息、流式请求和音频格式四项契约。
+
+仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/compat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/compat.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run python - <<'PYTHON'
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from app.gateway.routers.compat import router
+from myagentflow.models.providers.stub import StubChatModel
+
+app = FastAPI()
+app.include_router(router)
+with patch("myagentflow.models.factory.create_chat_model", return_value=StubChatModel()):
+    response = TestClient(app).post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "你好"}],
+    })
+assert response.status_code == 200
+assert response.json()["choices"][0]["message"]["content"] == "echo: 你好"
+PYTHON
+```
+
+断言验证 JSON 结构与模型回显。接下来查同一个路由收到 `stream=true` 时的代码路径，并把 ASR 与 TTS 各列为独立用例。
 
 ## 5. 完整化
 
-多协议、语音链路。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓已有最小非流式兼容路由，主 Gateway create_app 尚未挂载。上面的离线练习独立挂载路由并验证 JSON。主 Gateway 的装配、兼容流式和语音调用各有独立的验收入口。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

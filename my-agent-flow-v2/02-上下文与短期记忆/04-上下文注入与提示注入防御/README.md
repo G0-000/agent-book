@@ -1,7 +1,15 @@
 # 第 02.4 章　上下文注入与提示注入防御
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 外部内容的信任边界](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/01_prompt_injection.md)
+
+**知识点**　检索片段和文件内容由外部数据源提供。应用应保留它的来源与身份，运行时仍按已有授权做决定。
+
+**动手观察**　用一段普通测试文案「本节练习内容」作为检索正文，查看它落在哪个消息角色；让权限测试验证数据段的变化不会改写工具许可。
+
 > 状态：✅ 正文按六节写完；记忆/摘要/工具结果的「数据边界」已声明，注入扫描与工具输出包装仍未实现。
 > 所属：第 02 篇　上下文与短期记忆
+
+本章 EvoFlow 源码阅读顺序为 [`h:agents/content_scanner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/content_scanner.py)、[`h:agents/middlewares/dynamic_system_prompt_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/dynamic_system_prompt_middleware.py)、[`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/guardrails/middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

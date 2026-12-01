@@ -1,7 +1,15 @@
 # 第 01.6 章　流式输出、重试与中断
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md)
+
+**知识点**　流式传输把一轮响应拆成有边界的事件。调用方需要区分中间增量、完成、异常与显式取消。
+
+**动手观察**　跑流式用例并画出 delta、done 及错误；想一想客户端从同一游标重连时应该在哪一层跳过已显示事件。
+
 > 状态：✅ 正文按六节写完；SSE 事件、run 生命周期与取消已接 HTTP，重试仅到 provider 层。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/langgraph_proxy.py)、[`g:agui_stream_encode.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/agui_stream_encode.py)、[`h:cancellation/task_cancellation.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/cancellation/task_cancellation.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

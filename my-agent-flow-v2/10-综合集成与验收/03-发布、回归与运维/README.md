@@ -1,40 +1,58 @@
 # 第 10.3 章　发布、回归与运维
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 10 篇　综合集成与验收
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md)
+
+**知识点**　构建围绕可追溯版本、依赖和输出。回归报告把关键测试、版本来源与可回滚产物一起记录。
+
+**动手观察**　把本地构建作为演习，记录版本源、制品与校验和应在哪里产生；沿原仓发布说明对照 CI 与更新清单。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：发布、回归与运维。
+把代码回归、打包验证和运行期排查做成可复现的发布记录。
 
-**知识点如何体现**：CI、迁移、回滚、监控。
-
-**最小验收**：测试 + 构建 + 回滚演练。
+- 测试通过反映某一提交的覆盖。
+- 发版还要验证构建、包启动、数据兼容和回滚。
+- 运维需要保留版本、日志和错误阶段。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+从 EvoFlow RELEASE.md 查版本和构建入口，再读工作流、backend/packaging 和 docker；沿 09.6 连接用量、健康与诊断。
 
-- 最小闭环：测试 + 构建 + 回滚演练
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`RELEASE.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/RELEASE.md)
+2. [`.github/workflows`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/.github/workflows)
+3. [`backend/packaging`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/backend/packaging)
+4. [`docker`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/docker)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：灰度、备份、告警。
+| 环节 | 在源码里核对什么 |
+|---|---|
+| 版本来源 | 桌面版本号从 `evopanel/VERSION` 进入构建准备步骤。[VERSION](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/evopanel/VERSION) |
+| 安装包与校验 | Windows 工作流构建安装包，生成 SHA-256 并把制品上传到发行页。[构建与制品步骤](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/.github/workflows/release-windows-public.yml#L155-L196) |
+| 客户端更新 | 发布说明描述何时刷新更新清单以及客户端读取顺序。[发版说明](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/RELEASE.md) |
+
+## 3. 仿写与练习
+
+在临时环境先执行仿写回归，然后执行六个离线演示的测试入口。记录提交、依赖、命令、日志和退出码，另给安装包写一份启动和旧数据回读用例。
+
+仿写代码对照见 [`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+```
+
+离线测试通过可证明教学基线。发行验收还需要真实构建物的冷启动、升级和回滚结果。
 
 ## 5. 完整化
 
-灰度、备份、告警。每加一项都要有独立测试；没有测试的扩展不算完成。
+本课程复验仿写代码与演示。EvoFlow 的安装包、桌面自动更新和容器发布由其版本与打包流程追踪。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

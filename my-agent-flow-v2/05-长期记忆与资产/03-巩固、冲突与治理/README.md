@@ -1,7 +1,15 @@
 # 第 05.3 章　巩固、冲突与治理
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 巩固和事实冲突](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
+
+**知识点**　重复条目可以合并，冲突条目需要按来源、时间和领域规则裁决。确认过的用户偏好适合保留来源后再替换。
+
+**动手观察**　先写入 brief 再写入 detailed，检查 05 篇的来源也随值更新。再看原仓巩固输入怎样识别候选冲突。
+
 > 状态：✅ 正文按六节写完；同 subject 合并、相似合并、pin 保护与 supersede 已实现，6 个用例通过。**衰减/GC 未做**。
 > 所属：第 05 篇　长期记忆与资产
+
+本章 EvoFlow 源码阅读顺序为 [`h:memory/consolidate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/consolidate.py)、[`h:memory/episodes.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/episodes.py)、[`h:authz/runtime_identity.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/runtime_identity.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

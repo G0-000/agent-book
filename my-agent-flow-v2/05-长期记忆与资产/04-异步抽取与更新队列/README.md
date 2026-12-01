@@ -1,7 +1,15 @@
 # 第 05.4 章　异步抽取与更新队列
 
-> 状态：✅ 正文按六节写完；防抖队列 + 抽取 + 写回已实现，5 个用例通过。**未接后台 worker 与聊天入口**。
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 异步队列和重试](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
+
+**知识点**　请求结束后可把抽取交给后台；队列和 worker 决定如何隔离失败、重试和收尾。
+
+**动手观察**　运行 worker 用例并挑一个失败断言，画出入队、认领、处理、回写各步。标出哪一步失败后允许重试。
+
+> 状态：聊天成功结束后已接入队列，应用生命周期启动和停止后台 worker。
 > 所属：第 05 篇　长期记忆与资产
+
+本章 EvoFlow 源码阅读顺序为 [`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/queue.py)、[`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/updater.py)、[`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -116,40 +124,20 @@ EvoFlow 的 MemoryUpdater 链还包含：会话结束触发、抽取去重、冲
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch05_04_updater.py -q
+uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
-当前结果：`5 passed`。
+抽取、更新与 worker 测试合计 10 项。
 
 ## 5. 完整化
 
-1. **后台 worker**：定时 tick 或事件触发 `flush_queue`；现在只有测试手动调用。
-2. **持久化队列**：落 SQLite，重启续跑；支持多 worker 租约。
-3. **会话结束触发**：`/api/chat` 的 `on_final` 里入队，而不是每轮。
-4. **抽取去重**：同 subject 的多次抽取在写库前合并，避免巩固压力。
-5. **抽取模型隔离**：用小模型/独立额度，避免拖累主回答。
-6. **可观测**：队列长度、失败次数、平均延迟进指标。
-7. **隐私**：抽取内容含个人信息时按命名空间/租户隔离。
+`/api/chat` 成功收尾时将用户消息和回答交给 `enqueue_exchange`。应用 lifespan 启停 `MemoryWorker`，按配置 `memory.worker_interval` 轮询，默认 5 秒。队列在进程内合并同一 subject 的上下文，worker 提取到期项、写入 atom 并确认处理。
 
-每项都要有独立测试；当前只完成队列与抽取组件。
+持久化与跨进程认领、模型额度隔离和队列指标可以沿相同链路扩展。当前跨轮偏好的课堂用例使用替身和临时目录。
 
 ## 6. 边界与验收
 
-### 本章不做什么
-
-- 不启动后台线程/定时任务；`flush_queue` 只能被显式调用。
-- 队列不持久化，重启丢未处理项。
-- 不接聊天入口；没有任何自动入队点。
-- 不做抽取模型隔离与配额。
-
-### 验收
-
-```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch05_04_updater.py -q
-```
-
-预期：`5 passed`。失败时先查：`now` 是否传了同一个基准时间（`due_at` 是绝对时间）、namespace 是否为空（入队直接 ValueError）、模型返回是否被 ```json 围栏包住。
+运行 §4 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。进程重启后仍保留未处理队列的能力需要额外的持久化方案和测试。
 
 ### 下一章依赖
 

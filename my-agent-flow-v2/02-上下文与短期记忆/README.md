@@ -1,55 +1,51 @@
 # 第 02 篇　上下文与短期记忆
 
-> 状态：📋 篇骨架；4 章，其中 3 章已有正文，02.1–02.3 已接最小闭环。
+[上一篇](../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md)
 
-## 能力域
-
-本篇负责「上下文与短期记忆」这一层能力。每章先跑独立最小闭环，篇末再串成本篇闭环。
+学习阶段为「逐个加功能」。长对话里优先保留系统规则、本轮问题和最近完整一轮。
 
 ## 篇级最小闭环
 
-长对话在预算内继续，关键事实不丢
+### 给对话加上下文预算
 
-## 章节
+窗口上限约束实际能送给模型的内容，生产里通常按 token 估算并预留输出。练习按字符计费，便于手算，裁剪单位是一对完整历史消息。
 
-| 章 | 功能 | 知识点 | 最小闭环 | 状态 |
-|---|---|---|---|---|
-| [02.1](01-Context Window 与预算/README.md) | Context Window 与预算 | token 计量、预算分配、裁剪策略 | 超预算输入 → 裁剪 → prompt fits | ✅ 样板，已接 |
-| [02.2](02-短期记忆：全量、滑窗、摘要/README.md) | 短期记忆：全量、滑窗、摘要 | 三种策略的收益/代价、信息丢失边界 | 同一段对话跑三种策略，比较 token 与保留内容 | ✅ 正文，已接 |
-| [02.3](03-压缩、自动续写与再注入/README.md) | 压缩、自动续写与再注入 | 压缩边界、摘要保真、状态恢复 | 长 thread → 压缩 → 下一轮仍记得关键事实 | ✅ 正文，已接 |
-| [02.4](04-上下文注入与提示注入防御/README.md) | 上下文注入与提示注入防御 | 不可信数据、分隔符、指令层级、内容扫描 | 恶意记忆/工具输出被标记且不执行 | ✅ 正文 |
+从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+
+```bash
+uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab02.py
+```
+
+<<< ../../public/my-agent-flow-v2/labs/lab02.py
+
+看到 `OK 02:` 即通过文件中的断言。把 limit 从 18 改到 17，预期最近这对消息一起从保留列表消失。把 limit 改到 10 时应拒绝装配。
+
+## 读 EvoFlow 源码
+
+- **Context Window 与预算**。[`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/model_request_token_estimate.py) → [`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/capability_token_estimate.py) → [`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/tool_tokens.py)
+- **短期记忆：全量、滑窗、摘要**。[`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/working_memory.py) → [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77) → [`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/config/working_memory_config.py)
+- **压缩、自动续写与再注入**。[`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/compaction_trigger.py) → [`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/context_compaction_core.py) → [`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)
+
+按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-本篇可在本机离线跑通（使用 stub provider）。
+在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
 
-- 代码仓：/Users/main/my-agent-flow/backend
-- 本地配置：backend/config.local.yaml（不入库，已被 .gitignore 忽略，fresh clone 必须按步骤 0 自行创建）
+```bash
+uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py tests/chapters/test_ch02_02_short_term.py tests/chapters/test_ch02_03_compaction.py -q
+```
 
-步骤：
-0) 创建本地配置（config.local.yaml 不入库，fresh clone 必做）
-   cd /Users/main/my-agent-flow/backend
-   cp config.example.yaml config.local.yaml
-   打开 config.local.yaml，参考 config.example.yaml 中「离线开发替身
-   （stub）」注释段，把 models 条目切到 stub：vendor 改成 stub、use 改成
-   myagentflow.models.providers.stub:StubChatModel、model 改成 stub，
-   并让 primary_model 指向该条目；同时删掉该条目里 openai 专用的
-   base_url、api_key、request_timeout、max_retries 四个字段，并把
-   checkpointer 的 type 改成 memory（与注释段一致；fresh clone 里
-   backend/data/ 尚不存在）。
-1) 安装依赖并选择本地配置
-   cd /Users/main/my-agent-flow/backend
-   uv sync
-   export MYAGENTFLOW_CONFIG_PATH="$(pwd)/config.local.yaml"
-2) 运行本篇测试
-   uv run pytest -q tests/chapters/test_ch02_*.py
-3) 可选演示脚本（当脚本存在时）
-   uv run python scripts/ch02_context_demo.py
-   预期生成 tmp/ch02/summary.txt，首行以 "OK: " 开头。
+这个实验验证预算边界与轮次结构。实际 tokenizer、工具消息预算、摘要质量和注入规则分别在对应章节对照。
 
-常见问题：
-- ImportError：先执行 uv sync 再重试；确保在 backend 目录下运行。
-- 无法联网：确认使用了 config.local.yaml（stub provider），本篇不依赖外网。
+## 章节
+
+| 章节 | 对应知识 |
+|---|---|
+| [02.1 Context Window 与预算](./01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md) | [agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md) |
+| [02.2 短期记忆：全量、滑窗、摘要](./02-%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86%EF%BC%9A%E5%85%A8%E9%87%8F%E3%80%81%E6%BB%91%E7%AA%97%E3%80%81%E6%91%98%E8%A6%81/README.md) | [agent_learning · 滑窗与完整轮次](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/02_short_term_memory.md) |
+| [02.3 压缩、自动续写与再注入](./03-%E5%8E%8B%E7%BC%A9%E3%80%81%E8%87%AA%E5%8A%A8%E7%BB%AD%E5%86%99%E4%B8%8E%E5%86%8D%E6%B3%A8%E5%85%A5/README.md) | [agent_learning · 压缩与再注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/03_long_horizon.md) |
+| [02.4 上下文注入与提示注入防御](./04-%E4%B8%8A%E4%B8%8B%E6%96%87%E6%B3%A8%E5%85%A5%E4%B8%8E%E6%8F%90%E7%A4%BA%E6%B3%A8%E5%85%A5%E9%98%B2%E5%BE%A1/README.md) | [agent_learning · 外部内容的信任边界](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/01_prompt_injection.md) |
 
 ## v1 参考
 

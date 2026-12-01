@@ -1,40 +1,62 @@
 # 第 07.4 章　子代理、隔离与结果汇总
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 07 篇　编排与多 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 子代理输入与隔离](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/04_supervisor_vs_decentralized.md)
+
+**知识点**　委派者可以只把子任务需要的输入和工具交给子代理，汇总者把结果映射回原任务。
+
+**动手观察**　以 07 篇 research、draft 两步模拟职责边界，记录 draft 收到的依赖结果；再在原仓核对子代理工具范围与运行预算。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：子代理、隔离与结果汇总。
+追踪父任务如何选择子代理、约束其上下文并接收结果。
 
-**知识点如何体现**：委派、上下文隔离、结果契约。
-
-**最小验收**：父 → 子 → 摘要。
+- 注册表描述能力。
+- 委派输入要约束职责、文件范围和时间；汇总保留成功或失败和证据。
+- 运行隔离取决于实际执行器与权限装配。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+从 get_subagent_config 读类型解析，再看 executor 的执行分支、runtime_guard 与 detached_poll_scheduler 的后台处理。
 
-- 最小闭环：父 → 子 → 摘要
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/registry.py#L106)
+2. [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/executor.py)
+3. [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/runtime_guard.py)
+4. [`h:subagents/detached_poll_scheduler.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/detached_poll_scheduler.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：多级委派、失败传播、预算。
+## 3. 仿写与练习
+
+用仿写的 SubagentRegistry 取一个规格，再用 summarize 把成功结果和失败结果各整理一次。对照原仓的实际执行入口，列出父任务到子任务的参数以及终态回传数据。
+
+仿写代码对照见 [`h:subagents/registry.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/subagents/registry.py)、[`h:subagents/adapter.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/subagents/adapter.py)、[`h:subagents/summarize.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/subagents/summarize.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run python - <<'PYTHON'
+from myagentflow.subagents.registry import SubagentRegistry, SubagentSpec
+from myagentflow.subagents.summarize import summarize
+
+registry = SubagentRegistry()
+registry.register(SubagentSpec("reader", "读资料", ("read",), lambda: "已核对"))
+agent = registry.pick(["read"])
+assert agent is not None
+assert "已核对" in summarize(agent.name, agent.run(), evidence=["notes.md"])
+assert registry.pick(["unknown"]) is None
+PYTHON
+```
+
+断言通过后，分别确认标签命中、无匹配与带证据摘要三个行为。此处调用本地函数，进程隔离在原仓执行器验收。
 
 ## 5. 完整化
 
-多级委派、失败传播、预算。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓有独立的注册、适配与摘要函数。这里没有独立的子代理调度集成用例，运行与隔离的验收以原仓入口为准。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

@@ -1,7 +1,15 @@
 # 第 03.5 章　浏览器与 Computer-Use
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md)
+
+**知识点**　浏览器元素引用和桌面观察来自不同执行环境。动作回执用于确认页面或应用状态是否真的改变。
+
+**动手观察**　在章内替身用例记录观察、动作、结果的顺序，解释为何一次回执只证明当前那个动作完成。
+
 > 状态：✅ 正文按六节写完；CUA 会话层与 `/api/cua/*` 已实现并鉴权，4 个用例通过。**未接真实截图/点击驱动**。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`g:routers/browser_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/browser_bridge.py)、[`g:routers/browser_snapshots.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/browser_snapshots.py)、[`g:routers/cua_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/cua_bridge.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

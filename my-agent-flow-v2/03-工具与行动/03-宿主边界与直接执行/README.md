@@ -1,7 +1,15 @@
 # 第 03.3 章　宿主边界与直接执行
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md)
+
+**知识点**　工作区是资源作用域，工具开关是动作权限。文件解析后的真实位置与请求文本是两个检查对象。
+
+**动手观察**　在 03 篇把 allowlist 保持为 release，再尝试读取 draft；记录拒绝与文件缺失两种回执和审计状态。
+
 > 状态：✅ 正文按六节写完；路径守卫、桥接 token、同步命令与文件工具已接 `/api/chat`，9 个用例通过。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`h:sandbox/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/sandbox/tools.py)、[`h:sandbox/security.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/sandbox/security.py)、[`h:tools/arg_coerce.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/arg_coerce.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

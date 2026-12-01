@@ -1,7 +1,15 @@
 # 第 02.2 章　短期记忆：全量、滑窗、摘要
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 滑窗与完整轮次](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/02_short_term_memory.md)
+
+**知识点**　滑窗的裁剪单位需要与对话结构一致。切开用户与回答，或者工具请求与回执，会留下难以解释的孤立消息。
+
+**动手观察**　加一个更长的最近轮次，观察教学代码保留连续后缀的效果，再读原仓工作记忆怎样处理工具消息组。
+
 > 状态：✅ 正文按六节写完；代码已通过 `ContextManager` 接进 `build_graph` / `/api/chat`。
 > 所属：第 02 篇　上下文与短期记忆
+
+本章 EvoFlow 源码阅读顺序为 [`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/working_memory.py)、[`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77)、[`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/config/working_memory_config.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

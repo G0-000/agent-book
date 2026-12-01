@@ -1,7 +1,15 @@
 # 第 03.6 章　MCP、插件与 Skills
 
-> 状态：✅ 正文按六节写完；stdio MCP 客户端、`mcp/bridge.py`（MCP → ToolRegistry）、插件加载、技能注册已实现并有 6 个用例。**桥接需显式调用，聊天入口尚未默认装配 MCP**。
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md)
+
+**知识点**　MCP 提供工具发现与调用，Skill 把任务方法写成可加载的说明，插件负责可选能力的安装或组合。
+
+**动手观察**　在替身测试核对允许的服务与工具名，再追一次远端方法怎样映射为模型可见名称。用正文的 Skill 小节比对它的加载入口。
+
+> 状态：stdio MCP、技能与插件组件已有测试。聊天入口已按配置装配 MCP，策略层负责外部工具审批。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`h:mcp/config_io.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/config_io.py)、[`h:mcp/client.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/client.py)、[`h:mcp/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/tools.py)、[`g:routers/plugins.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/plugins.py)、[`g:routers/skills.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/skills.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -93,7 +101,7 @@ HTTP/SSE 传输要额外处理鉴权、重连、会话 id；stdio 把「协议�
 
 ### 3.2 取舍：自动注册 vs 显式桥接
 
-MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。它是显式函数而非自动装配：一个 MCP server 可能暴露 60 个工具，全量塞进上下文会挤爆预算；何时装配、给谁装配，留给入口按场景决定。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
+MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
 
 ### 3.3 上游对照
 
@@ -114,40 +122,22 @@ EvoFlow 的 MCP 层还做：HTTP/OAuth、重连、工具缓存、schema 转换�
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_06_mcp_skills.py -q
+uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
-当前结果：`4 passed`。
+组件用例与装配用例合计 11 项。
 
 ## 5. 完整化
 
-1. **MCP → ToolRegistry 桥接**：`list_tools()` 的 schema 转成 `ToolSpec`，按 server 前缀命名（`fs.read_file`）。
-2. **超时与重连**：`_request` 加读超时，进程退出后自动重启一次。
-3. **并发请求**：读线程 + id 匹配，支持同 server 多请求。
-4. **HTTP 传输**：SSE/Streamable HTTP + OAuth。
-5. **Skills 热插拔**：卸载、升级、依赖检查；现在只能安装一次。
-6. **权限分级**：MCP 工具默认按「外部不可信」处理，需显式 allow 才能执行写操作。
-7. **工具数量治理**：一个 server 工具过多时按相关性筛选，避免 schema 撑爆上下文。
+将 `mcp` 写入 `config.yaml` 根层，与 models、checkpointer 和 storage 同级。`mcp.servers` 每项包含 `name`、命令参数列表 `command` 和可选 `prefix`。默认前缀为 `mcp__<name>__`。`POST /api/chat` 装配服务器工具，列表为空时跳过。坏条目或单个 server 装配失败记录日志。
 
-每项都要有独立测试；当前只完成本地协议与生命周期。
+默认命名空间内的外部工具先进入审批。免审批名单由 `mcp.allow` 和运行时追加的 `MYAF_MCP_ALLOW` 取并集，匹配工具全名。保留默认命名空间可进入这条按 `mcp__` 匹配的策略。自定义前缀需另行验证是否满足所需审批策略。
+
+后续阅读 HTTP 传输、OAuth、超时重连、缓存及 Skills 生命周期时，对照原仓对应服务和测试入口。
 
 ## 6. 边界与验收
 
-### 本章不做什么
-
-- MCP 工具不进图；`/api/chat` 的工具表只有内置 echo/文件/命令。
-- 不做 HTTP/OAuth、不做重连、不做请求超时。
-- Skills 不做热插拔/升级/依赖安装。
-- 不校验插件代码安全性；「能 import」不等于「可信」。
-
-### 验收
-
-```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_06_mcp_skills.py -q
-```
-
-预期：`4 passed`。失败时先查：子进程是否用了当前解释器（`sys.executable`）、server 是否把日志写到 stdout、manifest 版本号是否带 `v` 前缀。
+执行 §4 命令，核对 stdio 回环、坏条目隔离、命名注册、空配置、默认审批和白名单。现有装配测试使用替身；远端 HTTP／OAuth、超时重连和热插拔需要专项验证。
 
 ### 下一章依赖
 

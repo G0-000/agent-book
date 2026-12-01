@@ -1,7 +1,15 @@
 # 第 05.5 章　产物、事项与反思
 
-> 状态：✅ 正文按六节写完；产物归一化、事项 CRUD、反射解析、事项 scope 可见性已实现，7 个用例通过。**身份系统未接，可见性只认显式传入的 scope**。
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 产物、待办和反思记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/04_reflection.md)
+
+**知识点**　文件引用用于交付，事项承载可追踪行动，反思记录提炼可复用经验，各自的更新时点和归属键都不同。
+
+**动手观察**　查仿写产物测试的去重键，记录重复提交是否增加产物；从原仓查事项与反思如何从一次运行关联出去。
+
+> 状态：工具产物已进入 ThreadState，事项按传入的 scope 过滤，反思支持解析。
 > 所属：第 05 篇　长期记忆与资产
+
+本章 EvoFlow 源码阅读顺序为 [`h:artifacts/chat_artifact.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/artifacts/chat_artifact.py)、[`merge_artifacts`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L36)、[`h:items/service.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/items/service.py)、[`h:reflection/resolvers.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/reflection/resolvers.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -115,40 +123,20 @@ EvoFlow 的资产层还包含：产物上传与预览、事项派发到子 Agent
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch04_03_assets.py -q
+uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
-当前结果：`7 passed`。
+资产组件和产物图节点测试合计 8 项。
 
 ## 5. 完整化
 
-1. **产物接聊天**：现在模型产出的文件不会自动登记；要在工具结果里解析并写 ThreadState。
-2. **事项派发**：事项 → 子任务 → 结果回写，形成闭环。
-3. **可见性/权限**：已做 scope 白名单（`owner_scope_id ∈ {personal_scope, org_scope}`，admin 不过滤，无 scope 返回空）；接入身份后把 `principal` 换成真实账号并补审计。
-4. **反思应用**：解析出的类目前只用于扩展点；没有「反思结论自动改进下次执行」。
-5. **存储升级**：JSON → SQLite，支持事务与并发。
-6. **产物预览**：图片/HTML 的安全渲染与白名单。
-7. **脱敏**：产物内容里的密钥/路径在上传/分享前打码。
+工具节点在得到结果后调用 `artifacts/collect.py`，按契约收集写文件与结构化 URL 产物并合入 ThreadState。`GET /api/sessions/{id}/artifacts` 可从线程状态读出登记项。先验证一条真实工具结果，再检查图状态和会话读取。
 
-每项都要有独立测试；当前只完成组件级 CRUD。
+事项 CRUD 用显式传入的作用域过滤。真实账号身份、组织派发、事务写入与结果回写等能力，分别沿 07.2 与 09.4 的入口验收。反思解析的输出可以用来设计后续应用测试。
 
 ## 6. 边界与验收
 
-### 本章不做什么
-
-- 产物不接聊天，模型产出的文件不会自动登记。
-- 事项不做派发与回写，只是待办清单。
-- 可见性只认调用方显式传入的 scope，不解析 JWT/principal；跨组织隔离要等身份系统。
-- 反思只做解析，不做自动应用。
-
-### 验收
-
-```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch04_03_assets.py -q
-```
-
-预期：`6 passed`。失败时先查：`MYAF_DATA_DIR` 是否隔离、事项状态是否写成中文（枚举只认英文小写）、artifact 的 `path` 是否带反斜杠（会被归一成 `/`）。
+运行 §4 命令，确认同一产物按约定 ID 合并、工具产物进入图状态、无关 scope 看不到事项。失败时先查数据目录隔离、工具结果形状和事项状态枚举。产物预览、反思自动应用以及身份集成需各自单独验证。
 
 ### 下一章依赖
 

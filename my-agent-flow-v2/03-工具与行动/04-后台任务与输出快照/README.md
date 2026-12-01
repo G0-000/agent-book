@@ -1,7 +1,15 @@
 # 第 03.4 章　后台任务与输出快照
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 后台状态与输出引用](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
+
+**知识点**　任务 ID 回答「运行在哪」，输出引用回答「去哪读结果」。把长输出保存为可回读的产物，模型只需要有限摘要。
+
+**动手观察**　读后台状态接口与长结果存储入口，画出启动、进度、完成三个事件。用测试输出里已存在的任务 ID 或快照验证你画的路径。
+
 > 状态：✅ 正文按六节写完；`start_background_command` / `get_background_output` / `stop_background_command` 已接工具表，6 个用例通过。
 > 所属：第 03 篇　工具与行动
+
+本章 EvoFlow 源码阅读顺序为 [`g:routers/background_bash.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/background_bash.py)、[`h:tools/large_result_store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/large_result_store.py)、[`h:tools/tool_output_truncation.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_output_truncation.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

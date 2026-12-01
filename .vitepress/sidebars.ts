@@ -232,21 +232,25 @@ export const myAgentFlowSidebar: DefaultTheme.SidebarItem[] = [
 // my-agent-flow-v2：按功能主线重排的独立项目，不挂在 v1 目录下。
 const myAgentFlowV2Root = fileURLToPath(new URL('../my-agent-flow-v2', import.meta.url))
 
+const myAgentFlowV2Parts = docCodeTree(
+  myAgentFlowV2Root,
+  '/my-agent-flow-v2',
+  numericPrefixSort,
+).filter((item) => /^\d{2}-/.test(item.text) && item.text !== '00-总览')
+
 export const myAgentFlowV2Sidebar: DefaultTheme.SidebarItem[] = [
   {
     text: 'my-agent-flow-v2',
     items: [
-      { text: '学习版首页', link: '/my-agent-flow-v2/README' },
+      { text: '学习路线', link: '/my-agent-flow-v2/README' },
       { text: '十一篇总览', link: '/my-agent-flow-v2/00-总览' },
+      { text: '源码、功能与知识索引', link: '/my-agent-flow-v2/EvoFlow-源码与功能索引' },
     ],
   },
-  {
-    text: '正文（11 篇 / 53 章）',
-    collapsed: false,
-    items: docCodeTree(myAgentFlowV2Root, '/my-agent-flow-v2', numericPrefixSort).filter(
-      (item) => item.text !== 'README' && item.text !== 'index',
-    ),
-  },
+  { text: '最小闭环', items: myAgentFlowV2Parts.slice(0, 2) },
+  { text: '逐个加功能', items: myAgentFlowV2Parts.slice(2, 7) },
+  { text: '多功能协作', items: myAgentFlowV2Parts.slice(7, 9) },
+  { text: '接成产品', items: myAgentFlowV2Parts.slice(9) },
 ]
 
 export const agentFlowSidebar: DefaultTheme.SidebarItem[] = [

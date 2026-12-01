@@ -1,40 +1,53 @@
 # 第 00.1 章　Agent 能力栈与 EvoFlow 功能地图
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 00 篇　导论与方法
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 模型与 Harness](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_harness/01_what_is_harness.md)
+
+**知识点**　模型根据输入给出结果，Harness 决定给它哪些消息、何时调用工具、何时结束，以及如何把结果交还调用方。
+
+**动手观察**　运行 00 篇实验后换一条用户消息，把输入、模型边界、输出三处圈出来，再查原仓的 Gateway 入口和图配置分别属于哪一层。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Agent 能力栈与 EvoFlow 功能地图。
+读完能从一次回答定位 HTTP、Agent 图、模型和流式输出的边界。
 
-**知识点如何体现**：Agent = 模型 + 上下文 + 工具 + 状态 + 循环；能力分层。
-
-**最小验收**：跑一次 `/chat`，标出入口、图、模型、出口。
+- 模型把消息变成回答或工具请求。
+- 图决定下一步和停止条件。
+- 线程保存跨轮次状态，运行则对应其中一次执行。
+- SSE 将执行过程投影给客户端。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+仿写仓的 `POST /api/chat` 校验 `ChatIn`、构造本轮输入、调用 Agent 图，再封装 SSE。EvoFlow 从 Gateway 路由装配查到 LangGraph 挂载，由 `backend/langgraph.json` 将 `lead_agent` 指向 `make_lead_agent`。
 
-- 最小闭环：跑一次 `/chat`，标出入口、图、模型、出口
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`create_app`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/app.py#L343)
+2. [`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/router_registry.py)
+3. [`backend/langgraph.json`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/langgraph.json)
+4. [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：补全网关、渠道、前端入口。
+## 3. 仿写与练习
+
+读 chat 的入参和 StreamingResponse，记下 thread_id 和用户文本分别去哪。再到 graph.py 找模型节点，最后对照测试中的 HTTP 请求和事件断言。
+
+仿写代码对照见 [`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
+```
+
+画出 HTTP → 状态 → 图 → 模型 → SSE，给每条边标数据名。运行 HTTP 用例并在输出里找到结束事件。
 
 ## 5. 完整化
 
-补全网关、渠道、前端入口。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写仓用单路由展示最小链路。EvoFlow 的运行代理、会话管理和 v4 投影在 04、09 篇继续展开。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

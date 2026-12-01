@@ -1,7 +1,15 @@
 # 第 01.2 章　消息、会话与 ThreadState
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 消息角色与状态合并](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/02_core_concepts.md)
+
+**知识点**　角色描述消息的语义，线程键决定状态的归属，Reducer 决定新消息如何合并。
+
+**动手观察**　用两个独立 thread 运行同一句问题，在测试里找出两组状态键。检查同线程合并后消息顺序是否仍正确。
+
 > 状态：✅ 正文按六节写完；消息/会话仓储已接进 `/api/chat`（写 user/assistant + upsert 会话），回读消息表仍缺。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77)、[`h:persistence/chat_message_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/chat_message_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 

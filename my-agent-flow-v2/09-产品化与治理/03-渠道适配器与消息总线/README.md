@@ -1,7 +1,15 @@
 # 第 09.3 章　渠道适配器与消息总线
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 渠道适配和消息总线](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
+
+**知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。重复消息要在正确作用域内去重。
+
+**动手观察**　在渠道测试跟踪一条归一化消息，看来源 ID 如何影响回发；再从原仓查渠道监听、消息总线和返回路径。
+
 > 状态：✅ 正文；飞书渠道最小闭环已实现（Webhook 入站 → 总线 → 同一套 Agent 图 → 飞书发回），7 个用例通过。**未用真实飞书凭证联调**，未做加密事件、卡片、文件与多平台。
 > 所属：第 09 篇　产品化与治理
+
+本章 EvoFlow 源码阅读顺序为 [`c:base.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/channels/base.py)、[`c:service.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/channels/service.py)、[`c:message_bus.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/channels/message_bus.py)、[`c:feishu.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/channels/feishu.py)、[`c:manager.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/channels/manager.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -148,7 +156,7 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 # 7 passed
 ```
 
-全量回归：`uv run pytest -q` → **157 passed**；`uv run ruff check .` → All checks passed。
+全量回归：`uv run pytest -q` → **191 passed**；`uv run ruff check .` → All checks passed。
 
 ## 5. 完整化
 
@@ -170,7 +178,7 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
-uv run pytest -q                                            # 157 passed
+uv run pytest -q                                            # 191 passed
 ```
 
 **常见失败定位**：

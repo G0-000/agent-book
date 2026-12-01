@@ -1,40 +1,50 @@
 # 第 10.2 章　复刻对照与差异台账
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 10 篇　综合集成与验收
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md)
+
+**知识点**　按调用轨迹列出已实证的步骤和缺口，下次实现时才能针对未覆盖行为写回归用例。
+
+**动手观察**　用相同查询为三种实现各记一行：教学练习、仿写仓、EvoFlow。标记各自证据属于组件，还是一次真实入口任务。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：复刻对照与差异台账。
+把教材章节、参考源码和仿写覆盖逐项对照到可复核证据。
 
-**知识点如何体现**：parity matrix、证据、省略项。
-
-**最小验收**：10 行对照表。
+- 目录映射证明可定位代码，行为覆盖由用例证明。
+- 应分别记录源码基线、对照入口、实现边界和验收结果。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+先用功能索引按能力查章节，再对照 EvoFlow repo map 和产品总览，最后沿评测 case_spec 对齐每条验证记录的输入与输出。
 
-- 最小闭环：10 行对照表
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/docs/contribute/repo-map.md)
+2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/docs/user/getting-started/product-overview.md)
+3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/eval/case_spec.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：全量矩阵、自动核对。
+## 3. 仿写与练习
+
+选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
+
+仿写代码对照见 [`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+```
+
+三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。
 
 ## 5. 完整化
 
-全量矩阵、自动核对。每加一项都要有独立测试；没有测试的扩展不算完成。
+全项目功能索引按产品面和源码目录盘点。单个能力完成度随入口、授权、持久化和失败用例分别记录。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

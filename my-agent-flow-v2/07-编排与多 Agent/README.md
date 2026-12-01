@@ -1,25 +1,54 @@
 # 第 07 篇　编排与多 Agent
 
-> 状态：📋 篇骨架；6 章。
+[上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
 
-## 能力域
-
-本篇负责「编排与多 Agent」这一层能力。每章先跑独立最小闭环，篇末再串成本篇闭环。
+学习阶段为「多功能协作」。拆成 research 与 draft 两个节点，草稿只能收到显式依赖的结果。
 
 ## 篇级最小闭环
 
-父 Agent 拆任务 → 子 Agent 执行 → 结果汇总
+### 把检索和写作编进一个工作流
+
+DAG 的边同时表达顺序和数据依赖。先验图再执行，可以在发生副作用前发现循环或不存在的父节点。
+
+从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+
+```bash
+uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab07.py
+```
+
+<<< ../../public/my-agent-flow-v2/labs/lab07.py
+
+看到 `OK 07:` 即通过文件中的断言。调换字典里的节点声明顺序，结果应一致。把 research 改成依赖 draft，预期 CycleError。用缺失节点名检验依赖校验。
+
+## 读 EvoFlow 源码
+
+- **Plan 解析与目标图**。[`g:routers/plans.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/plans.py) → [`load_bound_main_task_plan`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/plan_on_task.py#L15) → [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
+- **Workflow 与 App Center**。[`g:routers/apps.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/apps.py) → [`validate_app_definition`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_validator.py#L70) → [`start`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
+- **子代理、隔离与结果汇总**。[`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/registry.py#L106) → [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/executor.py) → [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/runtime_guard.py)
+- **失败恢复与幂等**。[`h:collab/runner_epoch.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/runner_epoch.py) → [`h:collab/workflow_reconciler.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_reconciler.py) → [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
+
+按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
+
+## 运行与验收
+
+在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+
+```bash
+uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
+```
+
+这个实验验证两个本地节点的次序、数据传递和非法图处理。子代理隔离、跨服务 A2A、失败补偿需要各自的入口证据。
 
 ## 章节
 
-| 章 | 功能 | 知识点 | 最小闭环 | 状态 |
-|---|---|---|---|---|
-| [07.1](01-Plan 解析与目标图/README.md) | Plan 解析与目标图 | 目标分解、plan schema、校验 | 解析 plan → 执行两步 | 📋 设计卡 |
-| [07.2](02-协作账本与任务中心/README.md) | 协作账本与任务中心 | 共享状态、任务归属、幂等 | 创建任务 → 认领 → 完成 | 📋 设计卡 |
-| [07.3](03-Workflow 与 App Center/README.md) | Workflow 与 App Center | DAG、触发器、重试 | 两节点 workflow 跑通 | 📋 设计卡 |
-| [07.4](04-子代理、隔离与结果汇总/README.md) | 子代理、隔离与结果汇总 | 委派、上下文隔离、结果契约 | 父 → 子 → 摘要 | 📋 设计卡 |
-| [07.5](05-多 Agent 通信与 A2A/README.md) | 多 Agent 通信与 A2A | 协议、能力卡、消息封装 | 两个 Agent 交换任务 | 📋 设计卡 |
-| [07.6](06-失败恢复与幂等/README.md) | 失败恢复与幂等 | 重试、去重键、补偿 | 重复请求只产生一次副作用 | 📋 设计卡 |
+| 章节 | 对应知识 |
+|---|---|
+| [07.1 Plan 解析与目标图](./01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md) | [agent_learning · 计划与执行状态](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/07_plan_and_execute.md) |
+| [07.2 协作账本与任务中心](./02-%E5%8D%8F%E4%BD%9C%E8%B4%A6%E6%9C%AC%E4%B8%8E%E4%BB%BB%E5%8A%A1%E4%B8%AD%E5%BF%83/README.md) | [agent_learning · 责任人与协作账本](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/03_role_assignment.md) |
+| [07.3 Workflow 与 App Center](./03-Workflow%20%E4%B8%8E%20App%20Center/README.md) | [agent_learning · 工作流 DAG 与发布](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/06_practice_workflow_agent.md) |
+| [07.4 子代理、隔离与结果汇总](./04-%E5%AD%90%E4%BB%A3%E7%90%86%E3%80%81%E9%9A%94%E7%A6%BB%E4%B8%8E%E7%BB%93%E6%9E%9C%E6%B1%87%E6%80%BB/README.md) | [agent_learning · 子代理输入与隔离](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/04_supervisor_vs_decentralized.md) |
+| [07.5 多 Agent 通信与 A2A](./05-%E5%A4%9A%20Agent%20%E9%80%9A%E4%BF%A1%E4%B8%8E%20A2A/README.md) | [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md) |
+| [07.6 失败恢复与幂等](./06-%E5%A4%B1%E8%B4%A5%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B9%82%E7%AD%89/README.md) | [agent_learning · 幂等键与失败恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
 
 ## v1 参考
 

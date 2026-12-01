@@ -1,40 +1,52 @@
 # 第 08.2 章　调度器与重启补偿
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 08 篇　自动化与主动 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
+
+**知识点**　时区转换决定两次输入是否同一时刻，唯一键负责认领。重启漏跑后的补偿还需要保留未完成或过期状态。
+
+**动手观察**　运行 08 篇，再用日本时间和 UTC 表示同一分钟验证只认领一次；比较原仓 slot claim 与补偿策略走的入口。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：调度器与重启补偿。
+用明确的时区计算计划时段，并理解重复认领与重启补偿策略。
 
-**知识点如何体现**：cron、持久化调度、漏跑补偿。
-
-**最小验收**：设定时 → 重启 → 补跑。
+- Cron 产生候选时刻，时区影响夏令时和跨日。
+- 时段认领负责防止两个工作者同跑。
+- 错过时段能否补跑属于独立的策略。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+读 Gateway 的 schedule preview，沿 automation_runner 到存储与时段认领用例，分别记录计算、认领和执行在哪发生。
 
-- 最小闭环：设定时 → 重启 → 补跑
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`automation_schedule_preview`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/automation_scheduler.py#L196)
+2. [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/automation_runner.py)
+3. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/automation_repositories.py)
+4. [`t:test_automation_scheduler_slot_claim.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/tests/test_automation_scheduler_slot_claim.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：时区、并发、失败重试。
+## 3. 仿写与练习
+
+先用固定时间跑仿写 cron 测试，再设计两名工作者认同一时段与进程停机跨过时段的用例。画出何时保留原执行键、何时允许重新执行。
+
+仿写代码对照见 [`h:automation/scheduler.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/scheduler.py)、[`t:test_ch08_02_scheduler.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_02_scheduler.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch08_02_scheduler.py -q
+```
+
+仿写的基础 cron 匹配可通过组件测试。补偿验收需要固定时钟、跨日或夏令时例子和单时段单次执行证据。
 
 ## 5. 完整化
 
-时区、并发、失败重试。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写当前有轻量匹配和调度组件。原仓时段认领、进程重启与跨时区政策应沿真实调度入口分别验证。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

@@ -1,20 +1,28 @@
 # 第 04.4 章　分享、导出与一致性
 
-> 状态：✅ 正文按六节写完；分享 token 的创建/解析/吊销已实现，3 个用例通过。**没有 HTTP 路由与导出**。
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 分享读模型与撤销](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md)
+
+**知识点**　分享记录承载访问范围与生效状态。消息从原会话读还是从分享快照读，决定导出日后变化的语义。
+
+**动手观察**　走一次创建、读取、撤销、再读取的测试序列。记录两次读取的状态码，说明撤销检查发生在何处。
+
+> 状态：分享 token、HTTP 冻结快照、导出脱敏和吊销已有测试。
 > 所属：第 04 篇　运行状态与持久化
+
+本章 EvoFlow 源码阅读顺序为 [`g:routers/share.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/share.py)、[`h:persistence/chat_share_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/chat_share_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
 ### 功能
 
-分享要回答两个问题：给谁看、什么时候失效。最小实现只做 token 生命周期：
+分享需要明确访问凭据、失效时间和读到哪一刻的消息。先理解 token 生命周期。
 
 1. **创建**：`create(thread_id, ttl)` → 24 字节 URL-safe token，明文**只返回一次**。
 2. **存储**：库里只存 `sha256(token)`；泄露库文件也拿不到可用 token。
 3. **解析**：`resolve(token)` → `ok / missing / revoked / expired` + `thread_id`。
 4. **吊销**：`revoke(token)` 置 `revoked_at`，旧 token 立即失效。
 
-目前没有「通过 token 读消息」的 HTTP 路由，也没有 Markdown/JSON 导出。
+HTTP 创建入口冻结消息，查看接口读该快照，导出提供 Markdown 与 JSON。
 
 ### 知识点如何体现
 
@@ -75,7 +83,7 @@ return ShareResult("ok", thread_id)
 
 - 库文件可写：哈希也挡不住「删掉记录」——分享库要跟应用库分开权限。
 - `ttl_seconds=None`：直接 `time.time() + None` 抛 TypeError；调用方必须给数。
-- 同一 thread 多次创建：允许多 token，吊销要逐个；没有「吊销该 thread 全部」接口。
+- 同一 thread 可有多个 token。可以单个吊销，也可以按会话批量吊销。
 
 ## 3. 代码创建
 
@@ -93,11 +101,11 @@ return ShareResult("ok", thread_id)
 - 实时：分享链接永远看到最新对话，简单；但被分享者能看到后来所有内容。
 - 冻结：创建时复制一份消息，分享内容稳定；存储翻倍，且「后续更正」看不到。
 
-当前只有 token，没有视图，等于默认「实时」；快照隔离列进完整化。
+新建 HTTP 分享采用冻结快照；没有快照的旧记录读取实时消息。
 
 ### 3.3 上游对照
 
-EvoFlow 的分享还包含：HTTP 路由、访客鉴权、只读渲染、导出 Markdown/PDF、脱敏（工具输出/密钥）、快照隔离。本章只做 token 层，**不能声称「分享功能已完成」**。
+对照原仓的分享路由与仓储，分别读写入、读取和失效判定。仿写的路由、冻结策略和导出格式由下方测试验证。
 
 ## 4. 测试
 
@@ -113,40 +121,20 @@ EvoFlow 的分享还包含：HTTP 路由、访客鉴权、只读渲染、导出 
 
 ```bash
 cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch02_04_shares.py -q
+uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
-当前结果：`3 passed`。
+token 与 HTTP 用例共 6 项。
 
 ## 5. 完整化
 
-1. **HTTP 路由**：`POST /api/shares`、`GET /api/shares/{token}`（只读渲染）。
-2. **导出**：Markdown/JSON/PDF，导出前后都要脱敏。
-3. **脱敏规则**：工具输出里的路径、token、`sk-` 模式打码。
-4. **快照隔离**：创建分享时复制消息，后续追加不进入分享视图。
-5. **访客鉴权**：token + 可选口令，防转发扩散。
-6. **吊销批量**：按 thread 吊销全部；过期清理任务。
-7. **一致性检查**：分享视图与消息表 seq 对齐，缺行要显式提示「归档缺失」。
+`POST /api/shares` 从消息表读取已有消息并冻结快照。有效 token 可通过 `GET /api/shares/{token}` 查看快照，也可经 `/export?format=markdown` 或 `/export?format=json` 导出。按 token 或 thread 有独立的吊销入口。
 
-每项都要有独立测试；当前只完成 token 层。
+普通读取返回快照消息，脱敏在导出路径应用。检查分享可见性时分别测试查看与导出；访客口令、身份授权和过期清理留作产品级验收。
 
 ## 6. 边界与验收
 
-### 本章不做什么
-
-- 没有 HTTP 路由，token 目前只能被代码调用，不能从浏览器访问。
-- 不做导出、不做脱敏、不做快照隔离。
-- 不做访客鉴权与口令。
-- 不做过期清理任务。
-
-### 验收
-
-```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch02_04_shares.py -q
-```
-
-预期：`3 passed`。失败时先查：`ttl_seconds` 是否为 None、`resolve` 是否传了错误的 `now`、库路径是否为临时文件（每个用例要独立库）。
+运行 §4 的两组测试。期望旧 token 生命周期、快照隔离、导出脱敏及两种吊销全部通过。用合成敏感字段分别比较原始快照和导出，追加消息后核对新建链接的快照仍停在创建时。
 
 ### 下一章依赖
 

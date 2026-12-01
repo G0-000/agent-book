@@ -1,54 +1,52 @@
 # 第 05 篇　长期记忆与资产
 
-> 状态：✅ 正文完成；5 章全部写完并接到代码/测试。
+[上一篇](../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md)
 
-## 能力域
-
-本篇负责「长期记忆与资产」这一层能力。每章先跑独立最小闭环，篇末再串成本篇闭环。
+学习阶段为「逐个加功能」。加入工作区、用户、字段名组成的记忆键，保存偏好值和出处。
 
 ## 篇级最小闭环
 
-新 thread 能召回旧偏好，并能注入 prompt
+### 让助手记住已确认的偏好
 
-## 章节
+作用域决定谁能回忆，来源帮助更新与复核。短期历史组织当前请求，长期记忆面向跨会话的可复用事实。
 
-| 章 | 功能 | 知识点 | 最小闭环 | 状态 |
-|---|---|---|---|---|
-| [05.1](01-长期记忆写入：atom 与 namespace/README.md) | 长期记忆写入：atom 与 namespace | 语义/情景记忆、命名空间隔离、subject_key、revision | 写一条偏好 → 新 thread 能查到 | ✅ 正文 |
-| [05.2](02-召回、快照与注入/README.md) | 召回、快照与注入 | 关键词/向量/混合召回、排序、预算、快照、注入声明 | 召回 top-k → 快照 → 格式化为 `<memory>` | ✅ 样板，代码已接 |
-| [05.3](03-巩固、冲突与治理/README.md) | 巩固、冲突与治理 | 去重/巩固、冲突解决、pin/置信度/过期、遗忘与审计 | 重复 atom 合并成一条；冲突取新值 | ✅ 正文 |
-| [05.4](04-异步抽取与更新队列/README.md) | 异步抽取与更新队列 | 防抖、异步任务、LLM 抽取、JSON schema、失败隔离 | 假 LLM 抽取 → 入队 → 写回 | ✅ 正文 |
-| [05.5](05-产物、事项与反思/README.md) | 产物、事项与反思 | artifact 契约、item/task 边界、稳定 id、反射解析 | 创建产物/事项 → 列表 → 更新/删除 | ✅ 正文 |
+从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+
+```bash
+uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab05.py
+```
+
+<<< ../../public/my-agent-flow-v2/labs/lab05.py
+
+看到 `OK 05:` 即通过文件中的断言。给第二个用户保存同名 style，再更新原用户的值。两人的结果须独立，原用户的来源也要一同更新。
+
+## 读 EvoFlow 源码
+
+- **长期记忆写入：atom 与 namespace**。[`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/namespaces.py) → [`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/store.py) → [`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/document_codec.py)
+- **召回、快照与注入**。[`h:memory/facade.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/facade.py) → [`h:memory/recall_snapshot.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/recall_snapshot.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
+- **异步抽取与更新队列**。[`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/queue.py) → [`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/updater.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
+
+按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-- 代码仓：/Users/main/my-agent-flow/backend
-- 本地配置：backend/config.local.yaml（不入库，已被 .gitignore 忽略，fresh clone 必须按步骤 0 自行创建）
+在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
 
-步骤：
-0) 创建本地配置（config.local.yaml 不入库，fresh clone 必做）
-   cd /Users/main/my-agent-flow/backend
-   cp config.example.yaml config.local.yaml
-   打开 config.local.yaml，参考 config.example.yaml 中「离线开发替身
-   （stub）」注释段，把 models 条目切到 stub：vendor 改成 stub、use 改成
-   myagentflow.models.providers.stub:StubChatModel、model 改成 stub，
-   并让 primary_model 指向该条目；同时删掉该条目里 openai 专用的
-   base_url、api_key、request_timeout、max_retries 四个字段，并把
-   checkpointer 的 type 改成 memory（与注释段一致；fresh clone 里
-   backend/data/ 尚不存在）。
-1) 安装依赖并选择本地配置
-   cd /Users/main/my-agent-flow/backend
-   uv sync
-   export MYAGENTFLOW_CONFIG_PATH="$(pwd)/config.local.yaml"
-2) 运行本篇测试
-   uv run pytest -q tests/chapters/test_ch05_*.py
-3) 可选演示脚本（当脚本存在时）
-   uv run python scripts/ch05_memory_demo.py
-   预期生成 tmp/ch05/recall.txt，首行以 "OK: " 开头。
+```bash
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch05_05_artifacts.py -q
+```
 
-常见问题：
-- 召回依赖：本篇默认使用离线 stub；如需向量召回，请在配置里启用相应后端。
-- 无法联网：确认使用了 config.local.yaml（stub provider），本篇不依赖外网。
+这个实验验证内存中的作用域、来源和覆盖行为。原仓落盘、召回快照与后台队列在对应章节定位。
+
+## 章节
+
+| 章节 | 对应知识 |
+|---|---|
+| [05.1 长期记忆写入：atom 与 namespace](./01-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E5%86%99%E5%85%A5%EF%BC%9Aatom%20%E4%B8%8E%20namespace/README.md) | [agent_learning · 长期条目与命名空间](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md) |
+| [05.2 召回、快照与注入](./02-%E5%8F%AC%E5%9B%9E%E3%80%81%E5%BF%AB%E7%85%A7%E4%B8%8E%E6%B3%A8%E5%85%A5/README.md) | [agent_learning · 召回快照与注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/05_practice_memory_agent.md) |
+| [05.3 巩固、冲突与治理](./03-%E5%B7%A9%E5%9B%BA%E3%80%81%E5%86%B2%E7%AA%81%E4%B8%8E%E6%B2%BB%E7%90%86/README.md) | [agent_learning · 巩固和事实冲突](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md) |
+| [05.4 异步抽取与更新队列](./04-%E5%BC%82%E6%AD%A5%E6%8A%BD%E5%8F%96%E4%B8%8E%E6%9B%B4%E6%96%B0%E9%98%9F%E5%88%97/README.md) | [agent_learning · 异步队列和重试](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
+| [05.5 产物、事项与反思](./05-%E4%BA%A7%E7%89%A9%E3%80%81%E4%BA%8B%E9%A1%B9%E4%B8%8E%E5%8F%8D%E6%80%9D/README.md) | [agent_learning · 产物、待办和反思记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/04_reflection.md) |
 
 ## v1 参考
 

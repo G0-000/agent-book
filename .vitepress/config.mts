@@ -109,7 +109,7 @@ export default withMermaid(defineConfig({
         text: 'Harness',
         items: [
           { text: 'my-agent-flow', link: '/my-agent-flow/index' },
-          { text: 'my-agent-flow-v2', link: '/my-agent-flow-v2/README' },
+          { text: 'EvoFlow 源码实战', link: '/my-agent-flow-v2/README' },
         ],
       },
       {

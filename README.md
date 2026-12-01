@@ -27,6 +27,7 @@ pnpm docs:dev
 | [AI Coding](./vibe_coding/) | Vibe Coding 零基础实战（Claude Code / Skills / Codex） | [README](./vibe_coding/README.md) |
 | [evo-flow](./evo-flow/) | EvoFlow 工程知识库（六阶段源码研究 + 架构图谱） | [文档入口](./evo-flow/index.md) |
 | [my-agent-flow](./my-agent-flow/) | EvoFlow 0→1 复刻施工文档（13 部分 / 76 篇，逐章对照源码） | [文档入口](./my-agent-flow/index.md) |
+| [my-agent-flow-v2](./my-agent-flow-v2/README.md) | EvoFlow 源码实战（4 阶段、11 篇、53 章） | [学习路线](./my-agent-flow-v2/README.md) · [源码、功能与知识索引](./my-agent-flow-v2/EvoFlow-源码与功能索引.md) |
 
 ## 仓库结构
 
@@ -40,7 +41,8 @@ agent-book/
 ├── langgraph/            # LangGraph 学习笔记 + 代码
 ├── vibe_coding/          # AI Coding（Vibe Coding）学习笔记 + 代码
 ├── evo-flow/             # EvoFlow 工程知识库镜像（knowledge/ 六阶段文档）
-└── my-agent-flow/        # EvoFlow 0→1 复刻文档（13 个部分 / 76 篇）
+├── my-agent-flow/        # EvoFlow 0→1 复刻文档（13 个部分 / 76 篇）
+└── my-agent-flow-v2/     # EvoFlow 源码实战（4 阶段、11 篇、53 章）
 ```
 
 站点直接复用各课程下的 Markdown 笔记，无需复制文件。

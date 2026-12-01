@@ -1,40 +1,51 @@
 # 第 08.3 章　Heartbeat 与主动任务
 
-> 状态：📋 章节设计卡；正文待按六节填充。  
-> 所属：第 08 篇　自动化与主动 Agent
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md)
+
+**知识点**　心跳是给系统一次检查当前状况的机会。当前任务、状态和节流策略决定这次检查是否产生动作。
+
+**动手观察**　用固定时间运行仿写心跳测试，记录有待办与无待办时的结果，再到原仓引擎查每次 tick 的判断顺序。
+
+[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
 
 ## 1. 功能与知识点
 
-**功能**：Heartbeat 与主动任务。
+沿值班时间、停用状态和条件变化追踪主动任务。
 
-**知识点如何体现**：心跳、空闲检测、主动预算。
-
-**最小验收**：一次 tick → 生成任务。
+- Heartbeat 是主动检查机会，去重指纹反映条件有没有变化。
+- 智能体员工还带有岗位、值班、职责、指派和交工审核。
 
 ## 2. 最小调用链
 
-按「入口 → 调用节点 → 状态变化 → 出口」画一条最小链路；只保留证明本功能所需的最少节点。
+从 ProactiveEngine 读周期入口，再看 schedule、runner 和 employee_automation。记下普通配置执行与员工值班自动化的入口区别。
 
-- 最小闭环：一次 tick → 生成任务
-- 失败点：入口参数非法、依赖不可用、输出为空。
+**EvoFlow 阅读顺序**
 
-## 3. 代码创建
+1. [`ProactiveEngine`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/engine.py#L141)
+2. [`h:proactive/schedule.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/schedule.py)
+3. [`h:proactive/runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/runner.py)
+4. [`h:proactive/employee_automation.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/proactive/employee_automation.py)
 
-- 先按调用链确定文件，不按概念顺序建目录。
-- 每个新符号必须写出：谁调用它、它调用谁、输入输出是什么。
-- 完整化方向：频率控制、优先级、打扰控制。
+## 3. 仿写与练习
+
+用仿写 Heartbeat 对同一数据运行两次，再改变一个字段比较指纹。对照原仓列出员工离线、超预算或需要审批时停止在哪一层。
+
+仿写代码对照见 [`h:automation/heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/heartbeat.py)、[`t:test_ch08_03_heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_03_heartbeat.py)。
 
 ## 4. 测试
 
-- 先写失败用例，再补最小实现。
-- 至少三类：正常路径、边界输入、依赖失败。
-- 命令格式：`uv run pytest tests/chapters/<本章测试文件> -q`。
+在仿写仓的 `backend/` 运行。
+
+```bash
+uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q
+```
+
+固定输入重复检查不触发重复结果；改变输入应能观察到变化路径。产品验收另外检查未到岗、禁用和交工审核。
 
 ## 5. 完整化
 
-频率控制、优先级、打扰控制。每加一项都要有独立测试；没有测试的扩展不算完成。
+仿写覆盖主动检查和指纹演练。岗位配置、组织派发和真实工作交付由原仓员工能力说明。
 
-## 6. 边界与验收
+## 6. 验收记录
 
-- 明确写出本章不做什么，不能把组件测试写成端到端完成。
-- 验收必须包含：命令、预期输出、常见失败定位。
+记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

@@ -1,7 +1,15 @@
 # 第 01.3 章　Prompt 组装与指令层级
 
+[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Prompt 与上下文来源](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/02_prompt_engineering.md)
+
+**知识点**　系统约束、用户请求、检索证据和工具结果由不同入口产生。Prompt 组装阶段决定哪段放进哪个角色。
+
+**动手观察**　在 Prompt 用例里找系统段和用户段，将历史设为空，检查必要的系统约束和本轮问题仍存在。
+
 > 状态：✅ 正文按六节写完；`build_system_prompt()` 已接进 `build_graph`，记忆块按低优先级数据注入。
 > 所属：第 01 篇　最小可运行 Agent
+
+本章 EvoFlow 源码阅读顺序为 [`h:agents/lead_agent/prompt.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/prompt.py)、[`h:agents/lead_agent/dynamic_prompt_run.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/dynamic_prompt_run.py)、[`h:agents/middlewares/dynamic_system_prompt_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/dynamic_system_prompt_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
