@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab09.py
 """Check scoped access before encoding durable events for SSE."""
 import json
 from dataclasses import dataclass

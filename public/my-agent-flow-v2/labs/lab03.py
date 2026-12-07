@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab03.py
 """Validate a tool input, apply a policy, and record the decision."""
 from pathlib import Path
 from tempfile import TemporaryDirectory

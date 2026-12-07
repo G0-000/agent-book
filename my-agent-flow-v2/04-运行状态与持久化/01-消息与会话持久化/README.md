@@ -6,7 +6,8 @@
 
 **动手观察**　用同一 session 读两轮会话，标记 transcript 行怎样记录用户和助手消息，再从原仓查这个 session 如何关联 thread。
 
-> 状态：✅ 正文按六节写完；`/api/chat` 双写消息表与会话表（3 个仓储用例），并已实现聊天回读：检查点非空优先、为空时从消息表回填（`tests/chapters/test_ch04_01_readback.py` 4 个用例）。
+> 历史状态（未由本轮复跑）：正文按六节写完；`/api/chat` 双写消息表与会话表（3 个仓储用例），并已实现聊天回读：检查点非空优先、为空时从消息表回填（`tests/chapters/test_ch04_01_readback.py` 4 个用例）。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 04 篇　运行状态与持久化
 
 ## 1. 功能与知识点
@@ -54,6 +55,7 @@ flowchart TD
 ### 2.1 入库
 
 ```python
+# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 with db_connection_lock():
     seq = _next_seq(db, thread_id)
     db.execute("INSERT INTO chat_messages ... VALUES (?, ?, ?, ?, ?)",
@@ -66,6 +68,7 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 ### 2.2 读取语义
 
 ```python
+# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]
 ```
 
@@ -78,6 +81,9 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 - 库被锁：`busy_timeout` 只对检查点库设置，应用库没有；高并发写会抛 `database is locked`。
 - 进程崩溃在写 user 后、写 assistant 前：消息表会出现「只有用户问题」的半轮记录，这是可接受的审计事实，不需要回滚。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -122,9 +128,10 @@ EvoFlow 还有：软删、按用户隔离、导出任务；会话列表与分页
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
 预期：`7 passed`（仓储 3 + 回读 4）。
@@ -151,9 +158,10 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_0
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
 预期：`7 passed`（仓储 3 + 回读 4）。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。

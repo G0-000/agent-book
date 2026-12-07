@@ -1,5 +1,8 @@
 # 第 08.2 章　调度器与重启补偿
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
 
 **知识点**　时区转换决定两次输入是否同一时刻，唯一键负责认领。重启漏跑后的补偿还需要保留未完成或过期状态。
@@ -22,11 +25,14 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`automation_schedule_preview`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/automation_scheduler.py#L196)
-2. [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/automation_runner.py)
-3. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/automation_repositories.py)
-4. [`t:test_automation_scheduler_slot_claim.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/tests/test_automation_scheduler_slot_claim.py)
+1. [`automation_schedule_preview`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/automation_scheduler.py#L196)
+2. [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/automation_runner.py)
+3. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/automation_repositories.py)
+4. [`t:test_automation_scheduler_slot_claim.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/tests/test_automation_scheduler_slot_claim.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 先用固定时间跑仿写 cron 测试，再设计两名工作者认同一时段与进程停机跨过时段的用例。画出何时保留原执行键、何时允许重新执行。
@@ -35,10 +41,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch08_02_scheduler.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch08_02_scheduler.py -q
 ```
 
 仿写的基础 cron 匹配可通过组件测试。补偿验收需要固定时钟、跨日或夏令时例子和单时段单次执行证据。

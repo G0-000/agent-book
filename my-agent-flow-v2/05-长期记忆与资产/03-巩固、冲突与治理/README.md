@@ -6,10 +6,11 @@
 
 **动手观察**　先写入 brief 再写入 detailed，检查 05 篇的来源也随值更新。再看原仓巩固输入怎样识别候选冲突。
 
-> 状态：✅ 正文按六节写完；同 subject 合并、相似合并、pin 保护与 supersede 已实现，6 个用例通过。**衰减/GC 未做**。
+> 历史状态（未由本轮复跑）：正文按六节写完；同 subject 合并、相似合并、pin 保护与 supersede 已实现，6 个用例通过。**衰减/GC 未做**。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 05 篇　长期记忆与资产
 
-本章 EvoFlow 源码阅读顺序为 [`h:memory/consolidate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/consolidate.py)、[`h:memory/episodes.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/episodes.py)、[`h:authz/runtime_identity.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/runtime_identity.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:memory/consolidate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/consolidate.py)、[`h:memory/episodes.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/episodes.py)、[`h:authz/runtime_identity.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/runtime_identity.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -54,6 +55,7 @@ flowchart TD
 ### 2.1 选 keep
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/consolidate.py（阅读示意，不作整文件替换）
 keep = live[0]
 for cand in live[1:]:
     keep = _keep_prefer(keep, cand)
@@ -64,6 +66,7 @@ for cand in live[1:]:
 ### 2.2 相似度
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/consolidate.py（阅读示意，不作整文件替换）
 def _similarity(a, b) -> float:
     # 词集合 Jaccard + 字符 bigram Jaccard 的加权
 ```
@@ -76,6 +79,9 @@ def _similarity(a, b) -> float:
 - 合并后内容变长：`_merge_content` 没有长度上限，可能超过单条 600 字限制。
 - 只扫 2000 条：超过部分不会巩固，也不报「还有剩余」。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -112,12 +118,13 @@ EvoFlow 的巩固还包含：vitality 衰减、归档阈值、GC、冲突策略�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
-当前结果：`6 passed`。
+历史测试结果（未由本轮复跑）：`6 passed`。
 
 ## 5. 完整化
 
@@ -143,9 +150,10 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 预期：`6 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否真的相同、相似度阈值是否被传成 0（会把无关条目合并）。

@@ -6,10 +6,11 @@
 
 **动手观察**　走一次创建、读取、撤销、再读取的测试序列。记录两次读取的状态码，说明撤销检查发生在何处。
 
-> 状态：分享 token、HTTP 冻结快照、导出脱敏和吊销已有测试。
+> 历史状态（未由本轮复跑）：分享 token、HTTP 冻结快照、导出脱敏和吊销已有测试。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 04 篇　运行状态与持久化
 
-本章 EvoFlow 源码阅读顺序为 [`g:routers/share.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/share.py)、[`h:persistence/chat_share_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/chat_share_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`g:routers/share.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/share.py)、[`h:persistence/chat_share_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_share_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -59,6 +60,7 @@ flowchart TD
 ### 2.1 创建
 
 ```python
+# 目录：backend/packages/harness/myagentflow/collab/；文件：backend/packages/harness/myagentflow/collab/shares.py（阅读示意，不作整文件替换）
 token = secrets.token_urlsafe(24)
 self._conn.execute(
     "INSERT INTO shares (token_hash, thread_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
@@ -71,6 +73,7 @@ self._conn.execute(
 ### 2.2 解析顺序
 
 ```python
+# 目录：backend/packages/harness/myagentflow/collab/；文件：backend/packages/harness/myagentflow/collab/shares.py（阅读示意，不作整文件替换）
 if row is None: return ShareResult("missing")
 if revoked_at is not None: return ShareResult("revoked")
 if expires_at is not None and (now or time.time()) > expires_at: return ShareResult("expired")
@@ -85,6 +88,9 @@ return ShareResult("ok", thread_id)
 - `ttl_seconds=None`：直接 `time.time() + None` 抛 TypeError；调用方必须给数。
 - 同一 thread 可有多个 token。可以单个吊销，也可以按会话批量吊销。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -119,9 +125,10 @@ return ShareResult("ok", thread_id)
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
 token 与 HTTP 用例共 6 项。

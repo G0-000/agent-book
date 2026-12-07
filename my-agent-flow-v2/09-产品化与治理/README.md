@@ -4,16 +4,18 @@
 
 学习阶段为「接成产品」。给事件读取加工作区与所有者限制，再把事件编码成可从游标继续的 SSE 帧。
 
+**本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
+
 ## 篇级最小闭环
 
 ### 给结果加权限和流式接口契约
 
 先用身份检查工作区权限，再按所有者与运行读数据。SSE 用 id 表示游标，用 event 表示类型，JSON 编码能正确处理正文换行。
 
-从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 ```bash
-uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab09.py
+uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab09.py
@@ -22,19 +24,19 @@ uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab09.p
 
 ## 读 EvoFlow 源码
 
-- **Gateway 与聊天 API**。[`create_app`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/app.py#L343) → [`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/router_registry.py) → [`g:lazy_langgraph.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/lazy_langgraph.py)
-- **身份、组织、ACL 与 Workspace**。[`h:authz/principals.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/principals.py) → [`h:authz/acl_store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/acl_store.py) → [`h:authz/workspace_visibility.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/workspace_visibility.py)
-- **JWT／OIDC 与 Guardrails**。[`g:auth.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/auth.py) → [`h:webui/oidc.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/webui/oidc.py) → [`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/guardrails/middleware.py)
-- **Web／桌面与产品体验**。[`evopanel/src/main.js`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/evopanel/src/main.js) → [`evopanel/src/router.js`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/evopanel/src/router.js) → [`evopanel/src/zcode-rpc`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/evopanel/src/zcode-rpc)
+- **Gateway 与聊天 API**。[`create_app`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/app.py#L343) → [`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/router_registry.py) → [`g:lazy_langgraph.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/lazy_langgraph.py)
+- **身份、组织、ACL 与 Workspace**。[`h:authz/principals.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/principals.py) → [`h:authz/acl_store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/acl_store.py) → [`h:authz/workspace_visibility.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/workspace_visibility.py)
+- **JWT／OIDC 与 Guardrails**。[`g:auth.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/auth.py) → [`h:webui/oidc.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/webui/oidc.py) → [`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/guardrails/middleware.py)
+- **Web／桌面与产品体验**。[`evopanel/src/main.js`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src/main.js) → [`evopanel/src/router.js`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src/router.js) → [`evopanel/src/zcode-rpc`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src/zcode-rpc)
 
 按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
 ```
 
 这个实验验证授权顺序、作用域以及 SSE 格式。实际的 HTTP、JWT/OIDC、IM 和桌面连接由相应测试或产品入口验证。

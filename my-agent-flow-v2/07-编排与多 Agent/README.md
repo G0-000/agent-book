@@ -4,16 +4,18 @@
 
 学习阶段为「多功能协作」。拆成 research 与 draft 两个节点，草稿只能收到显式依赖的结果。
 
+**本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
+
 ## 篇级最小闭环
 
 ### 把检索和写作编进一个工作流
 
 DAG 的边同时表达顺序和数据依赖。先验图再执行，可以在发生副作用前发现循环或不存在的父节点。
 
-从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab07.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 ```bash
-uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab07.py
+uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab07.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab07.py
@@ -22,19 +24,19 @@ uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab07.p
 
 ## 读 EvoFlow 源码
 
-- **Plan 解析与目标图**。[`g:routers/plans.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/plans.py) → [`load_bound_main_task_plan`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/plan_on_task.py#L15) → [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
-- **Workflow 与 App Center**。[`g:routers/apps.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/apps.py) → [`validate_app_definition`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_validator.py#L70) → [`start`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
-- **子代理、隔离与结果汇总**。[`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/registry.py#L106) → [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/executor.py) → [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/runtime_guard.py)
-- **失败恢复与幂等**。[`h:collab/runner_epoch.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/runner_epoch.py) → [`h:collab/workflow_reconciler.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_reconciler.py) → [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
+- **Plan 解析与目标图**。[`g:routers/plans.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/plans.py) → [`load_bound_main_task_plan`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/plan_on_task.py#L15) → [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
+- **Workflow 与 App Center**。[`g:routers/apps.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/apps.py) → [`validate_app_definition`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_validator.py#L70) → [`start`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
+- **子代理、隔离与结果汇总**。[`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/registry.py#L106) → [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/executor.py) → [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/runtime_guard.py)
+- **失败恢复与幂等**。[`h:collab/runner_epoch.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/runner_epoch.py) → [`h:collab/workflow_reconciler.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_reconciler.py) → [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
 
 按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
 
 ```bash
-uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 这个实验验证两个本地节点的次序、数据传递和非法图处理。子代理隔离、跨服务 A2A、失败补偿需要各自的入口证据。

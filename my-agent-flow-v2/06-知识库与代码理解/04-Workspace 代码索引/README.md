@@ -1,5 +1,8 @@
 # 第 06.4 章　Workspace 代码索引
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 代码符号与增量索引](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_23_coding_agent/02_code_understanding.md)
 
 **知识点**　函数名、类型和导入关系适合结构化索引。文件变化后应更新受影响符号，并移除已删除的旧条目。
@@ -22,11 +25,14 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`build_index`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/code_index/store.py#L3771)
-2. [`extract_symbols`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/code_index/symbols.py#L158)
-3. [`search_index`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/code_index/store.py#L4761)
-4. [`h:code_index/watcher.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/code_index/watcher.py)
+1. [`build_index`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/store.py#L3771)
+2. [`extract_symbols`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/symbols.py#L158)
+3. [`search_index`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/store.py#L4761)
+4. [`h:code_index/watcher.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/watcher.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 用两个 Python 文件定义并调用一个函数，跟跑仿写的定义、引用和增量用例。把定义重命名，比较改名前后索引；给依赖目录放同名符号验证排除。
@@ -35,10 +41,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch05_04_code_index.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch05_04_code_index.py -q
 ```
 
 搜索结果含路径或符号，调用方可定位；重建后无旧符号，依赖目录的内容不会干扰结果。

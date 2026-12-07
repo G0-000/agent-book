@@ -6,10 +6,11 @@
 
 **动手观察**　对比同一个工具在注册表与模型请求里的名称和必填字段，跑 schema 相关测试并记下参数缺失落在哪层。
 
-> 状态：✅ 正文按六节写完；`ToolRegistry` 已接图（`bind_tools(schemas)`），echo/文件/命令工具共用同一张表。
+> 历史状态（未由本轮复跑）：正文按六节写完；`ToolRegistry` 已接图（`bind_tools(schemas)`），echo/文件/命令工具共用同一张表。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 03 篇　工具与行动
 
-本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`h:tools/minimal_schema.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/minimal_schema.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`h:tools/minimal_schema.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/minimal_schema.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -53,6 +54,7 @@ flowchart TD
 ### 2.1 schema 生成
 
 ```python
+# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/registry.py（阅读示意，不作整文件替换）
 def schemas(self):
     return [{"type": "function",
              "function": {"name": s.name, "description": s.description,
@@ -65,6 +67,7 @@ def schemas(self):
 ### 2.2 调用
 
 ```python
+# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/registry.py（阅读示意，不作整文件替换）
 def call(self, name: str, args: dict[str, Any]) -> Any:
     spec = self._tools.get(name)
     if spec is None:
@@ -80,6 +83,9 @@ def call(self, name: str, args: dict[str, Any]) -> Any:
 - 工具返回非字符串：图里 `str(output)` 归一，结构化结果会丢类型（在 03.2 讨论）。
 - 工具内阻塞：同步工具会卡住整个图；长任务应走 03.4 后台任务。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -112,12 +118,13 @@ EvoFlow 的工具声明还带：side effects 标注、幂等键、超时、权�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_04_tools.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q
 ```
 
-当前结果：`2 passed`。
+历史测试结果（未由本轮复跑）：`2 passed`。
 
 ## 5. 完整化
 
@@ -141,9 +148,10 @@ uv run pytest tests/chapters/test_ch01_04_tools.py -q
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_04_tools.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q
 ```
 
 预期：`2 passed`。失败时先查：`input_schema.required` 是否写成 `["text"]`、注册是否发生在 `build_graph` 之前、模型是否实现了 `bind_tools`。
@@ -151,3 +159,10 @@ uv run pytest tests/chapters/test_ch01_04_tools.py -q
 ### 下一章依赖
 
 03.2 要把 `registry.call` 包进中间件链；如果执行器绕过 registry 直接调函数，03.1 的「一张表是唯一事实」就失效了。
+
+
+## 审计补充：工具全集与延迟发现 {#audit-deferred-tools}
+
+上游 `agents/lead_agent/agent.py::_refresh_deferred_registry_from_delta(all_tools, loaded_tools)` 刷新全量工具和已加载工具间的发现增量；`DeferredToolFilterMiddleware._filter_tools(ModelRequest)` 决定本次模型请求可见的 schema；`_handle_tool_search_result(ToolCallRequest, result)` 可返回 `Command` 更新图状态。注册存在、schema 对模型可见、发现后状态更新是三个不同观察点。搜索失败仍是工具失败，不可记作发现成功。仿写 `ToolRegistry.schemas()` 只列静态注册工具，没有延迟发现或 Command 更新；不加仿写实现。详见[覆盖矩阵 03.1](../../重编排框架与覆盖矩阵.md)。
+
+源码锚点：[延迟注册表刷新](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L406)、[请求 schema 过滤](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/deferred_tool_filter_middleware.py#L113)、[发现结果处理](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/deferred_tool_filter_middleware.py#L192)。

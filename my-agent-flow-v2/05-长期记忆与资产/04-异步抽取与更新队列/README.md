@@ -6,10 +6,11 @@
 
 **动手观察**　运行 worker 用例并挑一个失败断言，画出入队、认领、处理、回写各步。标出哪一步失败后允许重试。
 
-> 状态：聊天成功结束后已接入队列，应用生命周期启动和停止后台 worker。
+> 历史状态（未由本轮复跑）：聊天成功结束后已接入队列，应用生命周期启动和停止后台 worker。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 05 篇　长期记忆与资产
 
-本章 EvoFlow 源码阅读顺序为 [`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/queue.py)、[`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/updater.py)、[`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/queue.py)、[`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/updater.py)、[`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -57,6 +58,7 @@ flowchart TD
 ### 2.1 防抖合并
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/queue.py（阅读示意，不作整文件替换）
 item = self._items.get(key)
 if item is None:
     item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
@@ -72,6 +74,7 @@ item.due_at = now + self.debounce_seconds
 ### 2.2 抽取协议
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/updater.py（阅读示意，不作整文件替换）
 reply = model.invoke([
     SystemMessage(content=_EXTRACT_PROMPT),
     HumanMessage(content=f"对话记录：\n{body}"),
@@ -87,6 +90,9 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 - `debounce_seconds=0`：每次入队立即可取，测试方便，线上会造成每轮一次抽取。
 - 抽取模型和主模型共用：主模型限流时抽取也失败，任务会一直退避。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -122,9 +128,10 @@ EvoFlow 的 MemoryUpdater 链还包含：会话结束触发、抽取去重、冲
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
 抽取、更新与 worker 测试合计 10 项。

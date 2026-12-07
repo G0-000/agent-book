@@ -6,10 +6,11 @@
 
 **动手观察**　用两个独立 thread 运行同一句问题，在测试里找出两组状态键。检查同线程合并后消息顺序是否仍正确。
 
-> 状态：✅ 正文按六节写完；消息/会话仓储已接进 `/api/chat`（写 user/assistant + upsert 会话），回读消息表仍缺。
+> 历史状态（未由本轮复跑）：正文按六节写完；消息/会话仓储已接进 `/api/chat`（写 user/assistant + upsert 会话），回读消息表仍缺。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 01 篇　最小可运行 Agent
 
-本章 EvoFlow 源码阅读顺序为 [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77)、[`h:persistence/chat_message_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/chat_message_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L77)、[`h:persistence/chat_message_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_message_repositories.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -52,6 +53,7 @@ flowchart TD
 ### 2.1 追加与读取
 
 ```python
+# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 def append_message(thread_id: str, role: str, content: str) -> int:
     db = get_db()
     with db_connection_lock():
@@ -67,6 +69,7 @@ def append_message(thread_id: str, role: str, content: str) -> int:
 ### 2.2 标题只更新一次
 
 ```python
+# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/session_repositories.py（阅读示意，不作整文件替换）
 if row is None:
     INSERT(title or "", now, now)
 else:
@@ -78,6 +81,7 @@ else:
 ### 2.3 检查点快照刻意收窄
 
 ```python
+# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py（阅读示意，不作整文件替换）
 return {
     "checkpoint_id": checkpoint.get("id"),
     "values": checkpoint.get("channel_values", {}),
@@ -87,6 +91,9 @@ return {
 
 检查点里没有完整对话，这是设计选择：要正文去消息表。读路径不 compile 图，避免刷新页面变成秒级。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -101,6 +108,7 @@ return {
 ### 3.1 失败隔离
 
 ```python
+# 目录：backend/app/gateway/routers/；文件：backend/app/gateway/routers/chat.py（阅读示意，不作整文件替换）
 def _safe_append(thread_id: str, role: str, content: str) -> None:
     try:
         ...
@@ -134,12 +142,13 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
 ```
 
-当前结果：仓储 3 个用例、图历史 2 个用例，全部通过。
+历史测试结果（未由本轮复跑）：仓储 3 个用例、图历史 2 个用例，全部通过。
 
 ### 4.3 历史编号说明
 
@@ -167,9 +176,10 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_0
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_messages.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py -q
 ```
 
 预期：`3 passed`。失败时先查：`MYAF_DB_PATH` 是否指到旧库、`db.reset_db()` 是否在用例里调用、`limit` 语义是否被当成「前 N 条」。

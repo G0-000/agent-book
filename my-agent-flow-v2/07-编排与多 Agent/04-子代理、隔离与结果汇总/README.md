@@ -1,5 +1,8 @@
 # 第 07.4 章　子代理、隔离与结果汇总
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 子代理输入与隔离](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/04_supervisor_vs_decentralized.md)
 
 **知识点**　委派者可以只把子任务需要的输入和工具交给子代理，汇总者把结果映射回原任务。
@@ -22,11 +25,14 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/registry.py#L106)
-2. [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/executor.py)
-3. [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/runtime_guard.py)
-4. [`h:subagents/detached_poll_scheduler.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/subagents/detached_poll_scheduler.py)
+1. [`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/registry.py#L106)
+2. [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/executor.py)
+3. [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/runtime_guard.py)
+4. [`h:subagents/detached_poll_scheduler.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/detached_poll_scheduler.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 用仿写的 SubagentRegistry 取一个规格，再用 summarize 把成功结果和失败结果各整理一次。对照原仓的实际执行入口，列出父任务到子任务的参数以及终态回传数据。
@@ -35,10 +41,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run python - <<'PYTHON'
+uv --directory "/Users/main/my-agent-flow/backend" run python - <<'PYTHON'
 from myagentflow.subagents.registry import SubagentRegistry, SubagentSpec
 from myagentflow.subagents.summarize import summarize
 

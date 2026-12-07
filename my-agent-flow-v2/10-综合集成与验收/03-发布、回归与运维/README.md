@@ -1,5 +1,8 @@
 # 第 10.3 章　发布、回归与运维
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md)
 
 **知识点**　构建围绕可追溯版本、依赖和输出。回归报告把关键测试、版本来源与可回滚产物一起记录。
@@ -22,17 +25,20 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`RELEASE.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/RELEASE.md)
-2. [`.github/workflows`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/.github/workflows)
-3. [`backend/packaging`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/backend/packaging)
-4. [`docker`](https://github.com/EvovexAI/EvoFlow/tree/85d2892814b004cae47e50a02326e5b0a517f814/docker)
+1. [`RELEASE.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/RELEASE.md)
+2. [`.github/workflows`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/.github/workflows)
+3. [`backend/packaging`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packaging)
+4. [`docker`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/docker)
 
 | 环节 | 在源码里核对什么 |
 |---|---|
-| 版本来源 | 桌面版本号从 `evopanel/VERSION` 进入构建准备步骤。[VERSION](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/evopanel/VERSION) |
-| 安装包与校验 | Windows 工作流构建安装包，生成 SHA-256 并把制品上传到发行页。[构建与制品步骤](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/.github/workflows/release-windows-public.yml#L155-L196) |
-| 客户端更新 | 发布说明描述何时刷新更新清单以及客户端读取顺序。[发版说明](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/RELEASE.md) |
+| 版本来源 | 桌面版本号从 `evopanel/VERSION` 进入构建准备步骤。[VERSION](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/VERSION) |
+| 安装包与校验 | Windows 工作流构建安装包，生成 SHA-256 并把制品上传到发行页。[构建与制品步骤](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/.github/workflows/release-windows-public.yml#L155-L196) |
+| 客户端更新 | 发布说明描述何时刷新更新清单以及客户端读取顺序。[发版说明](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/RELEASE.md) |
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 在临时环境先执行仿写回归，然后执行六个离线演示的测试入口。记录提交、依赖、命令、日志和退出码，另给安装包写一份启动和旧数据回读用例。
@@ -41,10 +47,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 离线测试通过可证明教学基线。发行验收还需要真实构建物的冷启动、升级和回滚结果。

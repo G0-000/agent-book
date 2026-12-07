@@ -1,5 +1,8 @@
 # 第 09.4 章　身份、组织、ACL 与 Workspace
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 身份与资源作用域](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md)
 
 **知识点**　身份回答谁在访问，ACL 根据动作与资源给许可，工作区提供资源边界。相同 run_id 可以存在于不同作用域。
@@ -21,12 +24,15 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`h:authz/principals.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/principals.py)
-2. [`h:authz/acl_store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/acl_store.py)
-3. [`h:authz/workspace_visibility.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/authz/workspace_visibility.py)
-4. [`g:routers/workspaces.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/workspaces.py)
-5. [`g:routers/organizations.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/organizations.py)
+1. [`h:authz/principals.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/principals.py)
+2. [`h:authz/acl_store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/acl_store.py)
+3. [`h:authz/workspace_visibility.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/workspace_visibility.py)
+4. [`g:routers/workspaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/workspaces.py)
+5. [`g:routers/organizations.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/organizations.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 用仿写的 Resource 与 can 构建两个主体，练习 owner 和组角色。给同一次查询分别记录允许和拒绝的判定来源。
@@ -35,10 +41,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch11_01_acl.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch11_01_acl.py -q
 ```
 
 组件用例能断言应访问的资源与拒绝访问的资源；产品验收再测列表、详情、下载和跨 workspace 的越权路径。

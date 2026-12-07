@@ -1,5 +1,8 @@
 # 第 09.6 章　Trace、Eval 与成本
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 链路追踪、评估与成本](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/05_observability.md)
 
 **知识点**　结构化事件回答一次请求经过哪里，Eval 衡量结果或轨迹是否符合目标，成本记录模型及工具开销。
@@ -22,11 +25,14 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`h:observability/recorder.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/observability/recorder.py)
-2. [`g:routers/observability.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/observability.py)
-3. [`h:persistence/usage_ledger.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/persistence/usage_ledger.py)
-4. [`h:eval/eval_engine.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/eval/eval_engine.py)
+1. [`h:observability/recorder.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/recorder.py)
+2. [`g:routers/observability.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/observability.py)
+3. [`h:persistence/usage_ledger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/usage_ledger.py)
+4. [`h:eval/eval_engine.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/eval_engine.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 用仿写 trace 记录一个示例阶段，再运行评测组件。编三条固定问题覆盖成功、边界和失败，每条保存期望及实际得分。
@@ -35,10 +41,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch11_05_eval.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch11_05_eval.py -q
 ```
 
 可从一次运行找回相关观测，评测结果含可解释的通过条件，为成本声明保留用量单位和记录来源。
@@ -50,3 +56,7 @@ uv run pytest tests/chapters/test_ch11_05_eval.py -q
 ## 6. 验收记录
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+
+## 跨章关联：前缀缓存诊断 {#audit-cache-diagnostics-related}
+
+供应商前缀缓存的命中诊断与风险分类见[02.1 前缀缓存命中诊断](../../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md#audit-cache-diagnostics)。本节的成本/观测概念可供阅读该指标；此处不宣称仿写已有相同诊断。

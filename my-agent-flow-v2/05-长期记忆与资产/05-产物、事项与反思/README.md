@@ -6,10 +6,11 @@
 
 **动手观察**　查仿写产物测试的去重键，记录重复提交是否增加产物；从原仓查事项与反思如何从一次运行关联出去。
 
-> 状态：工具产物已进入 ThreadState，事项按传入的 scope 过滤，反思支持解析。
+> 历史状态（未由本轮复跑）：工具产物已进入 ThreadState，事项按传入的 scope 过滤，反思支持解析。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 05 篇　长期记忆与资产
 
-本章 EvoFlow 源码阅读顺序为 [`h:artifacts/chat_artifact.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/artifacts/chat_artifact.py)、[`merge_artifacts`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L36)、[`h:items/service.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/items/service.py)、[`h:reflection/resolvers.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/reflection/resolvers.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:artifacts/chat_artifact.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/artifacts/chat_artifact.py)、[`merge_artifacts`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L36)、[`h:items/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/items/service.py)、[`h:reflection/resolvers.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/reflection/resolvers.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -56,6 +57,7 @@ flowchart TD
 ### 2.1 稳定 id
 
 ```python
+# 目录：backend/packages/harness/myagentflow/artifacts/；文件：backend/packages/harness/myagentflow/artifacts/chat_artifact.py（阅读示意，不作整文件替换）
 if path:
     key = f"path:{path.replace(chr(92), '/')}"
 elif url:
@@ -69,6 +71,7 @@ elif content:
 ### 2.2 事项过滤
 
 ```python
+# 目录：backend/packages/harness/myagentflow/items/；文件：backend/packages/harness/myagentflow/items/service.py（阅读示意，不作整文件替换）
 if status_f and str(item.status) != status_f: continue
 if not include_done and item.status == ItemStatus.DONE: continue
 if tag_f and tag_f not in (item.tags or []): continue
@@ -83,6 +86,9 @@ if query and query not in blob.lower(): continue
 - 内容超 200k：直接截断，不报错；调用方不知道被截。
 - 事项行损坏：`_parse_item` 抛 `ValidationError`，`list_items` 跳过坏行而不是整页失败。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -121,9 +127,10 @@ EvoFlow 的资产层还包含：产物上传与预览、事项派发到子 Agent
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
 资产组件和产物图节点测试合计 8 项。

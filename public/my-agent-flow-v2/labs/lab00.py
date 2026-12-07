@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab00.py
 """A message and a deterministic model boundary."""
 from dataclasses import dataclass
 from typing import Literal
@@ -12,13 +13,25 @@ class Message:
 
 
 def reply(messages: list[Message]) -> Message:
-    user_messages = [message.text for message in messages if message.role == "user"]
-    if not user_messages:
-        raise ValueError("a user message is required")
-    return Message("assistant", f"Received: {user_messages[-1]}")
+    for message in reversed(messages):
+        if message.role == "user":
+            return Message("assistant", f"Received: {message.text}")
+    raise ValueError("a user message is required")
 
 
 if __name__ == "__main__":
-    result = reply([Message("system", "Use a fixed response."), Message("user", "release")])
+    result = reply([
+        Message("user", "旧问题"),
+        Message("assistant", "旧答复"),
+        Message("user", "release"),
+        Message("assistant", "旧回复"),
+    ])
     assert result == Message("assistant", "Received: release")
-    print("OK 00: user -> model -> assistant")
+    for missing in ([], [Message("system", "release")]):
+        try:
+            reply(missing)
+        except ValueError as error:
+            assert str(error) == "a user message is required"
+        else:
+            raise AssertionError("没有用户消息，不应产生回复")
+    print("OK 00: user -> deterministic reply -> assistant")

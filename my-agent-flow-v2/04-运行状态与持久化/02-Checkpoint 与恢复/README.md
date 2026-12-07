@@ -6,10 +6,11 @@
 
 **动手观察**　以相同 thread 读取检查点，另用新 thread 验证隔离。说明 04 篇事件回放只重建输出顺序，图恢复还需要哪些状态。
 
-> 状态：✅ 正文按六节写完；memory/sqlite/postgres 三种后端与「写前剥对话」已实现，同 thread 恢复历史有 HTTP 用例。
+> 历史状态（未由本轮复跑）：正文按六节写完；memory/sqlite/postgres 三种后端与「写前剥对话」已实现，同 thread 恢复历史有 HTTP 用例。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 04 篇　运行状态与持久化
 
-本章 EvoFlow 源码阅读顺序为 [`h:agents/checkpointer/provider.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/provider.py)、[`h:agents/checkpointer/omit_transcript.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py)、[`h:agents/checkpointer/thread_state_reader.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/checkpointer/thread_state_reader.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:agents/checkpointer/provider.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/provider.py)、[`h:agents/checkpointer/omit_transcript.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py)、[`h:agents/checkpointer/thread_state_reader.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/thread_state_reader.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -56,6 +57,7 @@ flowchart TD
 ### 2.1 构建
 
 ```python
+# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/provider.py（阅读示意，不作整文件替换）
 if backend == "sqlite":
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -69,6 +71,7 @@ if backend == "sqlite":
 ### 2.2 剥对话的边界
 
 ```python
+# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py（阅读示意，不作整文件替换）
 if has_unresolved_tool_calls(messages):
     return checkpoint          # 有未配对工具调用，剥掉会让恢复找不到结果
 return omit_transcript_channels(checkpoint)
@@ -82,6 +85,9 @@ return omit_transcript_channels(checkpoint)
 - postgres 缺包：报「安装：uv add langgraph-checkpoint-postgres…」，不是裸 ImportError。
 - 进程重启 + memory 后端：历史全丢，这是后端选择的结果，不是 bug。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -123,12 +129,13 @@ EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 r
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
-当前结果：5 + 1 = 6 passed。
+历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。
 
 ## 5. 完整化
 
@@ -152,9 +159,10 @@ uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py -q
 ```
 
 预期：`5 passed`。失败时先查：`provider.reset_checkpointer()` 是否调用、`MYAF_CHECKPOINTER` 与路径是否成对设置、`setup()` 是否真的执行。
@@ -162,3 +170,10 @@ uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
 ### 下一章依赖
 
 04.3 的 run 生命周期不存检查点，它只记「这次执行到哪」；两者不能混为一份状态。
+
+
+## 审计补充：恢复前的工具回执配对 {#audit-receipt-pairs}
+
+恢复 checkpoint 可能停在请求与工具结果之间。上游 `dangling_tool_call_middleware.sanitize_tool_call_pairs(messages)` 在模型调用前修复不完整历史；这不等于 checkpoint 持久化本身。仿写 `graph.py::call_tools` 正常返回带原 ID 的 ToolMessage，但没有恢复前 sanitize。输入是恢复后的消息列表，输出是修正后的列表或 None；缺失或错位回执是处理边界。本轮核对路径和符号，未运行恢复测试。详见[覆盖矩阵 01.5/04.2](../../重编排框架与覆盖矩阵.md)。
+
+跨章阅读：[ 01.5 历史工具回执配对 ](../../01-最小可运行 Agent/05-工具调用循环/README.md#audit-receipt-pairs)。

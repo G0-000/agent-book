@@ -4,16 +4,18 @@
 
 学习阶段为「逐个加功能」。加入工作区、用户、字段名组成的记忆键，保存偏好值和出处。
 
+**本篇从哪里开始：** 打开 [05.1 长期记忆写入：atom 与 namespace](01-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E5%86%99%E5%85%A5%EF%BC%9Aatom%20%E4%B8%8E%20namespace/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
+
 ## 篇级最小闭环
 
 ### 让助手记住已确认的偏好
 
 作用域决定谁能回忆，来源帮助更新与复核。短期历史组织当前请求，长期记忆面向跨会话的可复用事实。
 
-从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab05.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 ```bash
-uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab05.py
+uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab05.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab05.py
@@ -22,18 +24,18 @@ uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab05.p
 
 ## 读 EvoFlow 源码
 
-- **长期记忆写入：atom 与 namespace**。[`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/namespaces.py) → [`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/store.py) → [`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/document_codec.py)
-- **召回、快照与注入**。[`h:memory/facade.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/facade.py) → [`h:memory/recall_snapshot.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/memory/recall_snapshot.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
-- **异步抽取与更新队列**。[`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/queue.py) → [`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/memory/updater.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
+- **长期记忆写入：atom 与 namespace**。[`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/namespaces.py) → [`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/store.py) → [`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/document_codec.py)
+- **召回、快照与注入**。[`h:memory/facade.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/facade.py) → [`h:memory/recall_snapshot.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/recall_snapshot.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
+- **异步抽取与更新队列**。[`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/queue.py) → [`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/updater.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
 
 按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
 
 ```bash
-uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch05_05_artifacts.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
 这个实验验证内存中的作用域、来源和覆盖行为。原仓落盘、召回快照与后台队列在对应章节定位。

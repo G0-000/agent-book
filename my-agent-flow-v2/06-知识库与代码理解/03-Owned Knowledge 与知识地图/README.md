@@ -1,5 +1,8 @@
 # 第 06.3 章　Owned Knowledge 与知识地图
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 知识库隔离与检索策略](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/04_retrieval_strategies.md)
 
 **知识点**　知识库可见性先限定候选来源，混合检索再组合稀疏、向量或图上的候选。最终回答可带引用用于复核。
@@ -21,11 +24,14 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`create_base`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/knowledge_owned.py#L161)
-2. [`kb_visible_to_principal`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/service.py#L575)
-3. [`ask`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/service.py#L2250)
-4. [`h:knowledge/owned/kg.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/knowledge/owned/kg.py)
+1. [`create_base`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/knowledge_owned.py#L161)
+2. [`kb_visible_to_principal`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/service.py#L575)
+3. [`ask`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/service.py#L2250)
+4. [`h:knowledge/owned/kg.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/kg.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
 用仿写用例建立不同 owner scope 的库，在其中一库上传 Markdown 并写一条实体关系，记录库、文档、片段 ID。对照原仓 kb_visible_to_principal 的 principal 分支和 ask 的来源返回。
@@ -34,10 +40,10 @@
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch05_03_owned.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch05_03_owned.py -q
 ```
 
 能列出允许访问范围内的库，导入产生 chunks，关系图显示预期节点与边。产品验收再加未授权查询和含来源回答。

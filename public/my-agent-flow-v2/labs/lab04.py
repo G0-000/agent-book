@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab04.py
 """Commit terminal events and replay them with a per-run cursor."""
 import sqlite3
 from contextlib import closing

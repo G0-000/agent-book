@@ -1,5 +1,8 @@
 # 第 10.2 章　复刻对照与差异台账
 
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
+
+
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md)
 
 **知识点**　按调用轨迹列出已实证的步骤和缺口，下次实现时才能针对未覆盖行为写回归用例。
@@ -21,22 +24,25 @@
 
 **EvoFlow 阅读顺序**
 
-1. [`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/docs/contribute/repo-map.md)
-2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/docs/user/getting-started/product-overview.md)
-3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/eval/case_spec.py)
+1. [`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/contribute/repo-map.md)
+2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md)
+3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 仿写与练习
 
-选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
+例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
 
 仿写代码对照见 [`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
 ## 4. 测试
 
-在仿写仓的 `backend/` 运行。
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
 ```bash
-uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。

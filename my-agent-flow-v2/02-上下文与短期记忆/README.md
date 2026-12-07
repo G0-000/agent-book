@@ -4,16 +4,18 @@
 
 学习阶段为「逐个加功能」。长对话里优先保留系统规则、本轮问题和最近完整一轮。
 
+**本篇从哪里开始：** 打开 [02.1 Context Window 与预算](01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
+
 ## 篇级最小闭环
 
 ### 给对话加上下文预算
 
 窗口上限约束实际能送给模型的内容，生产里通常按 token 估算并预留输出。练习按字符计费，便于手算，裁剪单位是一对完整历史消息。
 
-从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab02.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 ```bash
-uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab02.py
+uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab02.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab02.py
@@ -22,18 +24,18 @@ uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab02.p
 
 ## 读 EvoFlow 源码
 
-- **Context Window 与预算**。[`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/model_request_token_estimate.py) → [`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/capability_token_estimate.py) → [`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/tool_tokens.py)
-- **短期记忆：全量、滑窗、摘要**。[`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/working_memory.py) → [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77) → [`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/config/working_memory_config.py)
-- **压缩、自动续写与再注入**。[`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/compaction_trigger.py) → [`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/context_compaction_core.py) → [`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)
+- **Context Window 与预算**。[`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/model_request_token_estimate.py) → [`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/capability_token_estimate.py) → [`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/tool_tokens.py)
+- **短期记忆：全量、滑窗、摘要**。[`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/working_memory.py) → [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L77) → [`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/working_memory_config.py)
+- **压缩、自动续写与再注入**。[`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/compaction_trigger.py) → [`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/context_compaction_core.py) → [`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)
 
 按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
-在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py tests/chapters/test_ch02_02_short_term.py tests/chapters/test_ch02_03_compaction.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py tests/chapters/test_ch02_02_short_term.py tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 这个实验验证预算边界与轮次结构。实际 tokenizer、工具消息预算、摘要质量和注入规则分别在对应章节对照。

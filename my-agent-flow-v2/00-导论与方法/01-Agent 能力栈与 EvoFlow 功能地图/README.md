@@ -1,53 +1,37 @@
 # 第 00.1 章　Agent 能力栈与 EvoFlow 功能地图
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 模型与 Harness](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_harness/01_what_is_harness.md)
 
-**知识点**　模型根据输入给出结果，Harness 决定给它哪些消息、何时调用工具、何时结束，以及如何把结果交还调用方。
 
-**动手观察**　运行 00 篇实验后换一条用户消息，把输入、模型边界、输出三处圈出来，再查原仓的 Gateway 入口和图配置分别属于哪一层。
+[00 篇入口](../README.md#篇级最小闭环) · [全书覆盖矩阵](../../重编排框架与覆盖矩阵.md) · [agent_learning：Harness](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_harness/01_what_is_harness.md)
 
-[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
+**知识点**　模型负责根据输入生成文本或工具请求；应用/Harness 负责准备输入、选择模型、执行工具、更新状态并把结果交还用户。EvoFlow 是一个带 Gateway、Harness、Web/桌面、渠道、存储、知识、自动化和治理能力的完整应用，不能把任意一个 Agent 函数等同于整个产品。
 
-## 1. 功能与知识点
+## 本节目标与前置
 
-读完能从一次回答定位 HTTP、Agent 图、模型和流式输出的边界。
+- 目标：在隔离空目录创建消息数据类型，理解 `role` 和 `text` 是两项独立数据；确认类型注解本身不做运行时校验。
+- 前置：终端、文本编辑器、Python 3.12；无需 Git、依赖安装、模型密钥或仿写仓。
+- 工作目录：`/tmp/evo-study-00/`。它是本篇一次性练习根，与用户现有 `/Users/main/my-agent-flow/` 分开。
+- 本节只新建实验文件；不会改 EvoFlow 或用户仿写项目。
 
-- 模型把消息变成回答或工具请求。
-- 图决定下一步和停止条件。
-- 线程保存跨轮次状态，运行则对应其中一次执行。
-- SSE 将执行过程投影给客户端。
+## 源码依据与产品调用关系
 
-## 2. 最小调用链
+在当前 EvoFlow 源码 `ad05f276b3f6682366c944776e609924ff4ac47c` 中，`ThreadState` 扩展 LangGraph AgentState，包含 `messages`、`ui_messages`、上传文件、制品等运行字段；它是有运行用途的状态结构，不是本练习的 `Message` 类，也不负责模型生成。
 
-仿写仓的 `POST /api/chat` 校验 `ChatIn`、构造本轮输入、调用 Agent 图，再封装 SSE。EvoFlow 从 Gateway 路由装配查到 LangGraph 挂载，由 `backend/langgraph.json` 将 `lead_agent` 指向 `make_lead_agent`。
+- [`backend/packages/harness/evoflow/agents/thread_state.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py)：`ThreadState` 类型定义。它用于定义一轮图执行的状态形状。
+- [`backend/app/gateway/app.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/app.py)：`create_app` 装配 Gateway 与路由。
+- [`backend/app/gateway/router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/router_registry.py)：集中注册产品路由。
+- [`backend/langgraph.json`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/langgraph.json)：LangGraph 图名到图工厂的映射。
+- [`backend/packages/harness/evoflow/agents/lead_agent/agent.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py)：`make_lead_agent` 组装 Agent。
 
-**EvoFlow 阅读顺序**
+概念调用顺序为：启动应用 → 注册 API 路由 → 路由发起图执行 → Agent/Harness 准备状态和消息 → 模型返回回答或工具请求 → 工具（若有）执行并回传 → 图结束 → API 将流或结果交回客户端。每个产品路径的具体参数、持久化与失败出口要在对应章节继续追；本节的简单 `Message` 并未实现上述产品调用链。
 
-1. [`create_app`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/app.py#L343)
-2. [`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/router_registry.py)
-3. [`backend/langgraph.json`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/langgraph.json)
-4. [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)
+## 动手复刻
 
-## 3. 仿写与练习
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+## 知识小结与源码差异
 
-读 chat 的入参和 StreamingResponse，记下 thread_id 和用户文本分别去哪。再到 graph.py 找模型节点，最后对照测试中的 HTTP 请求和事件断言。
+- Agent 产品至少能分清模型、Harness、状态和外部入口；把这些边界混成一个“大模型函数”会让调用、失败与存储位置不清楚。
+- 本练习中的角色只有 `system/user/assistant` 三种提示；真实 EvoFlow 消息还可能包括工具调用、工具结果、多模态内容和元数据。
+- 本练习没有配置、网络请求或持久化。不要把它描述成真实模型调用。
 
-仿写代码对照见 [`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)。
-
-## 4. 测试
-
-在仿写仓的 `backend/` 运行。
-
-```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
-```
-
-画出 HTTP → 状态 → 图 → 模型 → SSE，给每条边标数据名。运行 HTTP 用例并在输出里找到结束事件。
-
-## 5. 完整化
-
-仿写仓用单路由展示最小链路。EvoFlow 的运行代理、会话管理和 v4 投影在 04、09 篇继续展开。
-
-## 6. 验收记录
-
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+[下一节：00.2 读源码与调用链接取证](../02-读源码与调用链接取证/动手实现.md) · [00 篇导航](../README.md)

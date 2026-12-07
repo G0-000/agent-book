@@ -4,12 +4,13 @@
 
 **知识点**　工具 schema 描述模型可以提出什么请求。应用完成执行后把原调用 ID 带回，模型才能关联观察结果。
 
-**动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写仓的 ToolMessage 断言。
+**动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写项目中的 ToolMessage 断言。
 
-> 状态：✅ 正文按六节写完；模型 ↔ 工具循环已接 `/api/chat`（统一走 `ToolExecutor` 中间件链），3 个循环用例通过。
+> 历史状态（未由本轮复跑）：正文按六节写完；模型 ↔ 工具循环已接 `/api/chat`（统一走 `ToolExecutor` 中间件链），3 个循环用例通过。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 01 篇　最小可运行 Agent
 
-本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1025)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -53,6 +54,7 @@ flowchart TD
 ### 2.1 执行与回灌
 
 ```python
+# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 for call in getattr(last, "tool_calls", None) or []:
     name, args, call_id = call.get("name"), call.get("args") or {}, call.get("id") or ""
     try:
@@ -69,6 +71,7 @@ for call in getattr(last, "tool_calls", None) or []:
 ### 2.2 路由
 
 ```python
+# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 def route_after_model(state):
     last = state["messages"][-1]
     if not getattr(last, "tool_calls", None):
@@ -85,6 +88,9 @@ def route_after_model(state):
 - 参数不合法：工具函数自己抛错，同样回灌。
 - 模型反复调同一个工具：靠 `max_tool_rounds` 兜底，不靠 prompt 自觉。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -119,12 +125,13 @@ EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
-当前结果：`3 passed`。
+历史测试结果（未由本轮复跑）：`3 passed`。
 
 ## 5. 完整化
 
@@ -148,9 +155,10 @@ uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
 预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。
@@ -158,3 +166,12 @@ uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ### 下一章依赖
 
 01.6 的流式层要把 `on_tool_end` 事件透出；如果工具循环在 SSE 里静默执行，用户只能看到长时间无输出。
+
+
+## 审计补充：历史工具回执配对 {#audit-receipt-pairs}
+
+上游 `backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py::sanitize_tool_call_pairs(messages)` 在模型调用前检查历史 tool-call 与 ToolMessage ID，返回修正后的消息列表或 `None`（无需改动），用于处理孤立调用、缺少回执或错位回执。仿写 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py::call_tools` 只在正常执行时保留原 ID；消息表回填不含工具消息，故没有等价的历史修复中间件。用 call-a、call-b 两条请求和缺失/错位回执观察清理前后模型输入。本轮只读核实符号，未运行此分支。详见[覆盖矩阵 01.5/04.2](../../重编排框架与覆盖矩阵.md)。
+
+源码锚点：[sanitize_tool_call_pairs](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py#L54)。
+
+跨章阅读：[ 04.2 恢复前的工具回执配对 ](../../04-运行状态与持久化/02-Checkpoint 与恢复/README.md#audit-receipt-pairs)。

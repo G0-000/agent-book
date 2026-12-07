@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab08.py
 """Atomically claim one UTC minute slot per task."""
 import sqlite3
 from contextlib import closing

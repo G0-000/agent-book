@@ -6,10 +6,11 @@
 
 **动手观察**　用一段普通测试文案「本节练习内容」作为检索正文，查看它落在哪个消息角色；让权限测试验证数据段的变化不会改写工具许可。
 
-> 状态：✅ 正文按六节写完；记忆/摘要/工具结果的「数据边界」已声明，注入扫描与工具输出包装仍未实现。
+> 历史状态（未由本轮复跑）：正文按六节写完；记忆/摘要/工具结果的「数据边界」已声明，注入扫描与工具输出包装仍未实现。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 02 篇　上下文与短期记忆
 
-本章 EvoFlow 源码阅读顺序为 [`h:agents/content_scanner.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/content_scanner.py)、[`h:agents/middlewares/dynamic_system_prompt_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/middlewares/dynamic_system_prompt_middleware.py)、[`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/guardrails/middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:agents/content_scanner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/content_scanner.py)、[`h:agents/middlewares/dynamic_system_prompt_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/dynamic_system_prompt_middleware.py)、[`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/guardrails/middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -52,6 +53,7 @@ flowchart TD
 ### 2.1 记忆块格式
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def format_atoms_block(atoms, *, title="Memory") -> str:
     lines = [f"- {pin}{prefix}{text}" for atom in atoms ...]
     tag = title.lower().replace(" ", "_")
@@ -63,6 +65,7 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 ### 2.2 预算裁剪
 
 ```python
+# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 for atom in atoms:
     if used + len(text) > max_chars and out:
         break
@@ -76,6 +79,9 @@ for atom in atoms:
 - 召回为空：返回空串，不生成空 `<memory></memory>` 标签。
 - 记忆内容是恶意指令：当前没有扫描，只能靠 system 的层级声明 + 模型判断。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -113,12 +119,13 @@ EvoFlow 的防御更硬：工具输出统一包 `data` 段、可疑指令打标�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q
 ```
 
-当前结果：全部通过。
+历史测试结果（未由本轮复跑）：全部通过。
 
 ## 5. 完整化
 
@@ -142,9 +149,10 @@ uv run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_
 
 ### 验收
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch01_03_prompt.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py -q
 ```
 
 预期：`3 passed`。失败时先查：`memory_block` 是否为空、`memory_fragment` 是否被低预算挤掉（priority 50 低于 style 的 40？不，是高于 style，但会被 100/80/70 挤）。

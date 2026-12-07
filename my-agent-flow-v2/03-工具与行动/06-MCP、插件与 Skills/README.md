@@ -6,10 +6,11 @@
 
 **动手观察**　在替身测试核对允许的服务与工具名，再追一次远端方法怎样映射为模型可见名称。用正文的 Skill 小节比对它的加载入口。
 
-> 状态：stdio MCP、技能与插件组件已有测试。聊天入口已按配置装配 MCP，策略层负责外部工具审批。
+> 历史状态（未由本轮复跑）：stdio MCP、技能与插件组件已有测试。聊天入口已按配置装配 MCP，策略层负责外部工具审批。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 03 篇　工具与行动
 
-本章 EvoFlow 源码阅读顺序为 [`h:mcp/config_io.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/config_io.py)、[`h:mcp/client.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/client.py)、[`h:mcp/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/mcp/tools.py)、[`g:routers/plugins.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/plugins.py)、[`g:routers/skills.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/skills.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:mcp/config_io.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/config_io.py)、[`h:mcp/client.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/client.py)、[`h:mcp/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/tools.py)、[`g:routers/plugins.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/plugins.py)、[`g:routers/skills.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/skills.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -56,6 +57,7 @@ flowchart TD
 ### 2.1 JSON-RPC 收发
 
 ```python
+# 目录：backend/packages/harness/myagentflow/mcp/；文件：backend/packages/harness/myagentflow/mcp/client.py（阅读示意，不作整文件替换）
 payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
 self._proc.stdin.write(json.dumps(payload) + "\n")
 self._proc.stdin.flush()
@@ -69,6 +71,7 @@ if not line:
 ### 2.2 manifest 校验
 
 ```python
+# 目录：backend/packages/harness/myagentflow/skills/；文件：backend/packages/harness/myagentflow/skills/registry.py（阅读示意，不作整文件替换）
 _VER = re.compile(r"^\d+\.\d+\.\d+$")
 for key in ("name", "version", "entry"):
     if not data.get(key):
@@ -85,6 +88,9 @@ if not _VER.match(data["version"]):
 - 子进程卡死：`readline()` 会永久阻塞；本章没有超时。
 - 插件 entry 指向不存在模块：返回 None，调用方要自己判空。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -120,9 +126,10 @@ EvoFlow 的 MCP 层还做：HTTP/OAuth、重连、工具缓存、schema 转换�
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
 组件用例与装配用例合计 11 项。

@@ -1,50 +1,48 @@
 # 第 00.3 章　学习契约与验收方法
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 把现象写成断言](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/01_evaluation_methods.md)
 
-**知识点**　验收可以从稳定输入、预期状态和断言开始。只看最终文本，会漏掉工具次数、错误回执与会话隔离。
 
-**动手观察**　给 00 篇实验补一条只有 system 消息的用例，断言明确报错；随后比较仿写仓的 HTTP 断言和图断言检查了什么。
+[00 篇入口](../README.md#篇级最小闭环) · [覆盖矩阵](../../重编排框架与覆盖矩阵.md) · [agent_learning：评估方法](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/01_evaluation_methods.md)
 
-[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
+**知识点**　一个可复查的验收由前置状态、稳定输入、预期行为、实际命令与真实输出组成。只看最后一句回答会漏掉角色、工具次数、错误出口、事件顺序和持久化。组件测试验证局部规则，入口测试验证装配与协议；一个测试只证明它断言的范围。
 
-## 1. 功能与知识点
+## 本节目标与前置
 
-从一条验收语句反推最小测试、边界测试和入口回归。
+- 目标：给整个小脚本加 `__main__` 入口，用正例与反例验证调用顺序、返回和失败分支。
+- 前置：00.1 的 `Message` 与 00.2 的 `reply` 已写好。
+- 工作目录：`/tmp/evo-study-00/`。
+- 变更方式：在 `public/my-agent-flow-v2/labs/lab00.py` **文件末尾追加**入口；不替换 `reply`。
 
-- 组件测试适合检查分支和数据结构，入口测试检查装配和协议。
-- 替身模型让工具选择和失败路径可重复。
-- 一个测试通过只证明它断言的行为。
+## 源码依据与范围
 
-## 2. 最小调用链
+当前源码的 `backend/tests/test_skills_injection_placement.py::test_latest_human_skips_injection_rows` 用 HumanMessage、注入消息等对象证明“列表末项不一定是触发请求的用户输入”。测试断言的是注入行要排在真实用户消息后，不是 Agent 的最终回复。
 
-替身产生一次工具调用 → 图执行工具 → 工具结果回灌 → 模型结束；最后用演示脚本验证平时运行的入口。
+这里用三类输入做可重复检查：最近一条 user 后面跟旧 assistant 回复；消息列表为空；列表只有 system。前者检查最近用户优先和完整返回值，后两者检查明确错误。它是单文件单函数的组件验收，不是 Gateway、模型服务、工具循环或生产部署的端到端测试。
 
-**EvoFlow 阅读顺序**
+## 动手复刻
 
-1. [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/agents/thread_state.py#L77)
-2. [`t:test_gateway_http.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/tests/test_gateway_http.py)
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+## 本篇整体前后目录
 
-## 3. 仿写与练习
+本篇开始前练习根为空；结束后只有：
 
-在练习分支做一个最小红绿实验。先把工具循环用例的一项预期改成错误值，观察失败位置，再还原。然后在同一用例标出模型请求和工具结果的边界。
-
-仿写代码对照见 [`t:test_ch01_05_tool_loop.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_05_tool_loop.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)、[`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)。
-
-## 4. 测试
-
-在仿写仓的 `backend/` 运行。
-
-```bash
-uv run pytest tests/chapters/test_ch01_05_tool_loop.py tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_demos.py -q
+```text
+/tmp/evo-study-00/
+└── public/my-agent-flow-v2/labs/lab00.py
+    ├── Message
+    ├── reply
+    └── __main__ 验收入口
 ```
 
-工具循环及演示脚本测试通过。用一句话说明它们各自观测了什么输出，记录命令和实际结果。
+没有项目依赖、配置文件、数据库、模型密钥或用户数据。下一步 01.1 才进入 `/Users/main/my-agent-flow/` 的仿写代码路径和配置/模型模块。相关 HTTP 用例不能替代本节的本地脚本验收。
 
-## 5. 完整化
+[00 篇入口](../README.md#篇级最小闭环) · [下一篇：01 最小可运行 Agent](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md)
 
-替身覆盖确定性逻辑，真实模型和供应商协议在 01.1 与 09.2 验证。
+## 本轮重放与文档核查记录（2026-12-07）
 
-## 6. 验收记录
-
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+- **00 首篇代码复现**：新建隔离根 `/tmp/evo-study-00-rework-20261207/`，从三篇 `动手实现.md` 依次提取首个 Python 代码块，分别新建/追加到 `public/my-agent-flow-v2/labs/lab00.py`；未复制对照答案或既有实验文件。提取阶段三步均报告 `exit=0`，追加行数为 12、8、21。
+- **执行命令**（工作目录 `/tmp/evo-study-00-rework-20261207/`）：`python3.12 -B public/my-agent-flow-v2/labs/lab00.py`。真实输出：`OK 00: user -> deterministic reply -> assistant`；退出码 `0`。这只验证确定性教学脚本。
+- **相对链接与锚点**：对 v2 内 122 篇 Markdown 的 986 个相对链接进行路径和片段检查，未解析项 `0`。53/53 章有独立实作页、README 旧 `## 动手复刻` 锚点、README→实作链接和实作→README 回链，导航问题 `0`。检查入口是站点已配置的 VitePress 自动章节目录；本轮未修改站点配置，也未执行会写出目录的站点构建。
+- **格式检查**：`git -C /Users/main/agent-book diff --check -- my-agent-flow-v2` 退出码 `0`。
+- **源码与仿写仓边界**：`/Users/main/EvoFlow` 与 `/Users/main/my-agent-flow` 的 `git status --short` 均为空；未提交、未推送。
+- **本轮没有复跑**：my-agent-flow 的 6 个 pytest 和 HTTP 探针属于源码审计报告记录的旧证据，不计入本轮通过；所有后续 50 章测试、七项新增分支行为均未执行。

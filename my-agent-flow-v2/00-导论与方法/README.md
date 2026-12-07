@@ -1,52 +1,55 @@
 # 第 00 篇　导论与方法
 
-[学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md)
+[学习路线](../README.md#学习路线) · [重编排覆盖矩阵](../重编排框架与覆盖矩阵.md) · [源码、功能与知识索引](../EvoFlow-源码与功能索引.md)
 
-学习阶段为「最小闭环」。先构造一条用户消息，用固定模型边界返回一条助手消息，再把同样的三个边界映射到 EvoFlow。
+本篇先建立能力地图，再学习读调用链和验收行为。练习从隔离空目录开始；脚本仅用确定性输入，不调用模型，也不触碰既有仿写项目。
 
-## 篇级最小闭环
+## 篇级最小闭环：从空目录写消息往返 {#篇级最小闭环}
 
-### 读懂一次模型请求
+只需 Python 3.12（命令 `python3.12`）、终端和文本编辑器。练习根固定为 `/tmp/evo-study-00/`，与已有 `/Users/main/my-agent-flow/` 项目分开。
 
-模型 API 接收一组有角色的消息。角色决定消息在协议里的位置，运行框架负责请求、状态和结果。确定性替身让相同输入每次都有相同形状。
+1. 在终端运行 `mkdir -p /tmp/evo-study-00`，后续始终在此练习根操作。不要在 `/Users/main/EvoFlow/` 或 `/Users/main/my-agent-flow/` 中创建实验文件。
+2. [00.1 写消息类型](./01-Agent%20能力栈与%20EvoFlow%20功能地图/动手实现.md)：新建 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab00.py`，定义带 `role` 与 `text` 的 `Message`。
+3. [00.2 写调用边界](./02-读源码与调用链接取证/动手实现.md)：在同一个文件末尾追加 `reply()`，从尾部选择最近的 user 消息。
+4. [00.3 写验收入口](./03-学习契约与验收方法/动手实现.md)：继续在同一个文件末尾追加 `__main__` 入口，验证正例和缺少 user 的错误路径。
 
-从文档仓 `agent-book/` 根目录运行，使用 Python 3.12。实验使用固定样例或临时目录，运行时无需模型密钥。
+首次按顺序执行以上三个章节的独立实作文章。无需克隆代码、配置模型、Git、uv 或 pytest。每篇文章独立说明目标、前置、目录变化、文件位置与新建/追加位置、参数和返回、运行目录与预期结果。
 
-```bash
-uv run --no-project --python 3.12 python -B public/my-agent-flow-v2/labs/lab00.py
-```
+<details><summary>对照答案：课程仓库内的 lab00.py</summary>
 
 <<< ../../public/my-agent-flow-v2/labs/lab00.py
 
-看到 `OK 00:` 即通过文件中的断言。修改 user 的文字并更新预期，再删掉 user。前者应返回对应文本，后者应触发 ValueError。
+</details>
 
 ## 读 EvoFlow 源码
 
-- **Agent 能力栈与 EvoFlow 功能地图**。[`create_app`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/app.py#L343) → [`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/router_registry.py) → [`backend/langgraph.json`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/langgraph.json)
-- **读源码与调用链接取证**。[`g:router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/router_registry.py) → [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/routers/langgraph_proxy.py) → [`g:v4/durable_replay.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/app/gateway/v4/durable_replay.py)
+按当前只读基线 `ad05f276b3f6682366c944776e609924ff4ac47c` 阅读实际产品装配：
 
-按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
+1. [`backend/app/gateway/app.py:create_app`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/app.py#L343) 创建应用。
+2. [`backend/app/gateway/router_registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/router_registry.py) 注册 API 路由。
+3. [`backend/langgraph.json`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/langgraph.json) 将图名映射到图工厂。
+4. [`backend/packages/harness/evoflow/agents/lead_agent/agent.py:make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021) 装配 Agent。
+
+从入口往下记录调用者、被调函数、输入字段、返回或副作用、失败出口；不以“搜索到了一个同名函数”代替可达性证据。
 
 ## 运行与验收
 
-在仿写仓 `my-agent-flow/backend/` 运行。测试使用各自的替身与数据。
+工作目录：`/tmp/evo-study-00/`。完成 00.3 后运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
+python3.12 -B public/my-agent-flow-v2/labs/lab00.py
 ```
 
-这个实验验证消息进出模型边界的形状与错误行为。桌面请求和真实 Provider 由相应入口验证。
+预期打印 `OK 00: user -> deterministic reply -> assistant`。断言失败会显示异常位置并返回非零状态。不要使用 `-O`，它会关闭断言。此命令只验收本地脚本，不证明真实 Provider、HTTP、渠道或生产调度通过。
 
 ## 章节
 
-| 章节 | 对应知识 |
-|---|---|
-| [00.1 Agent 能力栈与 EvoFlow 功能地图](./01-Agent%20%E8%83%BD%E5%8A%9B%E6%A0%88%E4%B8%8E%20EvoFlow%20%E5%8A%9F%E8%83%BD%E5%9C%B0%E5%9B%BE/README.md) | [agent_learning · 模型与 Harness](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_harness/01_what_is_harness.md) |
-| [00.2 读源码与调用链接取证](./02-%E8%AF%BB%E6%BA%90%E7%A0%81%E4%B8%8E%E8%B0%83%E7%94%A8%E9%93%BE%E6%8E%A5%E5%8F%96%E8%AF%81/README.md) | [agent_learning · 沿请求追调用链](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_intro/03_architecture.md) |
-| [00.3 学习契约与验收方法](./03-%E5%AD%A6%E4%B9%A0%E5%A5%91%E7%BA%A6%E4%B8%8E%E9%AA%8C%E6%94%B6%E6%96%B9%E6%B3%95/README.md) | [agent_learning · 把现象写成断言](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/01_evaluation_methods.md) |
+| 章节 | 知识主题 | 独立实作文章 |
+|---|---|---|
+| [00.1 Agent 能力栈与 EvoFlow 功能地图](./01-Agent%20能力栈与%20EvoFlow%20功能地图/README.md) | 模型、Harness、状态和产品模块边界 | [打开 00.1](./01-Agent%20能力栈与%20EvoFlow%20功能地图/动手实现.md) |
+| [00.2 读源码与调用链接取证](./02-读源码与调用链接取证/README.md) | 入口、装配、调用、状态、返回与失败 | [打开 00.2](./02-读源码与调用链接取证/动手实现.md) |
+| [00.3 学习契约与验收方法](./03-学习契约与验收方法/README.md) | 正例、反例、断言范围和可复查证据 | [打开 00.3](./03-学习契约与验收方法/动手实现.md) |
 
-## v1 参考
+## 旧篇参考
 
-- [00-导论](../../my-agent-flow/00-导论/README.md)
-- 用法：v1 第 00 部分：项目总览、目录、运行方式、完整度审计。
-- 注意：v1 是实现手册，v2 只借它的源码核对与文件地图；不要把 v1 的章节编号当成 v2 的学习顺序。
+[v1 的 00 导论](../../my-agent-flow/00-导论/README.md) 是历史资料。稳定编号、新旧章节映射及缺口以[重编排框架与覆盖矩阵](../重编排框架与覆盖矩阵.md)为准。

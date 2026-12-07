@@ -6,10 +6,11 @@
 
 **动手观察**　把 02 篇里 limit 从 18 改成 17，验证最近一轮整体被裁掉；对照原仓的估算入口查工具定义在哪计入。
 
-> 状态：✅ 样板章（正文按六节写完；预算组件已通过 `ContextManager` 接进图，接线边界见 §6）。
+> 历史状态（未由本轮复跑）：样板章（正文按六节写完；预算组件已通过 `ContextManager` 接进图，接线边界见 §6）。
+> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 > 所属：第 02 篇　上下文与短期记忆
 
-本章 EvoFlow 源码阅读顺序为 [`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/model_request_token_estimate.py)、[`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/capability_token_estimate.py)、[`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/85d2892814b004cae47e50a02326e5b0a517f814/backend/packages/harness/evoflow/context/tool_tokens.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
+本章 EvoFlow 源码阅读顺序为 [`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/model_request_token_estimate.py)、[`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/capability_token_estimate.py)、[`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/tool_tokens.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -78,6 +79,9 @@ flowchart TD
 - 落盘目录不可写：`OSError` 时退回截断摘要，不阻断工具调用。
 - 重复落盘：文件名含内容哈希，同一内容重放命中同一文件，不互相覆盖。
 
+## 动手复刻
+
+本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -91,6 +95,7 @@ flowchart TD
 ### 3.1 阈值与回填
 
 ```python
+# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/budget.py（阅读示意，不作整文件替换）
 DEFAULT_CONTEXT = 256_000
 AUTO_COMPACT_RATIO = 0.9
 ABSOLUTE_CAP = 150_000
@@ -115,6 +120,7 @@ def refill_target(threshold: int, same_turn: bool = False) -> int:
 ### 3.2 中间截断
 
 ```python
+# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/tool_output_truncation.py（阅读示意，不作整文件替换）
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
     """中间截断到 max_tokens：保留头尾，中间放省略标记。"""
     raw = str(text or "")
@@ -146,6 +152,7 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 ### 3.3 落盘信封
 
 ```python
+# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/large_result_store.py（阅读示意，不作整文件替换）
 def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
     n = len(content)
     if n <= THRESHOLD_CHARS or is_persisted_output_content(content):
@@ -179,9 +186,10 @@ def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
 
 ### 4.2 运行
 
+工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
 ```bash
-cd /Users/main/my-agent-flow/backend
-uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
+uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
 ```
 
 基线共 7 个用例。新增三项断言覆盖分层配额总量、旧工具结果裁剪和 `prepare` 的历史配额。
@@ -199,3 +207,10 @@ uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_
 ### 下一章依赖
 
 02.2 的短期记忆策略要用本章的预算：全量/滑窗/摘要不是三种文风，而是三种“在预算内保留什么”的选择。
+
+
+## 审计补充：前缀缓存命中诊断 {#audit-cache-diagnostics}
+
+上游 `observability/cache_metrics.py::diagnose_cache_hit` 根据供应商 usage/cache token 诊断命中，`inspect_request_cache_risks` 检查请求缓存风险；`queries.py` 与 `summaries.py` 有调用点。输入是用量指标和请求特征，输出分类/风险说明；供应商未报告应是 unknown，不能记成零命中，冷启动写入也要与命中区分。仿写 `context/budget.py` 和 `observability/trace.py` 分别做预算与轨迹，没有相等的供应商缓存诊断。本轮未用真实供应商数据验证。详见[覆盖矩阵 02.1/09.6](../../重编排框架与覆盖矩阵.md)。
+
+源码锚点：[命中诊断](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/cache_metrics.py#L184)、[请求风险诊断](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/cache_metrics.py#L91)、[queries 调用点](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/queries.py#L1373)。

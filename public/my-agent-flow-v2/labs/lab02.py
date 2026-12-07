@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab02.py
 """Keep complete historical turns under a teaching character budget."""
 from lab00 import Message
 

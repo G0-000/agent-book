@@ -1,3 +1,4 @@
+# 目录：public/my-agent-flow-v2/labs/；文件：public/my-agent-flow-v2/labs/lab05.py
 """Remember a confirmed preference inside a named scope."""
 from dataclasses import dataclass
 
