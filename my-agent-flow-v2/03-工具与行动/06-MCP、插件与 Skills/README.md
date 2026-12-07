@@ -109,9 +109,32 @@ HTTP/SSE 传输要额外处理鉴权、重连、会话 id；stdio 把「协议�
 
 MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
 
-### 3.3 上游对照
+### 3.3 Harbor404 架构建议与 EvoFlow 两条真实调用链
 
-EvoFlow 的 MCP 层还做：HTTP/OAuth、重连、工具缓存、schema 转换、按 server 限权；Skills 还做热插拔、依赖安装、版本升级。本章只做本地 stdio + 基础生命周期。
+Harbor404 的《[MCP 中台 Tool 数量治理成熟架构方案](https://harbor404.fushenlin.com/notes/mcp-tool-governance-architecture/)》建议按业务域拆 Server、用 Scope 做确定性授权过滤、运行时检索/rerank 以缩小候选，并通过离线相似度与 LLM 初筛、人工复核治理重复工具。它提醒我们工具数量会增加 schema 上下文成本、选择混淆和权限维护难度；语义相近不应直接自动合并或删除。这些是架构建议，不是 EvoFlow 实现证明。
+
+以下源码结论均对应固定提交 [`ad05f276`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c)。**外部 MCP 客户端接入**（本章现有 `config_io.py → client.py → tools.py`）与 EvoFlow 自带的 **MCP 服务端**是两条方向相反的链，不要混为同一条调用链。
+
+#### 3.3.1 MCP 服务端：请求进入 CapabilityRegistry
+
+```text
+FastAPI POST /mcp
+  → mcp_post：校验 bearer token、构造 remote CallerCtx、解析 JSON-RPC
+  → handle_mcp_request
+  → tools/list：CapabilityRegistry.tool_specs(Surface.Remote)
+  → tools/call：CapabilityRegistry.dispatch(name, args, caller_ctx)
+  → 权限决策 → 参数模型校验/handler → MCP 文本结果
+```
+
+- 入口 [`app/gateway/routers/mcp_server.py` 的 `mcp_post`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/mcp_server.py#L145) 从 Authorization bearer token 解析调用者；`_build_caller_ctx` 固定设置 `remote=True` 并携带 identity id（[`L112`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/mcp_server.py#L112)）。无效凭证在进入 JSON-RPC 路由前失败；坏 JSON 返回 400。
+- [`mcp/server.py` 的 `_handle_tools_list` 与 `_handle_tools_call`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/server.py#L149) 分别列出 Remote surface 可见工具、把调用交给 registry。未知方法名、拒绝、需要确认和参数校验错误有逻辑错误结果；成功时运行 handler 并回 MCP text content。确认需求/逻辑错误与传输层 HTTP/JSON-RPC 失败应区分。
+- [`capability/registry.py` 的 `tool_specs`/`dispatch`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L270)：列表会隐藏在该 surface 被硬拒绝的能力；调用前按 `CallerCtx.surface()` 与 danger 元数据决策，Deny 返回 error，Confirm 返回 `needs_confirmation`，Allow 才进入 handler。handler 包装器通过 [`Capability.from_model`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L166) 用 Pydantic 校验参数，校验失败返回结构化错误；重复注册会抛 `ValueError`（[`register`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L253)）。HTTP 入口调用者与注册/策略实现共同构成这条链；不可把它缩写成“按业务域自动拆分与发现”。
+
+#### 3.3.2 Agent 运行时发现：按需披露 schema，不是向量检索
+
+`make_lead_agent` 在 `tool_search` 配置开启时建立 deferred registry，并装配 `DeferredToolFilterMiddleware`；模型调用前 `_filter_tools` 隐藏尚未加载的 schema，已显式装配的 MCP 工具保持可见。模型调用 `tool_search` 后，`DeferredToolRegistry.search` 用精确名称、关键词/正则匹配描述，候选最多 10 个；随后 middleware 把命中的确切工具名写入状态供后续调用。入口可从 [`lead_agent/agent.py` 的 `_build_middlewares`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L794) 追到 [`DeferredToolFilterMiddleware._filter_tools`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/deferred_tool_filter_middleware.py#L113)、[`DeferredToolRegistry.search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/builtins/tool_search.py#L65) 和 [`tool_search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/builtins/tool_search.py#L263)。这是运行时渐进披露；已读实现使用名称/文本匹配，不等同于 Harbor404 建议的 BM25/向量检索与 rerank。
+
+本次核对确认了 surface/danger 权限门、Remote 工具列表、受控 dispatch 和渐进 schema 发现。**业务域 Server 分区、离线相似度 + LLM 判重 + 人工复核**在本次检查的调用链中没有实现证据，暂列知识扩展/待核实；这不是对整个仓库的全局缺失结论。仿写章仍是本地 stdio MCP、插件与 Skills 生命周期教学，不据此新增上游没有证据的功能。
 
 ## 4. 测试
 

@@ -236,21 +236,21 @@ const myAgentFlowV2Parts = docCodeTree(
   myAgentFlowV2Root,
   '/my-agent-flow-v2',
   numericPrefixSort,
-).filter((item) => /^\d{2}-/.test(item.text) && item.text !== '00-总览')
+).filter((item) => /^\d{2}-/.test(item.text) && !['00-总览', '00-导论与方法'].includes(item.text))
 
 export const myAgentFlowV2Sidebar: DefaultTheme.SidebarItem[] = [
   {
     text: 'my-agent-flow-v2',
     items: [
-      { text: '学习路线', link: '/my-agent-flow-v2/README' },
-      { text: '十一篇总览', link: '/my-agent-flow-v2/00-总览' },
+      { text: '学习版首页', link: '/my-agent-flow-v2/README' },
+      { text: '正文目录与覆盖矩阵', link: '/my-agent-flow-v2/重编排框架与覆盖矩阵' },
       { text: '源码、功能与知识索引', link: '/my-agent-flow-v2/EvoFlow-源码与功能索引' },
     ],
   },
   { text: '最小闭环', items: myAgentFlowV2Parts.slice(0, 2) },
-  { text: '逐个加功能', items: myAgentFlowV2Parts.slice(2, 7) },
-  { text: '多功能协作', items: myAgentFlowV2Parts.slice(7, 9) },
-  { text: '接成产品', items: myAgentFlowV2Parts.slice(9) },
+  { text: '能力扩展', items: myAgentFlowV2Parts.slice(2, 6) },
+  { text: '多功能协作', items: myAgentFlowV2Parts.slice(6, 8) },
+  { text: '产品化验收', items: myAgentFlowV2Parts.slice(8) },
 ]
 
 export const agentFlowSidebar: DefaultTheme.SidebarItem[] = [
