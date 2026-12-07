@@ -41,6 +41,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build with VitePress
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm docs:build
 
       - name: Upload artifact
