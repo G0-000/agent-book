@@ -55,7 +55,11 @@ flowchart TD
 
 ### 2.1 路径优先级
 
-EvoFlow 对应实现：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145`（`AppConfig.resolve_config_path`）。下方代码是仿写仓 `myagentflow` 的阅读示意，不是 EvoFlow 原码；上游还会检查配置文件是否存在，并在当前目录找不到时回退到父目录。
+EvoFlow 对应实现：`AppConfig.resolve_config_path`，源码完整路径：
+
+`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py`
+
+下方是课程仿写代码（非 EvoFlow 源码），目标文件为 `backend/packages/harness/myagentflow/config/app_config.py`；它与 EvoFlow 上游实现存在差异，不能冒充逐字原码。上游还会检查配置文件是否存在，并在当前目录找不到时回退到父目录。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/config/；文件：backend/packages/harness/myagentflow/config/app_config.py（阅读示意，不作整文件替换）
@@ -124,6 +128,10 @@ def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
 网关级的 `base_url`/`api_key` 下发到每个模型条目：写一次网关配置，不用每条模型重复填。
 
 ### 3.2 工厂只做实例化
+
+**仿写/教学示例（非 EvoFlow 源码）：** stub 分支是仿写仓离线测试替身；EvoFlow factory 根据已配置 provider 创建模型，不含该 stub 分支。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/models/factory.py`**）：** stub 分支是仿写仓离线测试替身；EvoFlow factory 根据已配置 provider 创建模型，不含该 stub 分支。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/models/；文件：backend/packages/harness/myagentflow/models/factory.py（阅读示意，不作整文件替换）

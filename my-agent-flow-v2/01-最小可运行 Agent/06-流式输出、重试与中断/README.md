@@ -81,6 +81,10 @@ if should_cancel is not None and should_cancel():
 
 ### 2.3 终态保护
 
+**仿写/教学示例（非 EvoFlow 源码）：** rec.cancelled 是仿写内存对象上的取消标记；EvoFlow lifecycle 通过持久化 turn 状态和 force_end/start 流程管理运行，不是此事件对象逻辑。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/session_execution/lifecycle.py`**）：** rec.cancelled 是仿写内存对象上的取消标记；EvoFlow lifecycle 通过持久化 turn 状态管理运行，不是此事件对象逻辑。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/session_execution/；文件：backend/packages/harness/myagentflow/session_execution/lifecycle.py（阅读示意，不作整文件替换）
 if rec.cancelled.is_set() and status == "finished":

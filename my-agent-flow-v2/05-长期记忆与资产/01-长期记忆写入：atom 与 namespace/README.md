@@ -68,6 +68,10 @@ if (conf < 0.55 and not pin and not subject_key
 
 ### 2.2 同主题替换
 
+**仿写/教学示例（非 EvoFlow 源码）：** subject_key 更新逻辑是概念化伪码；EvoFlow upsert_atom 以实际存储更新/修订策略处理冲突，不等同于此处原地替换叙述。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/store.py`**）：** subject_key 更新逻辑是概念化伪码；EvoFlow upsert_atom 以真实存储更新/修订策略处理冲突，不等同于此处原地替换叙述。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/store.py（阅读示意，不作整文件替换）
 if subject_key:

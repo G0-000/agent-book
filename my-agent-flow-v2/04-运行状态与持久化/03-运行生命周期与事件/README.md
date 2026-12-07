@@ -58,6 +58,10 @@ flowchart TD
 
 ### 2.1 单活判定
 
+**仿写/教学示例（非 EvoFlow 源码）：** active dict 是教学用单进程状态；EvoFlow lifecycle 使用持久化 turn/session 记录管理活动状态，语义及并发边界不同。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/session_execution/lifecycle.py`**）：** active dict 是教学用单进程状态；EvoFlow lifecycle 使用持久化 turn/session 记录管理活动状态，语义及并发边界不同。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/session_execution/；文件：backend/packages/harness/myagentflow/session_execution/lifecycle.py（阅读示意，不作整文件替换）
 active = self.active_for_thread(thread_id)
@@ -68,6 +72,10 @@ if active is not None:
 不是「后来的覆盖前面的」：两条同时跑会各自写 checkpoint，历史交错，恢复时无法判断哪条是事实。
 
 ### 2.2 终态保护
+
+**仿写/教学示例（非 EvoFlow 源码）：** 该 terminal 状态校验是仿写枚举逻辑；EvoFlow lifecycle 通过数据库状态更新和终态/抢占规则控制结束，不是此函数片段。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/session_execution/lifecycle.py`**）：** 该 terminal 状态校验是仿写枚举逻辑；EvoFlow lifecycle 通过数据库状态更新和终态/抢占规则控制结束。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/session_execution/；文件：backend/packages/harness/myagentflow/session_execution/lifecycle.py（阅读示意，不作整文件替换）

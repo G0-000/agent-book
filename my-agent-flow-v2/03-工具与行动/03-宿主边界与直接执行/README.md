@@ -55,6 +55,10 @@ flowchart TD
 
 ### 2.1 路径解析
 
+**仿写/教学示例（非 EvoFlow 源码）：** 课程示例把路径限制在 workspace root 下；EvoFlow workspace_path_guard 的 workspace hint 是可选提示，不做这类根目录 confinement。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/host_direct/workspace_path_guard.py`**）：** 课程示例把路径限制在 workspace root 下；EvoFlow workspace_path_guard 的 workspace hint 可选，不做这类根目录限制。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/tools/host_direct/；文件：backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py（阅读示意，不作整文件替换）
 root = Path(os.path.realpath(str(workspace)))

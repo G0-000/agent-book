@@ -55,6 +55,10 @@ flowchart TD
 
 ### 2.1 拼装
 
+**仿写/教学示例（非 EvoFlow 源码）：** Fragment 优先级列表是本课程的提示组装模型；EvoFlow 使用结构化 prompt sections 和实际 profile/memory 注入开关，不采用此列表数据结构。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/lead_agent/prompt.py`**）：** Fragment 优先级列表是本课程的提示组装模型；EvoFlow 使用结构化 prompt sections 和实际 profile/memory 注入开关，不采用此数据结构。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/prompt.py（阅读示意，不作整文件替换）
 fragments = [
@@ -72,6 +76,10 @@ return compose(fragments, max_chars=max_chars)
 `compose()` 按 priority 从高到低装，超预算就跳过整段。顺序是「最重要的先占位」，不是「按章节顺序排」。
 
 ### 2.2 记忆片段的边界
+
+**仿写/教学示例（非 EvoFlow 源码）：** 这是课程内的 memory Fragment 构造示例；EvoFlow 由 build_memory_injection_sections 组装多类记忆区块，路径仅作功能对照。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/lead_agent/prompt.py`**）：** 这是课程内 memory Fragment 构造示例；EvoFlow 由 build_memory_injection_sections 组装多类记忆区块。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/prompt.py（阅读示意，不作整文件替换）

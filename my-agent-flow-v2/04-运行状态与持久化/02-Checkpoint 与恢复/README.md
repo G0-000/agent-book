@@ -56,7 +56,7 @@ flowchart TD
 
 ### 2.1 构建
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`。只摘出 SQLite saver 建立路径；省略上游连接生命周期、配置解析及持久化连接/WAL 等外围处理。
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`。摘出 SQLite saver 建立路径并保留 WAL 与 busy_timeout 设置；省略上游配置解析、连接路径规整、长连接生命周期及关闭处理。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/provider.py（阅读示意，不作整文件替换）
@@ -72,7 +72,7 @@ if backend == "sqlite":
 
 ### 2.2 剥对话的边界
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`。对应 unresolved tool-call 检查；课程版省略上游对消息类型和 tool-call id 配对等多种形态的兼容处理。
+**EvoFlow 主流程简化摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:81-101`。其中第 89—90 行调用 `has_unresolved_tool_calls`；该辅助函数定义在同文件 `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`。课程版保留“有未决工具调用则保留 checkpoint，否则清理对话 channel”的主流程，省略辅助检查对字典/对象消息、kwargs 和多种 tool-call id 形态的兼容处理。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py（阅读示意，不作整文件替换）

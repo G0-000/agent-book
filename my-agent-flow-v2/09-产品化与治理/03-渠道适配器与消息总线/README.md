@@ -60,6 +60,10 @@ flowchart TD
 
 ### 2.1 入站解析
 
+**仿写/教学示例（非 EvoFlow 源码）：** 课程段解析 JSON 字符串和 mention 文本；EvoFlow Feishu handler 处理 SDK event 对象及发送者/消息类型等字段，非源码摘录。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/app/channels/feishu.py`**）：** 课程段解析 JSON 字符串和 mention 文本；EvoFlow Feishu handler 处理 SDK event 对象及发送者/消息类型等字段，非源码摘录。
+
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
 raw = json.loads(message["content"])          # content 是字符串，不是对象
@@ -69,6 +73,10 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 `message_type != "text"` 直接返回 `None`。图片/文件后续要做，但必须先有媒体下载与存储，不能把 `content` 里的 file_key 当文本塞给模型。
 
 ### 2.2 thread 映射
+
+**仿写/教学示例（非 EvoFlow 源码）：** thread_id 的 topic 拼接是课程消息类型示例；EvoFlow InboundMessage 的 thread/context 语义由 channel 消息模型定义，不是此 property 原码。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/app/channels/message_bus.py`**）：** thread_id 的 topic 拼接是课程消息类型示例；不是 EvoFlow channel message 的 property 原码。
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
@@ -82,6 +90,10 @@ def thread_id(self) -> str:
 同一群聊共用一个 thread，checkpointer 才有连续上下文。若按 `message_id` 建 thread，每句话都是新会话，Agent 永远「第一次见你」。
 
 ### 2.3 出站
+
+**仿写/教学示例（非 EvoFlow 源码）：** 此段直接构造 HTTP endpoint/JSON body；EvoFlow Feishu adapter 使用其 SDK/client 发送流程及实际错误处理，不是这段请求代码。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/app/channels/feishu.py`**）：** 此段直接构造 HTTP endpoint/JSON body；EvoFlow Feishu adapter 使用 SDK/client 发送及对应错误处理流程。
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
@@ -119,6 +131,10 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 ### 3.1 总线分发
 
+**仿写/教学示例（非 EvoFlow 源码）：** 课程 bus 直接 await handler 并返回响应；EvoFlow publish_inbound 将消息放入异步队列，由消费端处理，调用时序不同。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/app/channels/message_bus.py`**）：** 课程 bus 直接 await handler 并返回响应；EvoFlow publish_inbound 将消息放入异步队列，由消费端处理，调用时序不同。
+
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
 async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
@@ -135,6 +151,10 @@ async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
 handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就不必起模型。
 
 ### 3.2 复用主链路
+
+**仿写/教学示例（非 EvoFlow 源码）：** 此处直接 build_graph(...).ainvoke 是最小示例；EvoFlow channel service 通过 channel manager/session 与运行时入口衔接，不是本段调用。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/app/channels/service.py`**）：** 此处直接 build_graph(...).ainvoke 是最小示例；EvoFlow channel service 经 channel manager/session 与运行时入口衔接。
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/service.py（阅读示意，不作整文件替换）

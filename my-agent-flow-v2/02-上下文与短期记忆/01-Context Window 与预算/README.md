@@ -153,7 +153,7 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 
 ### 3.3 落盘信封
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-206`。沿用 maybe_persist 的落盘/引用思路；省略上游 feature/config gate、线程引用登记、摘要封装和 OSError 回退。
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188`。课程代码保留 OSError 回退分支；上游另有配置与功能开关、线程引用登记及完整摘要信封细节。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/large_result_store.py（阅读示意，不作整文件替换）

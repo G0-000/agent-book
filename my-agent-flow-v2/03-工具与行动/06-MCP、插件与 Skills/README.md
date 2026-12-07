@@ -56,6 +56,10 @@ flowchart TD
 
 ### 2.1 JSON-RPC 收发
 
+**仿写/教学示例（非 EvoFlow 源码）：** 此代码手写 stdio JSON-RPC 请求；EvoFlow MCP client 采用 MultiServerMCPClient 配置/生命周期，不是该原始传输客户端。
+
+**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/mcp/client.py`**）：** 此代码手写 stdio JSON-RPC 请求；EvoFlow MCP client 使用 MultiServerMCPClient 配置和生命周期，不是该原始传输客户端。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/mcp/；文件：backend/packages/harness/myagentflow/mcp/client.py（阅读示意，不作整文件替换）
 payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
