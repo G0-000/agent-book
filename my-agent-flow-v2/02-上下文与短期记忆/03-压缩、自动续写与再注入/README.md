@@ -6,11 +6,6 @@
 
 **动手观察**　跑压缩用例，记录触发前后消息数和保留的事实。加入一个未完成步骤，检查摘要中对它还有明确记录。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；压缩与续写已接进 `build_graph`，摘要按轮再注入。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 02 篇　上下文与短期记忆
-
-本章 EvoFlow 源码阅读顺序为 [`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/compaction_trigger.py)、[`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/context_compaction_core.py)、[`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -65,8 +60,7 @@ flowchart TD
 
 ### 2.2 续写判定
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 finish = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
 return finish in {"length", "max_tokens", "max_output_tokens"}
@@ -83,7 +77,9 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`，找到 `needs_continuation`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -95,8 +91,7 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 ### 3.1 压缩核心
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 target = refill_target(compact_threshold(self.context_length))
 keep, used = [], 0
@@ -115,8 +110,7 @@ summary = self._run_summarizer(old_groups)
 
 ### 3.2 续写循环
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 combined = _message_text(reply)
 current = reply
@@ -167,12 +161,12 @@ EvoFlow 的压缩链更重：
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -200,12 +194,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 预期：`4 passed`。失败时先查：`response_metadata` 是否带 `finish_reason`、第二次调用是否真的收到 `CONTINUATION_PROMPT`、`max_continuations` 是否为 0。

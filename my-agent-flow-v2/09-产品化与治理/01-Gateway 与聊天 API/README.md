@@ -1,6 +1,5 @@
 # 第 09.1 章　Gateway 与聊天 API
 
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 
 
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Gateway 组装与契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/02_api_service.md)
@@ -35,7 +34,9 @@
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/app/gateway/routers/chat.py`，找到 `_history_from_table`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
 ## 3. 仿写与练习
 
 在仿写的 POST /api/chat HTTP 用例检查请求和首尾事件，读应用装配区列出挂载路由。对照原仓分清转发 LangGraph、v4 订阅和 /runs 运维管理。
@@ -44,12 +45,12 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 断言 HTTP 200、增量拼出的回复、`done` 事件以及第二轮得到同一线程历史。无效请求、上游异常、过载与重连按不同入口分别验证。

@@ -6,11 +6,6 @@
 
 **动手观察**　从图的入口追模型节点和 END，运行图测试并说明是什么字段让调用停止。对照 01 篇试验的两条分支。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；`build_graph()` 的 START → call_model → END 已接 HTTP，两轮历史由 checkpointer 累积。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 01 篇　最小可运行 Agent
-
-本章 EvoFlow 源码阅读顺序为 [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)、[`h:agents/lead_agent/graph_cache.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/graph_cache.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -54,8 +49,7 @@ flowchart TD
 
 ### 2.1 节点函数
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 def call_model(state: MessagesState):
     history = list(state["messages"])
@@ -78,8 +72,7 @@ def call_model(state: MessagesState):
 
 ### 2.2 无工具与有工具的分叉
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 if tools is not None:
     graph.add_node("tools", call_tools)
@@ -99,7 +92,9 @@ else:
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`，找到 `call_model`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：一轮 invoke 把用户消息交给模型并取回回复。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -116,8 +111,7 @@ else:
 
 ### 3.2 编译时注入 checkpointer
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 return graph.compile(checkpointer=checkpointer)
 ```
@@ -140,12 +134,12 @@ EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 历史测试结果（未由本轮复跑）：图 2 个用例 + HTTP 端到端 1 个用例，全部通过。
@@ -172,12 +166,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py -q
 ```
 
 预期：`2 passed`。失败时先查：`checkpointer` 是否传了同一个实例（换实例等于换库）、`thread_id` 是否一致、模型替身是否实现了 `invoke`。

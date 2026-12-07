@@ -6,11 +6,6 @@
 
 **动手观察**　运行执行器和中间件测试，画出检查、执行、审计顺序。再用 03 篇拒绝样例确认被拒绝动作的输出和日志。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；`ToolExecutor` + `AuditMiddleware` + `PolicyMiddleware` 已接 `/api/chat`，7 个执行器/中间件用例通过。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 03 篇　工具与行动
-
-本章 EvoFlow 源码阅读顺序为 [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)、[`h:persistence/audit_log.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/audit_log.py)、[`h:tools/tool_result_shaper.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_result_shaper.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -56,8 +51,7 @@ flowchart TD
 
 ### 2.1 链组装
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
 handler = call
 for mw in reversed(list(middlewares)):
@@ -69,8 +63,7 @@ return handler(request)
 
 ### 2.2 策略中间件
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
 ```python
 if result.decision is Decision.deny:
     raise PolicyDenied(f"拒绝执行：{result.reason}")
@@ -93,7 +86,9 @@ return handler(request)
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py`，找到 `run_chain`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：列表第一个在最外层：进正序、出逆序。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -135,12 +130,12 @@ EvoFlow 的执行器还做：参数校验、超时、结果截断/落盘、并�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q
 ```
 
 历史测试结果（未由本轮复跑）：2 + 3 + 7 = 12 passed。
@@ -168,12 +163,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py -q
 ```
 
 预期：`2 passed`。失败时先查：中间件列表顺序是否反了、`ToolCallRequest.tool_call` 是否是 dict（审计按 dict 读）、`handler` 是否被闭包共享。

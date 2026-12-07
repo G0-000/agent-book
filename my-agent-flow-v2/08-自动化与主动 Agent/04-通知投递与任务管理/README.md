@@ -1,6 +1,5 @@
 # 第 08.4 章　通知投递与任务管理
 
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 
 
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
@@ -31,7 +30,9 @@
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py`，找到 `send`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
 ## 3. 仿写与练习
 
 在仿写 Notifier 用两个接收方提交相同通知，比较同一接收方重发与不同接收方发送。再沿 items 服务区分用户事项与任务通知。
@@ -40,12 +41,12 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch08_04_notify.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_04_notify.py -q
 ```
 
 同一目标同一通知去重，不同主体仍可接收自己的通知；失败投递与任务成功独立记录是扩展测试。

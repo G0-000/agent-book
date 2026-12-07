@@ -12,12 +12,12 @@
 
 run_id 定位运行，sequence 定位事件。事务提交一组终止事件，游标查询只取更大的序号。会话历史和图检查点有不同的查询目标。
 
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 执行目录：`/tmp/evo-study-00`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py"
+uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab04.py
@@ -34,12 +34,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.1
 
 ## 运行与验收
 
-1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
+1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch02_02_lifecycle.py tests/chapters/test_ch04_04_shares_api.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch02_02_lifecycle.py tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
 这个实验验证已提交事件的重开与回放。实时写入、取消和图节点恢复由相应的原仓或仿写测试覆盖。

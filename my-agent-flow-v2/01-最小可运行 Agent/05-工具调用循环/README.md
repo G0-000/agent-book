@@ -6,11 +6,6 @@
 
 **动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写项目中的 ToolMessage 断言。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；模型 ↔ 工具循环已接 `/api/chat`（统一走 `ToolExecutor` 中间件链），3 个循环用例通过。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 01 篇　最小可运行 Agent
-
-本章 EvoFlow 源码阅读顺序为 [`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tools.py)、[`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_catalog.py)、[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -53,8 +48,7 @@ flowchart TD
 
 ### 2.1 执行与回灌
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 for call in getattr(last, "tool_calls", None) or []:
     name, args, call_id = call.get("name"), call.get("args") or {}, call.get("id") or ""
@@ -71,8 +65,7 @@ for call in getattr(last, "tool_calls", None) or []:
 
 ### 2.2 路由
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
 def route_after_model(state):
     last = state["messages"][-1]
@@ -92,7 +85,9 @@ def route_after_model(state):
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`，找到 `route_after_model`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：即使模型继续请求工具，同一轮中也只出现两条工具结果。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -127,12 +122,12 @@ EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`3 passed`。
@@ -159,12 +154,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
 预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。

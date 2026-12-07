@@ -6,11 +6,6 @@
 
 **动手观察**　把 02 篇里 limit 从 18 改成 17，验证最近一轮整体被裁掉；对照原仓的估算入口查工具定义在哪计入。
 
-> 历史状态（未由本轮复跑）：样板章（正文按六节写完；预算组件已通过 `ContextManager` 接进图，接线边界见 §6）。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 02 篇　上下文与短期记忆
-
-本章 EvoFlow 源码阅读顺序为 [`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/model_request_token_estimate.py)、[`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/capability_token_estimate.py)、[`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/tool_tokens.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -81,7 +76,9 @@ flowchart TD
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/budget.py`，找到 `layered_quotas`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：请求系统/工具/结果配额 2000/3000/10000 时，历史仍有正预算，四项合计不越界。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -94,8 +91,7 @@ flowchart TD
 
 ### 3.1 阈值与回填
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 ```python
 DEFAULT_CONTEXT = 256_000
 AUTO_COMPACT_RATIO = 0.9
@@ -120,9 +116,7 @@ def refill_target(threshold: int, same_turn: bool = False) -> int:
 
 ### 3.2 中间截断
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py
 ```python
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
     """中间截断到 max_tokens：保留头尾，中间放省略标记。"""
@@ -154,9 +148,7 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 
 ### 3.3 落盘信封
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py
 ```python
 def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
     n = len(content)
@@ -191,12 +183,12 @@ def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
 ```
 
 基线共 7 个用例。新增三项断言覆盖分层配额总量、旧工具结果裁剪和 `prepare` 的历史配额。

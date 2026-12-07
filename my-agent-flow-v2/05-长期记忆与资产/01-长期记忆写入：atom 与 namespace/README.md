@@ -6,11 +6,6 @@
 
 **动手观察**　在 05 篇给另一个工作区保存同名 key，保持用户一致，核对两个查询得到各自的值。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；atom 写入、命名空间、subject 替换与噪声过滤已实现，9 个记忆用例通过。**未接聊天入口**。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 05 篇　长期记忆与资产
-
-本章 EvoFlow 源码阅读顺序为 [`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/namespaces.py)、[`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/store.py)、[`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/document_codec.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -55,9 +50,7 @@ flowchart TD
 
 ### 2.1 噪声过滤
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
-
+my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 ```python
 if (conf < 0.55 and not pin and not subject_key
         and source not in {"user", "manual", "migrate"}):
@@ -68,8 +61,7 @@ if (conf < 0.55 and not pin and not subject_key
 
 ### 2.2 同主题替换
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
-
+my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
 ```python
 if subject_key:
     old = 找到同 namespace + subject_key 的活跃行
@@ -86,7 +78,9 @@ if subject_key:
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py`，找到 `agent_ns`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：命名空间是「类型:归属」；解析非法时按 workspace 兜底。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -122,12 +116,12 @@ EvoFlow 的写入还包含：LLM 抽取、防抖队列、向量写入、冲突�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`9 passed`（包含 05.2 的召回用例）。
@@ -154,12 +148,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
 预期：`9 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。

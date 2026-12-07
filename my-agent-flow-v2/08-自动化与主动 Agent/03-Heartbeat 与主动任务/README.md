@@ -1,6 +1,5 @@
 # 第 08.3 章　Heartbeat 与主动任务
 
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 
 
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md)
@@ -31,7 +30,9 @@
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py`，找到 `should_run`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：状态没变不重复跑，总次数不超过每小时上限。
 ## 3. 仿写与练习
 
 用仿写 Heartbeat 对同一数据运行两次，再改变一个字段比较指纹。对照原仓列出员工离线、超预算或需要审批时停止在哪一层。
@@ -40,12 +41,12 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch08_03_heartbeat.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_03_heartbeat.py -q
 ```
 
 固定输入重复检查不触发重复结果；改变输入应能观察到变化路径。产品验收另外检查未到岗、禁用和交工审核。

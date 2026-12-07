@@ -6,11 +6,6 @@
 
 **动手观察**　跑 04 篇并将 after 改为 2，验证结果为空。再从原仓追停止请求如何把运行状态过渡到结束。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；`RunRegistry`、`/api/chat/cancel`、SSE 事件与终态已接，4 个生命周期用例通过。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 04 篇　运行状态与持久化
-
-本章 EvoFlow 源码阅读顺序为 [`h:session_execution/lifecycle.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/session_execution/lifecycle.py)、[`g:routers/runs.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/runs.py)、[`g:v4/durable_replay.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/v4/durable_replay.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -58,8 +53,7 @@ flowchart TD
 
 ### 2.1 单活判定
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
 active = self.active_for_thread(thread_id)
 if active is not None:
@@ -70,8 +64,7 @@ if active is not None:
 
 ### 2.2 终态保护
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
 if status not in ALLOWED_END:
     raise ValueError(f"非法终态：{status}")
@@ -90,7 +83,9 @@ if rec.cancelled.is_set() and status == "finished":
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py`，找到 `finish`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：cancel 后即使再 finish，状态仍是 cancelled。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -126,12 +121,12 @@ EvoFlow 的 run 还包含：超时扫描、心跳、跨进程 ID、run 事件表
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -158,12 +153,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 预期：`4 passed`。失败时先查：`finish` 是否传了 `failed`（不在白名单）、`cancel` 是否在 `finish` 之后调用（已终态返回 False）、`thread_id` 是否写错。

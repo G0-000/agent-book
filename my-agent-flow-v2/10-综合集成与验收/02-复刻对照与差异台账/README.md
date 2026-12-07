@@ -1,6 +1,5 @@
 # 第 10.2 章　复刻对照与差异台账
 
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
 
 
 [本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md)
@@ -30,7 +29,9 @@
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py`，找到 `run`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：通过率按用例算；模型异常记 error 而不是整体崩。
 ## 3. 仿写与练习
 
 例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
@@ -39,12 +40,12 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。

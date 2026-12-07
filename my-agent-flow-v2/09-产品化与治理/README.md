@@ -12,12 +12,12 @@
 
 先用身份检查工作区权限，再按所有者与运行读数据。SSE 用 id 表示游标，用 event 表示类型，JSON 编码能正确处理正文换行。
 
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `/Users/main/my-agent-flow/backend/`；命令按绝对路径运行你的实验文件，不需要模型密钥。
+**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
 
 执行目录：`/tmp/evo-study-00`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py"
+uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py"
 ```
 
 <<< ../../public/my-agent-flow-v2/labs/lab09.py
@@ -35,12 +35,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run --no-project --python 3.1
 
 ## 运行与验收
 
-1. 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。运行本篇后端测试（使用替身与测试数据）：
+1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
 ```
 
 这个实验验证授权顺序、作用域以及 SSE 格式。实际的 HTTP、JWT/OIDC、IM 和桌面连接由相应测试或产品入口验证。

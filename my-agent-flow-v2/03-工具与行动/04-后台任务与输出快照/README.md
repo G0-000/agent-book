@@ -6,11 +6,6 @@
 
 **动手观察**　读后台状态接口与长结果存储入口，画出启动、进度、完成三个事件。用测试输出里已存在的任务 ID 或快照验证你画的路径。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；`start_background_command` / `get_background_output` / `stop_background_command` 已接工具表，6 个用例通过。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 03 篇　工具与行动
-
-本章 EvoFlow 源码阅读顺序为 [`g:routers/background_bash.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/background_bash.py)、[`h:tools/large_result_store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/large_result_store.py)、[`h:tools/tool_output_truncation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_output_truncation.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -57,8 +52,7 @@ flowchart TD
 
 ### 2.1 启动
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
 out_path = (_cwd() / ".myaf" / "background" / f"{task_id}.log")
 fh = out_path.open("wb")
@@ -71,8 +65,7 @@ fh.close()
 
 ### 2.2 快照
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 ```python
 raw = task.output_path.read_bytes()
 if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
@@ -90,7 +83,9 @@ if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py`，找到 `read_output_snapshot`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：输出超过 8KB 只回尾部并标 truncated。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -128,12 +123,12 @@ EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
@@ -160,12 +155,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 预期：`5 passed`。失败时先查：日志文件是否真的写进 `.myaf/background/`、`sleep` 是否被杀（`start_new_session` 后 `kill` 只杀直接子进程）、读取是否发生在进程退出前导致状态仍 running。

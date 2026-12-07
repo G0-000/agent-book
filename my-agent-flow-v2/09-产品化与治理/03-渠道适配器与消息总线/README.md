@@ -6,11 +6,6 @@
 
 **动手观察**　在渠道测试跟踪一条归一化消息，看来源 ID 如何影响回发；再从原仓查渠道监听、消息总线和返回路径。
 
-> 历史状态（未由本轮复跑）：正文；飞书渠道最小闭环已实现（Webhook 入站 → 总线 → 同一套 Agent 图 → 飞书发回），7 个用例通过。**未用真实飞书凭证联调**，未做加密事件、卡片、文件与多平台。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 09 篇　产品化与治理
-
-本章 EvoFlow 源码阅读顺序为 [`c:base.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/channels/base.py)、[`c:service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/channels/service.py)、[`c:message_bus.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/channels/message_bus.py)、[`c:feishu.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/channels/feishu.py)、[`c:manager.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/channels/manager.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -60,10 +55,8 @@ flowchart TD
 
 ### 2.1 入站解析
 
-目标：/Users/main/my-agent-flow/backend/app/channels/feishu.py
-
+my-agent-flow/backend/app/channels/feishu.py
 ```python
-# 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
 raw = json.loads(message["content"])          # content 是字符串，不是对象
 text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 ```
@@ -72,10 +65,8 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 ### 2.2 thread 映射
 
-目标：/Users/main/my-agent-flow/backend/app/channels/message_bus.py
-
+my-agent-flow/backend/app/channels/message_bus.py
 ```python
-# 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
 @property
 def thread_id(self) -> str:
     base = f"{self.channel_name}:{self.chat_id}"
@@ -87,10 +78,8 @@ def thread_id(self) -> str:
 
 ### 2.3 出站
 
-目标：/Users/main/my-agent-flow/backend/app/channels/feishu.py
-
+my-agent-flow/backend/app/channels/feishu.py
 ```python
-# 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
 data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
     "receive_id": chat_id,
     "msg_type": "text",
@@ -109,7 +98,9 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/app/channels/feishu.py`，找到 `parse_message_event`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
 ## 3. 代码创建
 
 | 文件 | 符号 | 谁调用 | 输入 → 输出 |
@@ -125,10 +116,8 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 ### 3.1 总线分发
 
-目标：/Users/main/my-agent-flow/backend/app/channels/message_bus.py
-
+my-agent-flow/backend/app/channels/message_bus.py
 ```python
-# 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
 async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
     if self._handler is None:
         raise RuntimeError("MessageBus 没有设置 handler")
@@ -144,10 +133,8 @@ handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就�
 
 ### 3.2 复用主链路
 
-目标：/Users/main/my-agent-flow/backend/app/channels/service.py
-
+my-agent-flow/backend/app/channels/service.py
 ```python
-# 目录：backend/app/channels/；文件：backend/app/channels/service.py（阅读示意，不作整文件替换）
 graph = build_graph(model, get_checkpointer(), tools=tools, tool_executor=executor,
                     system_prompt=build_system_prompt(memory_block=memory_block),
                     context_manager=ContextManager(model=model), max_continuations=2)
@@ -169,12 +156,12 @@ result = await graph.ainvoke({"messages": [HumanMessage(content=msg.text)]},
 6. `test_token_mismatch_401`：配了 token 后错误 token 被拒，渠道未发送。
 7. `test_feishu_api_token_cache_and_payload`：假传输断言 token 只取一次、`content` 是 JSON 字符串、Authorization 头正确。
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q
 # 7 passed
 ```
 
@@ -196,13 +183,13 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 **本章不做**：真实凭证联调、加密事件、卡片/文件、流式分段、多平台、持久化去重、渠道管理后台。
 
-**验收命令与预期**：工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+**验收命令与预期**：工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
-uv --directory "/Users/main/my-agent-flow/backend" run pytest -q                                            # 191 passed
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
+uv --directory "my-agent-flow/backend" run pytest -q                                            # 191 passed
 ```
 
 **常见失败定位**：

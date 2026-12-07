@@ -6,11 +6,6 @@
 
 **动手观察**　跑流式用例并画出 delta、done 及错误；想一想客户端从同一游标重连时应该在哪一层跳过已显示事件。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；SSE 事件、run 生命周期与取消已接 HTTP，重试仅到 provider 层。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 01 篇　最小可运行 Agent
-
-本章 EvoFlow 源码阅读顺序为 [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/langgraph_proxy.py)、[`g:agui_stream_encode.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/agui_stream_encode.py)、[`h:cancellation/task_cancellation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/cancellation/task_cancellation.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -57,8 +52,7 @@ flowchart TD
 
 ### 2.1 事件序列化
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
-
+my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 ```python
 def to_sse(self) -> str:
     payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
@@ -69,8 +63,7 @@ def to_sse(self) -> str:
 
 ### 2.2 取消的两段式
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
-
+my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 ```python
 if should_cancel is not None and should_cancel():
     if on_cancel is not None:
@@ -83,8 +76,7 @@ if should_cancel is not None and should_cancel():
 
 ### 2.3 终态保护
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
 if rec.cancelled.is_set() and status == "finished":
     status = "cancelled"
@@ -94,7 +86,9 @@ if rec.cancelled.is_set() and status == "finished":
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py`，找到 `to_sse`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：模型回复落库后按角色读回，SSE 首帧带 id。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -111,8 +105,7 @@ if rec.cancelled.is_set() and status == "finished":
 
 ### 3.2 `on_final` 失败不等于回答成功
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
-
+my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 ```python
 try:
     on_final(final_text)
@@ -140,12 +133,12 @@ EvoFlow 的流层还有：断线重连（`Last-Event-ID` 续传）、事件缓�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 历史测试结果（未由本轮复跑）：全部通过。
@@ -172,12 +165,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py -q
 ```
 
 预期：`1 passed`。失败时先查：模型替身是否实现 `_stream`（只实现 `_generate` 不会有 token 事件）、`astream_events` 的 `version="v2"` 是否漏传、run 是否在生成器 `finally` 里收尾。

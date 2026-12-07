@@ -6,11 +6,6 @@
 
 **动手观察**　在 03 篇把 allowlist 保持为 release，再尝试读取 draft；记录拒绝与文件缺失两种回执和审计状态。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；路径守卫、桥接 token、同步命令与文件工具已接 `/api/chat`，9 个用例通过。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 03 篇　工具与行动
-
-本章 EvoFlow 源码阅读顺序为 [`h:sandbox/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/tools.py)、[`h:sandbox/security.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/security.py)、[`h:tools/arg_coerce.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/arg_coerce.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -55,8 +50,7 @@ flowchart TD
 
 ### 2.1 路径解析
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 ```python
 root = Path(os.path.realpath(str(workspace)))
 candidate = Path(os.path.expanduser(path))
@@ -70,8 +64,7 @@ inside = target == root or root in target.parents
 
 ### 2.2 同步执行
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
-
+my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
 proc = subprocess.run(command, shell=True, cwd=_cwd(), capture_output=True,
                       text=True, timeout=max(1, int(timeout)), check=False)
@@ -90,7 +83,9 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py`，找到 `resolve`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：相对路径拼到 workspace，不受进程 cwd 影响。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -134,12 +129,12 @@ EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
@@ -166,12 +161,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 预期：`5 passed`。失败时先查：`MYAF_WORKSPACE` 是否指向存在的目录、`realpath` 是否在 macOS 上把 `/tmp` 折成 `/private/tmp`（前缀比较要用解析后的 root）。

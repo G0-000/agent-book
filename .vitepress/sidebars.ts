@@ -57,6 +57,7 @@ function docCodeTree(dir: string, linkPrefix: string, sortFn: (a: string, b: str
         return [item]
       }
       // 文件分支：若存在同名目录（章首页已被吸收为分组 link），跳过该 md 避免重复
+      if (linkPrefix.startsWith('/my-agent-flow-v2') && entry === '动手实现.md') return []
       if (entry.endsWith('.md') && entry !== '__init__.md' && entry !== 'README.md') {
         const siblingDir = join(dir, entry.slice(0, -3))
         if (statSync(abs).isFile() && existsSync(siblingDir) && statSync(siblingDir).isDirectory()) {

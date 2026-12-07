@@ -6,11 +6,6 @@
 
 **动手观察**　加一个更长的最近轮次，观察教学代码保留连续后缀的效果，再读原仓工作记忆怎样处理工具消息组。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；代码已通过 `ContextManager` 接进 `build_graph` / `/api/chat`。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 02 篇　上下文与短期记忆
-
-本章 EvoFlow 源码阅读顺序为 [`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/working_memory.py)、[`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L77)、[`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/working_memory_config.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -72,7 +67,9 @@ flowchart TD
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`，找到 `split_message_groups`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：human → ai → tool → ai 四条消息仍在同一组。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -84,8 +81,7 @@ flowchart TD
 
 ### 3.1 入口签名
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 class ContextManager:
     def __init__(self, model=None, *, context_length=DEFAULT_CONTEXT,
@@ -99,8 +95,7 @@ class ContextManager:
 
 ### 3.2 按轮分组
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 def split_message_groups(messages):
     groups, current = [], []
@@ -122,8 +117,7 @@ def split_message_groups(messages):
 
 ### 3.3 滑窗
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 def _slide(self, messages, budget):
     groups = split_message_groups(messages)
@@ -142,8 +136,7 @@ def _slide(self, messages, budget):
 
 ### 3.4 摘要与回注
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
 summary_msg = SystemMessage(
     content=f"{SUMMARY_MARKER}\n{summary}"
@@ -177,12 +170,12 @@ EvoFlow 的短期上下文不是单一策略枚举：
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`5 passed`。
@@ -210,12 +203,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
 ```
 
 预期：`5 passed`。失败时先查三处：`context_length` 是否小于消息总量、`split_message_groups` 是否把工具组拆开、摘要函数是否返回空串。

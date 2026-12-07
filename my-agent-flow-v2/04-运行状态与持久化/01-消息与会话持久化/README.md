@@ -6,9 +6,6 @@
 
 **动手观察**　用同一 session 读两轮会话，标记 transcript 行怎样记录用户和助手消息，再从原仓查这个 session 如何关联 thread。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；`/api/chat` 双写消息表与会话表（3 个仓储用例），并已实现聊天回读：检查点非空优先、为空时从消息表回填（`tests/chapters/test_ch04_01_readback.py` 4 个用例）。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 04 篇　运行状态与持久化
 
 ## 1. 功能与知识点
 
@@ -54,8 +51,7 @@ flowchart TD
 
 ### 2.1 入库
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
-
+my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
 with db_connection_lock():
     seq = _next_seq(db, thread_id)
@@ -68,8 +64,7 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 
 ### 2.2 读取语义
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
-
+my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
 rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]
 ```
@@ -85,7 +80,9 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/app/gateway/routers/chat.py`，找到 `_initial_state`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -130,12 +127,12 @@ EvoFlow 还有：软删、按用户隔离、导出任务；会话列表与分页
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
 预期：`7 passed`（仓储 3 + 回读 4）。
@@ -162,12 +159,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
 
 预期：`7 passed`（仓储 3 + 回读 4）。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。

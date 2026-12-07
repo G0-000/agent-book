@@ -6,11 +6,6 @@
 
 **动手观察**　从模型工厂追选用的模型名，运行配置测试并找出无效配置、默认选择和替身返回的断言。
 
-> 历史状态（未由本轮复跑）：正文按六节写完；配置解析、模型解析与工厂已接进 `/api/chat`，9 个配置测试通过（含 stub 工厂 3 个）。
-> 当前重编排状态：章内知识/代码描述与下方测试结果属于历史记录，本轮未复跑本章测试；文章拆分和导航不代表本章已验收。当前统计见[覆盖矩阵](../../重编排框架与覆盖矩阵.md#四类进度账本)；本人学习进度待本人确认。
-> 所属：第 01 篇　最小可运行 Agent
-
-本章 EvoFlow 源码阅读顺序为 [`h:config/app_config.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/app_config.py)、[`h:config/models_yaml.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/models_yaml.py)、[`h:models/factory.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/models/factory.py)、[`h:models/resolver.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/models/resolver.py)。[仿写文件与测试索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md#按章对照源码与仿写证据)
 
 ## 1. 功能与知识点
 
@@ -55,9 +50,7 @@ flowchart TD
 
 ### 2.1 路径优先级
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145-171
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
-
+my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
 ```python
 @classmethod
 def resolve_config_path(cls, config_path: str | None = None) -> Path:
@@ -73,9 +66,7 @@ def resolve_config_path(cls, config_path: str | None = None) -> Path:
 
 ### 2.2 没有模型时的行为
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py
-
+my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py
 ```python
 if require_configured and not name:
     raise NoChatModelConfiguredError("没有配置任何聊天模型")
@@ -92,7 +83,9 @@ if require_configured and not name:
 
 ## 动手复刻
 
-本节的实作步骤已独立成文：[打开独立实作文章](./动手实现.md)。旧的 `#动手复刻` 锚点保留，旧链接仍可到达本入口。
+1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py`，找到 `resolve_run_model`；保留文件其余内容，按本章对应代码小节实现函数。
+2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
+3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：一个模型都没配时抛 NoChatModelConfiguredError，不静默开跑。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -106,9 +99,7 @@ if require_configured and not name:
 
 ### 3.1 models 两种写法摊平
 
-参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/config/models_yaml.py
-
+my-agent-flow/backend/packages/harness/myagentflow/config/models_yaml.py
 ```python
 def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
@@ -125,8 +116,7 @@ def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
 
 ### 3.2 工厂只做实例化
 
-目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/models/factory.py
-
+my-agent-flow/backend/packages/harness/myagentflow/models/factory.py
 ```python
 if entry.vendor == "stub":
     # 离线开发/测试替身：不联网、不装第三方 SDK
@@ -172,12 +162,12 @@ EvoFlow 的模型层还包含：多 vendor（openai/anthropic/google）、thinki
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`9 passed`。
@@ -205,12 +195,12 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_
 
 ### 验收
 
-工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+工作目录：现有仿写项目 `my-agent-flow/backend`。
 
-执行目录：`/Users/main/my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
+uv --directory "my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
 ```
 
 预期：`9 passed`。失败时先查：`MYAGENTFLOW_CONFIG_PATH` 是否指向旧文件、`primary_model` 是否写成了模型 ID 而不是条目名、`models` 是否被 `providers` 写法漏掉、stub 条目的 `use` 是否写成 `package:Class` 形式。
