@@ -2,7 +2,7 @@
 
 
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 知识库隔离与检索策略](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/04_retrieval_strategies.md)
+[章节目录](../README.md#章节) · [agent_learning · 知识库隔离与检索策略](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/04_retrieval_strategies.md)
 
 **知识点**　知识库可见性先限定候选来源，混合检索再组合稀疏、向量或图上的候选。最终回答可带引用用于复核。
 

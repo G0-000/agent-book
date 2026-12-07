@@ -2,7 +2,7 @@
 
 
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md)
+[章节目录](../README.md#章节) · [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md)
 
 **知识点**　Agent Card 描述对端能力，任务请求和回执需要可关联的 ID。分布式实现还要考虑重试和对端状态。
 

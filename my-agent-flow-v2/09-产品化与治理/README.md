@@ -4,25 +4,7 @@
 
 学习阶段为「接成产品」。给事件读取加工作区与所有者限制，再把事件编码成可从游标继续的 SSE 帧。
 
-**本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
-
-## 篇级最小闭环
-
-### 给结果加权限和流式接口契约
-
-先用身份检查工作区权限，再按所有者与运行读数据。SSE 用 id 表示游标，用 event 表示类型，JSON 编码能正确处理正文换行。
-
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
-
-执行目录：`/tmp/evo-study-00`
-
-```bash
-uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab09.py"
-```
-
-<<< ../../public/my-agent-flow-v2/labs/lab09.py
-
-看到 `OK 09:` 即通过文件中的断言。同一 run_id 用原用户、同工作区另一用户、无工作区权限的身份读取。预期分别得到内容、空列表和权限拒绝。
+**本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
 
 ## 读 EvoFlow 源码
 

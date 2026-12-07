@@ -4,25 +4,7 @@
 
 学习阶段为「逐个加功能」。给 read_note 加工作区和允许列表，分别记录读取成功、拒绝、文档不可用。
 
-**本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
-
-## 篇级最小闭环
-
-### 给工具加执行边界
-
-模型请求表达意图。执行器根据允许列表和真实路径判断能否读取，并记录决策。正常与失败都走同一个入口。
-
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab03.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
-
-执行目录：`/tmp/evo-study-00`
-
-```bash
-uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab03.py"
-```
-
-<<< ../../public/my-agent-flow-v2/labs/lab03.py
-
-看到 `OK 03:` 即通过文件中的断言。新增一份临时 draft.txt，保持允许列表不变。draft 仍应拒绝，audit 顺序保持 allowed、denied、unavailable。
+**本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
 
 ## 读 EvoFlow 源码
 

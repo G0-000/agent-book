@@ -2,7 +2,7 @@
 
 
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md)
+[章节目录](../README.md#章节) · [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md)
 
 **知识点**　任务定义保存时间规则、输入和执行目标。调度器选择时刻，执行器记录该次运行的状态和结果。
 

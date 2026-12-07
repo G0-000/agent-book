@@ -1,6 +1,6 @@
 # 第 05.4 章　异步抽取与更新队列
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 异步队列和重试](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
+[章节目录](../README.md#章节) · [agent_learning · 异步队列和重试](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
 
 **知识点**　请求结束后可把抽取交给后台；队列和 worker 决定如何隔离失败、重试和收尾。
 

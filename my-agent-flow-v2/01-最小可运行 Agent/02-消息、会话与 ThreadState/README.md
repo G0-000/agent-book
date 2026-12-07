@@ -1,6 +1,6 @@
 # 第 01.2 章　消息、会话与 ThreadState
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 消息角色与状态合并](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/02_core_concepts.md)
+[章节目录](../README.md#章节) · [agent_learning · 消息角色与状态合并](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/02_core_concepts.md)
 
 **知识点**　角色描述消息的语义，线程键决定状态的归属，Reducer 决定新消息如何合并。
 

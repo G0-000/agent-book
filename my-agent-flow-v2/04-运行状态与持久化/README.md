@@ -4,25 +4,7 @@
 
 学习阶段为「逐个加功能」。将一轮 answer、done 放进 SQLite，用新对象从指定游标读出剩余事件。
 
-**本篇从哪里开始：** 打开 [04.1 消息与会话持久化](01-%E6%B6%88%E6%81%AF%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%8C%81%E4%B9%85%E5%8C%96/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
-
-## 篇级最小闭环
-
-### 让输出在重启后可回读
-
-run_id 定位运行，sequence 定位事件。事务提交一组终止事件，游标查询只取更大的序号。会话历史和图检查点有不同的查询目标。
-
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
-
-执行目录：`/tmp/evo-study-00`
-
-```bash
-uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab04.py"
-```
-
-<<< ../../public/my-agent-flow-v2/labs/lab04.py
-
-看到 `OK 04:` 即通过文件中的断言。依次把 after 改成 0、1、2，分别断言读到两条、一条和零条。再换一个 run_id 核对隔离。
+**本篇从哪里开始：** 打开 [04.1 消息与会话持久化](01-%E6%B6%88%E6%81%AF%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%8C%81%E4%B9%85%E5%8C%96/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
 
 ## 读 EvoFlow 源码
 

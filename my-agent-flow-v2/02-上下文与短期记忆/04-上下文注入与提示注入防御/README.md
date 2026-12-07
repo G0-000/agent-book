@@ -1,6 +1,6 @@
 # 第 02.4 章　上下文注入与提示注入防御
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 外部内容的信任边界](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/01_prompt_injection.md)
+[章节目录](../README.md#章节) · [agent_learning · 外部内容的信任边界](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/01_prompt_injection.md)
 
 **知识点**　检索片段和文件内容由外部数据源提供。应用应保留它的来源与身份，运行时仍按已有授权做决定。
 

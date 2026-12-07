@@ -2,7 +2,7 @@
 
 
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
+[章节目录](../README.md#章节) · [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
 
 **知识点**　运行完成与消息投递是两次状态变化。投递记录应让失败可追踪，并给重投时使用的关联键。
 

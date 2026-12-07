@@ -4,25 +4,7 @@
 
 学习阶段为「多功能协作」。使用固定时间和 SQLite 唯一键，让两次认领同一任务和时段只成功一次。
 
-**本篇从哪里开始：** 打开 [08.1 Automation 定义与执行](01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
-
-## 篇级最小闭环
-
-### 让工作流按时段执行一次
-
-计划规则产生候选时刻。认领把时刻标准化后与任务组合成唯一键。执行结果和通知送达是两个后续状态。
-
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab08.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
-
-执行目录：`/tmp/evo-study-00`
-
-```bash
-uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab08.py"
-```
-
-<<< ../../public/my-agent-flow-v2/labs/lab08.py
-
-看到 `OK 08:` 即通过文件中的断言。保持 task 和时刻不变但切换时区显示，预期第二次认领为 False。把时间推迟一分钟应允许新的认领。
+**本篇从哪里开始：** 打开 [08.1 Automation 定义与执行](01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
 
 ## 读 EvoFlow 源码
 

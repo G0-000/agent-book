@@ -1,6 +1,6 @@
 # 第 03.5 章　浏览器与 Computer-Use
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md)
+[章节目录](../README.md#章节) · [agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md)
 
 **知识点**　浏览器元素引用和桌面观察来自不同执行环境。动作回执用于确认页面或应用状态是否真的改变。
 

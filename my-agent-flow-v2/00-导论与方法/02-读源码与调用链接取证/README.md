@@ -1,6 +1,6 @@
 # 第 00.2 章　读源码与调用链接取证
 
-[00 篇入口](../README.md#篇级最小闭环) · [覆盖矩阵](../../重编排框架与覆盖矩阵.md)
+[00 篇入口](../README.md#学习顺序) · [覆盖矩阵](../../重编排框架与覆盖矩阵.md)
 
 **知识点**　找到真实入口后，沿装配、调用、状态读写和返回逐步追踪。函数存在只证明代码存在；要证明路径可达，还要看到调用方。记录输入、输出和失败出口，调用链才可复查。
 
@@ -19,7 +19,7 @@
 
 | 顺序 | 入口或实现 | 输入 → 输出 | 重点检查 |
 |---|---|---|---|
-| 1 | `backend/app/gateway/routers/chat.py::chat` | HTTP 请求 → 已登记的运行 | 同线程并发冲突的响应 |
+| 1 | `my-agent-flow/backend/app/gateway/routers/chat.py::chat` | HTTP 请求 → 已登记的运行 | 同线程并发冲突的响应 |
 | 2 | `chat.py::_initial_state` → `agents/lead_agent/graph.py::build_graph` | 持久化消息与本轮输入 → 图状态 | 检查点和消息表不是同一状态 |
 | 3 | `graph.py::call_model` | 消息和工具 schema → AIMessage | 仅有工具调用时才进入工具节点 |
 | 4 | `graph.py::call_tools` → `tools/executor.py` → `tools/registry.py` | 工具名、参数 → ToolMessage | 回执保留原 tool-call ID |

@@ -1,6 +1,6 @@
 # 第 04.2 章　Checkpoint 与恢复
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Checkpoint 与继续执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md)
+[章节目录](../README.md#章节) · [agent_learning · Checkpoint 与继续执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md)
 
 **知识点**　检查点保存图停到哪及后续需要的状态。会话文本和图检查点回答的是不同查询。
 

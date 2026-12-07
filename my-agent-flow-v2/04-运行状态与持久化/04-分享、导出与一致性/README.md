@@ -1,6 +1,6 @@
 # 第 04.4 章　分享、导出与一致性
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 分享读模型与撤销](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md)
+[章节目录](../README.md#章节) · [agent_learning · 分享读模型与撤销](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md)
 
 **知识点**　分享记录承载访问范围与生效状态。消息从原会话读还是从分享快照读，决定导出日后变化的语义。
 

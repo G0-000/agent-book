@@ -1,6 +1,6 @@
 # 第 03.2 章　工具分发与中间件
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 中间件的进入与退出](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langchain/08_production_patterns.md)
+[章节目录](../README.md#章节) · [agent_learning · 中间件的进入与退出](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langchain/08_production_patterns.md)
 
 **知识点**　统一执行入口有机会在执行前校验，在执行后记录输出和错误。链上顺序决定某个拒绝是否能被审计。
 

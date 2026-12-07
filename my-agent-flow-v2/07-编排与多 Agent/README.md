@@ -4,25 +4,7 @@
 
 学习阶段为「多功能协作」。拆成 research 与 draft 两个节点，草稿只能收到显式依赖的结果。
 
-**本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再进入「动手复刻」。按章写完后，用下面的完整实验作对照。
-
-## 篇级最小闭环
-
-### 把检索和写作编进一个工作流
-
-DAG 的边同时表达顺序和数据依赖。先验图再执行，可以在发生副作用前发现循环或不存在的父节点。
-
-**可选对照，不代替本篇验收。** 写完本篇后，把下面的代码保存到自己的 `/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab07.py`（也可从课程包同名路径复制）。保留同目录的手写 `lab00.py` 和之前各篇脚本，不覆盖它们。工作目录是 01.1 准备好的 `my-agent-flow/backend`；命令按绝对路径运行你的实验文件，不需要模型密钥。
-
-执行目录：`/tmp/evo-study-00`
-
-```bash
-uv --directory "my-agent-flow/backend" run --no-project --python 3.12 python -B "/tmp/evo-study-00/public/my-agent-flow-v2/labs/lab07.py"
-```
-
-<<< ../../public/my-agent-flow-v2/labs/lab07.py
-
-看到 `OK 07:` 即通过文件中的断言。调换字典里的节点声明顺序，结果应一致。把 research 改成依赖 draft，预期 CycleError。用缺失节点名检验依赖校验。
+**本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
 
 ## 读 EvoFlow 源码
 

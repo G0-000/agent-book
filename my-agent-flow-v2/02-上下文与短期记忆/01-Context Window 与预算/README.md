@@ -1,6 +1,6 @@
 # 第 02.1 章　Context Window 与预算
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md)
+[章节目录](../README.md#章节) · [agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md)
 
 **知识点**　系统指令、用户输入、历史、tool schema 和工具结果都会占用模型输入空间。先给输出保留额度，再为可删部分分配预算。
 

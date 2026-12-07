@@ -1,6 +1,6 @@
 # 第 03.7 章　权限、沙箱与审批
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md)
+[章节目录](../README.md#章节) · [agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md)
 
 **知识点**　执行前可以通过、拒绝或等待人批准。恢复时需要保留同一请求的身份及参数，避免批准和执行错配。
 

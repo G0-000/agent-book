@@ -1,6 +1,6 @@
 # 第 05.1 章　长期记忆写入：atom 与 namespace
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 长期条目与命名空间](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
+[章节目录](../README.md#章节) · [agent_learning · 长期条目与命名空间](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
 
 **知识点**　条目需要可定位的来源和作用域。工作区、身份与业务键组合后，同名偏好可在各自作用域单独保存。
 

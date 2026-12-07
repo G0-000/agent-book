@@ -1,6 +1,6 @@
 # 第 05.2 章　召回、快照与注入
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 召回快照与注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/05_practice_memory_agent.md)
+[章节目录](../README.md#章节) · [agent_learning · 召回快照与注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/05_practice_memory_agent.md)
 
 **知识点**　召回决定读到哪些条目，快照记录本轮实际使用的版本，注入负责把选中的内容放进受控位置。
 

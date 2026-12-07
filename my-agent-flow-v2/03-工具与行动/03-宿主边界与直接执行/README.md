@@ -1,6 +1,6 @@
 # 第 03.3 章　宿主边界与直接执行
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md)
+[章节目录](../README.md#章节) · [agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md)
 
 **知识点**　工作区是资源作用域，工具开关是动作权限。文件解析后的真实位置与请求文本是两个检查对象。
 

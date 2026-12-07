@@ -1,6 +1,6 @@
 # 第 05.3 章　巩固、冲突与治理
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 巩固和事实冲突](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
+[章节目录](../README.md#章节) · [agent_learning · 巩固和事实冲突](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md)
 
 **知识点**　重复条目可以合并，冲突条目需要按来源、时间和领域规则裁决。确认过的用户偏好适合保留来源后再替换。
 

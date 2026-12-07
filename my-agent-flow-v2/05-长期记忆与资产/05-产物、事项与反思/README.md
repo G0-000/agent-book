@@ -1,6 +1,6 @@
 # 第 05.5 章　产物、事项与反思
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 产物、待办和反思记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/04_reflection.md)
+[章节目录](../README.md#章节) · [agent_learning · 产物、待办和反思记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/04_reflection.md)
 
 **知识点**　文件引用用于交付，事项承载可追踪行动，反思记录提炼可复用经验，各自的更新时点和归属键都不同。
 

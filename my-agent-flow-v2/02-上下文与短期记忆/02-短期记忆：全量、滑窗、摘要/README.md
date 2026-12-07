@@ -1,6 +1,6 @@
 # 第 02.2 章　短期记忆：全量、滑窗、摘要
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 滑窗与完整轮次](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/02_short_term_memory.md)
+[章节目录](../README.md#章节) · [agent_learning · 滑窗与完整轮次](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/02_short_term_memory.md)
 
 **知识点**　滑窗的裁剪单位需要与对话结构一致。切开用户与回答，或者工具请求与回执，会留下难以解释的孤立消息。
 

@@ -1,6 +1,6 @@
 # 第 01.5 章　工具调用循环
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Function Calling 与调用 ID](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/02_function_calling.md)
+[章节目录](../README.md#章节) · [agent_learning · Function Calling 与调用 ID](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/02_function_calling.md)
 
 **知识点**　工具 schema 描述模型可以提出什么请求。应用完成执行后把原调用 ID 带回，模型才能关联观察结果。
 
@@ -171,7 +171,7 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_to
 
 ## 审计补充：历史工具回执配对 {#audit-receipt-pairs}
 
-上游 `backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py::sanitize_tool_call_pairs(messages)` 在模型调用前检查历史 tool-call 与 ToolMessage ID，返回修正后的消息列表或 `None`（无需改动），用于处理孤立调用、缺少回执或错位回执。仿写 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py::call_tools` 只在正常执行时保留原 ID；消息表回填不含工具消息，故没有等价的历史修复中间件。用 call-a、call-b 两条请求和缺失/错位回执观察清理前后模型输入。本轮只读核实符号，未运行此分支。详见[覆盖矩阵 01.5/04.2](../../重编排框架与覆盖矩阵.md)。
+上游 `my-agent-flow/backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py::sanitize_tool_call_pairs(messages)` 在模型调用前检查历史 tool-call 与 ToolMessage ID，返回修正后的消息列表或 `None`（无需改动），用于处理孤立调用、缺少回执或错位回执。仿写 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py::call_tools` 只在正常执行时保留原 ID；消息表回填不含工具消息，故没有等价的历史修复中间件。用 call-a、call-b 两条请求和缺失/错位回执观察清理前后模型输入。本轮只读核实符号，未运行此分支。详见[覆盖矩阵 01.5/04.2](../../重编排框架与覆盖矩阵.md)。
 
 源码锚点：[sanitize_tool_call_pairs](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py#L54)。
 

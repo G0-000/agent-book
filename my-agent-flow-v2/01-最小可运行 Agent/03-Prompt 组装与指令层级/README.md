@@ -1,6 +1,6 @@
 # 第 01.3 章　Prompt 组装与指令层级
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · Prompt 与上下文来源](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/02_prompt_engineering.md)
+[章节目录](../README.md#章节) · [agent_learning · Prompt 与上下文来源](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/02_prompt_engineering.md)
 
 **知识点**　系统约束、用户请求、检索证据和工具结果由不同入口产生。Prompt 组装阶段决定哪段放进哪个角色。
 

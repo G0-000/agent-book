@@ -1,6 +1,6 @@
 # 第 09.3 章　渠道适配器与消息总线
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 渠道适配和消息总线](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
+[章节目录](../README.md#章节) · [agent_learning · 渠道适配和消息总线](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
 
 **知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。重复消息要在正确作用域内去重。
 

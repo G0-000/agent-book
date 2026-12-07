@@ -1,6 +1,6 @@
 # 第 03.6 章　MCP、插件与 Skills
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md)
+[章节目录](../README.md#章节) · [agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md)
 
 **知识点**　MCP 提供工具发现与调用，Skill 把任务方法写成可加载的说明，插件负责可选能力的安装或组合。
 

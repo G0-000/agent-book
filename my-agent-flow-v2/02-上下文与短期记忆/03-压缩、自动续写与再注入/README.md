@@ -1,6 +1,6 @@
 # 第 02.3 章　压缩、自动续写与再注入
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · 压缩与再注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/03_long_horizon.md)
+[章节目录](../README.md#章节) · [agent_learning · 压缩与再注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/03_long_horizon.md)
 
 **知识点**　历史摘要是下一轮的输入材料，需要保留任务目标、约束和待办，并把它与当前请求组合起来。
 

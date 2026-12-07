@@ -1,6 +1,6 @@
 # 第 01.6 章　流式输出、重试与中断
 
-[本篇可运行代码](../README.md#篇级最小闭环) · [agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md)
+[章节目录](../README.md#章节) · [agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md)
 
 **知识点**　流式传输把一轮响应拆成有边界的事件。调用方需要区分中间增量、完成、异常与显式取消。
 
