@@ -84,8 +84,8 @@ flowchart TD
 
 ### 3.1 入口签名
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 class ContextManager:
     def __init__(self, model=None, *, context_length=DEFAULT_CONTEXT,
                  full_ratio=0.5, summarizer=None): ...
@@ -98,8 +98,8 @@ class ContextManager:
 
 ### 3.2 按轮分组
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 def split_message_groups(messages):
     groups, current = [], []
     for msg in messages:
@@ -120,8 +120,8 @@ def split_message_groups(messages):
 
 ### 3.3 滑窗
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 def _slide(self, messages, budget):
     groups = split_message_groups(messages)
     kept, used = [], 0
@@ -139,8 +139,8 @@ def _slide(self, messages, budget):
 
 ### 3.4 摘要与回注
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 summary_msg = SystemMessage(
     content=f"{SUMMARY_MARKER}\n{summary}"
 )
@@ -175,6 +175,8 @@ EvoFlow 的短期上下文不是单一策略枚举：
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
 ```
@@ -205,6 +207,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q

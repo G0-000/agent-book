@@ -57,8 +57,8 @@ flowchart TD
 
 ### 2.1 防抖合并
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/queue.py（阅读示意，不作整文件替换）
 item = self._items.get(key)
 if item is None:
     item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
@@ -73,8 +73,8 @@ item.due_at = now + self.debounce_seconds
 
 ### 2.2 抽取协议
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/updater.py（阅读示意，不作整文件替换）
 reply = model.invoke([
     SystemMessage(content=_EXTRACT_PROMPT),
     HumanMessage(content=f"对话记录：\n{body}"),
@@ -129,6 +129,8 @@ EvoFlow 的 MemoryUpdater 链还包含：会话结束触发、抽取去重、冲
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q

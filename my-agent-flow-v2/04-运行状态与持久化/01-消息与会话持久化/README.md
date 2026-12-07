@@ -54,12 +54,8 @@ flowchart TD
 
 ### 2.1 入库
 
-**仿写/教学示例（非 EvoFlow 源码）：** 示意 SQL 只写五个字段并以应用锁分配 seq；EvoFlow append_message 写入完整消息元数据、执行多种去重，并在事务内维护关联。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/persistence/chat_message_repositories.py`**）：** 示意 SQL 只写五个字段并以应用锁分配 seq；EvoFlow append_message 写入丰富消息元数据、执行多种去重并维护关联。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 with db_connection_lock():
     seq = _next_seq(db, thread_id)
     db.execute("INSERT INTO chat_messages ... VALUES (?, ?, ?, ?, ?)",
@@ -71,12 +67,8 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 
 ### 2.2 读取语义
 
-**仿写/教学示例（非 EvoFlow 源码）：** 示意查询只展示按 seq 倒序分页；EvoFlow transcript/read APIs 还按 session、可见性和消息类型等规则组装记录，本片段不是原码。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/persistence/chat_message_repositories.py`**）：** 示意查询只展示按 seq 倒序分页；EvoFlow transcript/read APIs 还按 session、可见性和消息类型等规则组装记录。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]
 ```
 
@@ -138,6 +130,8 @@ EvoFlow 还有：软删、按用户隔离、导出任务；会话列表与分页
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
 ```
@@ -167,6 +161,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q

@@ -43,6 +43,8 @@ EvoFlow 的知识库上传入口校验数据集和空文件，service 交给 pro
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch05_01_chunker.py -q
 ```

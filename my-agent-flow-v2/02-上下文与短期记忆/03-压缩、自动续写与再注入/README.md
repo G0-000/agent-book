@@ -65,8 +65,8 @@ flowchart TD
 
 ### 2.2 续写判定
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 finish = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
 return finish in {"length", "max_tokens", "max_output_tokens"}
 ```
@@ -94,8 +94,8 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 ### 3.1 压缩核心
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/short_term.py（阅读示意，不作整文件替换）
 target = refill_target(compact_threshold(self.context_length))
 keep, used = [], 0
 for idx in range(len(groups) - 1, -1, -1):
@@ -113,8 +113,8 @@ summary = self._run_summarizer(old_groups)
 
 ### 3.2 续写循环
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 combined = _message_text(reply)
 current = reply
 for _ in range(max_continuations):
@@ -166,6 +166,8 @@ EvoFlow 的压缩链更重：
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
 ```
@@ -196,6 +198,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q

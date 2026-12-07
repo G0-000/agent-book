@@ -94,8 +94,8 @@ flowchart TD
 
 ### 3.1 阈值与回填
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/context/；文件：backend/packages/harness/myagentflow/context/budget.py（阅读示意，不作整文件替换）
 DEFAULT_CONTEXT = 256_000
 AUTO_COMPACT_RATIO = 0.9
 ABSOLUTE_CAP = 150_000
@@ -119,10 +119,9 @@ def refill_target(threshold: int, same_turn: bool = False) -> int:
 
 ### 3.2 中间截断
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49`。上游通过 token 预算和二分查找裁剪，并为截断标记预留预算；此段是教学版裁剪逻辑。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/tool_output_truncation.py（阅读示意，不作整文件替换）
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
     """中间截断到 max_tokens：保留头尾，中间放省略标记。"""
     raw = str(text or "")
@@ -153,10 +152,9 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 
 ### 3.3 落盘信封
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188`。课程代码保留 OSError 回退分支；上游另有配置与功能开关、线程引用登记及完整摘要信封细节。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/large_result_store.py（阅读示意，不作整文件替换）
 def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
     n = len(content)
     if n <= THRESHOLD_CHARS or is_persisted_output_content(content):
@@ -191,6 +189,8 @@ def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q

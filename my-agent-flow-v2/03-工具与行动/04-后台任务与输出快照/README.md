@@ -57,8 +57,8 @@ flowchart TD
 
 ### 2.1 启动
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/builtins/；文件：backend/packages/harness/myagentflow/tools/builtins/shell.py（阅读示意，不作整文件替换）
 out_path = (_cwd() / ".myaf" / "background" / f"{task_id}.log")
 fh = out_path.open("wb")
 proc = subprocess.Popen(command, shell=True, cwd=_cwd(), stdout=fh,
@@ -70,8 +70,8 @@ fh.close()
 
 ### 2.2 快照
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/host_direct/；文件：backend/packages/harness/myagentflow/tools/host_direct/background_bash.py（阅读示意，不作整文件替换）
 raw = task.output_path.read_bytes()
 if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
     truncated = True
@@ -128,6 +128,8 @@ EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
@@ -157,6 +159,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q

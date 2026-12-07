@@ -56,8 +56,8 @@ flowchart TD
 
 ### 2.1 链组装
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/middlewares/；文件：backend/packages/harness/myagentflow/agents/middlewares/chain.py（阅读示意，不作整文件替换）
 handler = call
 for mw in reversed(list(middlewares)):
     handler = _wrap_one(mw, handler)
@@ -68,8 +68,8 @@ return handler(request)
 
 ### 2.2 策略中间件
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/middlewares/；文件：backend/packages/harness/myagentflow/agents/middlewares/policy.py（阅读示意，不作整文件替换）
 if result.decision is Decision.deny:
     raise PolicyDenied(f"拒绝执行：{result.reason}")
 if result.decision is Decision.ask:
@@ -135,6 +135,8 @@ EvoFlow 的执行器还做：参数校验、超时、结果截断/落盘、并�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q
 ```
@@ -165,6 +167,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py -q

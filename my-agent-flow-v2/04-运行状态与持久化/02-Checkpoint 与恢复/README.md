@@ -41,7 +41,7 @@
 
 ```mermaid
 flowchart TD
-    A[/api/chat] --> B[get_checkpointer]
+    A["/api/chat"] --> B[get_checkpointer]
     B --> C{backend}
     C -- memory --> D[InMemorySaver]
     C -- sqlite --> E[SqliteSaver + WAL]
@@ -56,10 +56,9 @@ flowchart TD
 
 ### 2.1 构建
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`。摘出 SQLite saver 建立路径并保留 WAL 与 busy_timeout 设置；省略上游配置解析、连接路径规整、长连接生命周期及关闭处理。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/provider.py（阅读示意，不作整文件替换）
 if backend == "sqlite":
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -72,10 +71,9 @@ if backend == "sqlite":
 
 ### 2.2 剥对话的边界
 
-**EvoFlow 主流程简化摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:81-101`。其中第 89—90 行调用 `has_unresolved_tool_calls`；该辅助函数定义在同文件 `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`。课程版保留“有未决工具调用则保留 checkpoint，否则清理对话 channel”的主流程，省略辅助检查对字典/对象消息、kwargs 和多种 tool-call id 形态的兼容处理。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:81-101；has_unresolved_tool_calls 辅助函数定义：/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py（阅读示意，不作整文件替换）
 if has_unresolved_tool_calls(messages):
     return checkpoint          # 有未配对工具调用，剥掉会让恢复找不到结果
 return omit_transcript_channels(checkpoint)
@@ -135,6 +133,8 @@ EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 r
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
@@ -164,6 +164,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py -q

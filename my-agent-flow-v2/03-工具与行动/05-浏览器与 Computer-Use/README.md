@@ -57,8 +57,8 @@ flowchart TD
 
 ### 2.1 动作校验
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/cua/；文件：backend/packages/harness/myagentflow/cua/session.py（阅读示意，不作整文件替换）
 if kind == "click":
     x, y = action.get("x"), action.get("y")
     if not isinstance(x, int) or not isinstance(y, int):
@@ -70,8 +70,8 @@ if kind == "click":
 
 ### 2.2 步数与关闭
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/cua/；文件：backend/packages/harness/myagentflow/cua/session.py（阅读示意，不作整文件替换）
 def _check_open(self):
     if self.closed:
         raise CuaError("会话已关闭")
@@ -129,6 +129,8 @@ EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_05_cua.py -q
 ```
@@ -159,6 +161,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_05_cua.py -q

@@ -38,6 +38,8 @@
 
 工作目录：`/tmp/evo-study-00/`。完成 00.3 后运行：
 
+执行目录：`/tmp/evo-study-00`
+
 ```bash
 python3.12 -B public/my-agent-flow-v2/labs/lab00.py
 ```

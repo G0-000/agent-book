@@ -53,8 +53,8 @@ flowchart TD
 
 ### 2.1 schema 生成
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/registry.py（阅读示意，不作整文件替换）
 def schemas(self):
     return [{"type": "function",
              "function": {"name": s.name, "description": s.description,
@@ -66,8 +66,8 @@ def schemas(self):
 
 ### 2.2 调用
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/registry.py（阅读示意，不作整文件替换）
 def call(self, name: str, args: dict[str, Any]) -> Any:
     spec = self._tools.get(name)
     if spec is None:
@@ -120,6 +120,8 @@ EvoFlow 的工具声明还带：side effects 标注、幂等键、超时、权�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q
 ```
@@ -149,6 +151,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q

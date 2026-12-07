@@ -56,8 +56,9 @@ flowchart TD
 
 EvoFlow 源码来源：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171`。下方三行摘自上游同 subject 候选项的保留选择逻辑；仿写目标文件仍见代码注释。
 
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171`
+
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/consolidate.py（阅读示意，不作整文件替换）
 keep = live[0]
 for cand in live[1:]:
     keep = _keep_prefer(keep, cand)
@@ -67,12 +68,8 @@ for cand in live[1:]:
 
 ### 2.2 相似度
 
-**仿写/教学示例（非 EvoFlow 源码）：** 本段明确是教学替代算法：词集合 Jaccard + 字符 bigram；EvoFlow consolidate._similarity 先尝试 embedding cosine，再结合 text_overlap。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py`**）：** 本段明确是教学替代算法：词集合 Jaccard + 字符 bigram；EvoFlow consolidate._similarity 先试 embedding cosine，再结合 text_overlap。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/consolidate.py（阅读示意，不作整文件替换）
 def _similarity(a, b) -> float:
     # 词集合 Jaccard + 字符 bigram Jaccard 的加权
 ```
@@ -126,6 +123,8 @@ EvoFlow 的巩固还包含：vitality 衰减、归档阈值、GC、冲突策略�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
@@ -157,6 +156,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q

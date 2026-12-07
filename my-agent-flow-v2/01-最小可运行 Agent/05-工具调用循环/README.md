@@ -53,8 +53,8 @@ flowchart TD
 
 ### 2.1 执行与回灌
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 for call in getattr(last, "tool_calls", None) or []:
     name, args, call_id = call.get("name"), call.get("args") or {}, call.get("id") or ""
     try:
@@ -70,8 +70,8 @@ for call in getattr(last, "tool_calls", None) or []:
 
 ### 2.2 路由
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 def route_after_model(state):
     last = state["messages"][-1]
     if not getattr(last, "tool_calls", None):
@@ -127,6 +127,8 @@ EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
@@ -156,6 +158,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q

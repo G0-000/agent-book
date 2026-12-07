@@ -59,8 +59,8 @@ flowchart TD
 
 ### 2.1 创建
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/collab/；文件：backend/packages/harness/myagentflow/collab/shares.py（阅读示意，不作整文件替换）
 token = secrets.token_urlsafe(24)
 self._conn.execute(
     "INSERT INTO shares (token_hash, thread_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
@@ -72,8 +72,8 @@ self._conn.execute(
 
 ### 2.2 解析顺序
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/collab/；文件：backend/packages/harness/myagentflow/collab/shares.py（阅读示意，不作整文件替换）
 if row is None: return ShareResult("missing")
 if revoked_at is not None: return ShareResult("revoked")
 if expires_at is not None and (now or time.time()) > expires_at: return ShareResult("expired")
@@ -126,6 +126,8 @@ return ShareResult("ok", thread_id)
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q

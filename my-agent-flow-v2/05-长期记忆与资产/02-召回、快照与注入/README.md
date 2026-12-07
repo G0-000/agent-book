@@ -90,10 +90,9 @@ flowchart TD
 
 ### 3.1 召回门面
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:249-293`。对应 recall；课程实现只演示关键词/层级召回，省略上游 embedding 相似度及多来源融合。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:249-293`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def recall(
     namespaces: list[str],
     query: str,
@@ -128,10 +127,9 @@ def recall(
 
 ### 3.2 注入格式化
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`。对应 format_atoms_block；保留摘要/内容、layer/kind/pin 格式，课程版对输入字段做了简化。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") -> str:
     """格式化成 <memory> 块；空列表返回空串。"""
     if not atoms:
@@ -157,10 +155,9 @@ def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") ->
 
 ### 3.3 快照
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/recall_snapshot.py:27-69`。对应 record_thread_recall；课程版缩减了上游快照字段与裁剪/容量治理。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/recall_snapshot.py:27-69`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/recall_snapshot.py（阅读示意，不作整文件替换）
 def record_thread_recall(
     thread_id: str,
     *,
@@ -199,6 +196,7 @@ def record_thread_recall(
 
 ### 4.1 先写失败用例
 
+
 ```python
 # 目录：backend/tests/chapters/；文件：backend/tests/chapters/test_ch04_01_memory.py（阅读示意，不作整文件替换）
 def test_archival_recall_formats_and_snapshots(data_dir):
@@ -234,6 +232,8 @@ def test_archival_recall_formats_and_snapshots(data_dir):
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
 ```
@@ -265,6 +265,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q

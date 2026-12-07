@@ -55,12 +55,8 @@ flowchart TD
 
 ### 2.1 路径解析
 
-**仿写/教学示例（非 EvoFlow 源码）：** 课程示例把路径限制在 workspace root 下；EvoFlow workspace_path_guard 的 workspace hint 是可选提示，不做这类根目录 confinement。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/host_direct/workspace_path_guard.py`**）：** 课程示例把路径限制在 workspace root 下；EvoFlow workspace_path_guard 的 workspace hint 可选，不做这类根目录限制。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/host_direct/；文件：backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py（阅读示意，不作整文件替换）
 root = Path(os.path.realpath(str(workspace)))
 candidate = Path(os.path.expanduser(path))
 if not candidate.is_absolute():
@@ -73,8 +69,8 @@ inside = target == root or root in target.parents
 
 ### 2.2 同步执行
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/tools/builtins/；文件：backend/packages/harness/myagentflow/tools/builtins/shell.py（阅读示意，不作整文件替换）
 proc = subprocess.run(command, shell=True, cwd=_cwd(), capture_output=True,
                       text=True, timeout=max(1, int(timeout)), check=False)
 raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
@@ -138,6 +134,8 @@ EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
@@ -167,6 +165,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q

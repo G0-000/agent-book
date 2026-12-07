@@ -52,10 +52,9 @@ flowchart TD
 
 ### 2.1 记忆块格式
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`。对应 format_atoms_block 的条目格式化；教学片段减少了字段处理。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def format_atoms_block(atoms, *, title="Memory") -> str:
     lines = [f"- {pin}{prefix}{text}" for atom in atoms ...]
     tag = title.lower().replace(" ", "_")
@@ -66,10 +65,9 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 
 ### 2.2 预算裁剪
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:342-353`。保留上游按 max_chars 累加并在超限后停止的核心循环。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:342-353`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 for atom in atoms:
     if used + len(text) > max_chars and out:
         break
@@ -136,6 +134,8 @@ for atom in atoms:
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q
 ```
@@ -165,6 +165,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py -q

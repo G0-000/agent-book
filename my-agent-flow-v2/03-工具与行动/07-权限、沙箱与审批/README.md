@@ -56,8 +56,8 @@ flowchart TD
 
 ### 2.1 策略正则
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/sandbox/；文件：backend/packages/harness/myagentflow/sandbox/policy.py（阅读示意，不作整文件替换）
 DANGEROUS = [
     re.compile(r"rm\s+-rf\s+/"),
     re.compile(r":\s*\(\s*\)\s*\{"),
@@ -71,8 +71,8 @@ WRITE_MARKERS = [re.compile(r">\s*/"), re.compile(r"\btee\b"), re.compile(r"\bse
 
 ### 2.2 审批单
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/sandbox/；文件：backend/packages/harness/myagentflow/sandbox/approvals.py（阅读示意，不作整文件替换）
 def is_approved(self, approval_id, tool, args, now=None) -> bool:
     ap = self.get(approval_id)
     return bool(ap and ap.status == "approved" and ap.tool == tool
@@ -137,6 +137,8 @@ EvoFlow 的审批还包含：持久化审批单、按用户/租户隔离、审�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
 ```
@@ -167,6 +169,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch03_07_policy.py -q

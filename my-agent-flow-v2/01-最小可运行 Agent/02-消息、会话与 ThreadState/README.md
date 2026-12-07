@@ -52,12 +52,8 @@ flowchart TD
 
 ### 2.1 追加与读取
 
-**仿写/教学示例（非 EvoFlow 源码）：** 课程版 append_message 只插入 thread_id/role/content 并返回 seq；EvoFlow 以 session_key 为主键，处理去重、消息元数据、run/parent 关联并返回完整记录。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/persistence/chat_message_repositories.py`**）：** 课程版 append_message 只插入 thread_id/role/content 并返回 seq；EvoFlow 以 session_key 为主键，处理去重、消息元数据及 run/parent 关联。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/chat_message_repositories.py（阅读示意，不作整文件替换）
 def append_message(thread_id: str, role: str, content: str) -> int:
     db = get_db()
     with db_connection_lock():
@@ -72,12 +68,8 @@ def append_message(thread_id: str, role: str, content: str) -> int:
 
 ### 2.2 标题只更新一次
 
-**仿写/教学示例（非 EvoFlow 源码）：** 此处是标题更新规则的教学伪码；EvoFlow session title 有 provisional/replaceable 等规则，不是该两分支原样实现。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/persistence/session_repositories.py`**）：** 此处是标题更新规则伪码；EvoFlow session title 另有 provisional/replaceable 规则，不是这两分支的原样实现。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/persistence/；文件：backend/packages/harness/myagentflow/persistence/session_repositories.py（阅读示意，不作整文件替换）
 if row is None:
     INSERT(title or "", now, now)
 else:
@@ -88,12 +80,8 @@ else:
 
 ### 2.3 检查点快照刻意收窄
 
-**仿写/教学示例（非 EvoFlow 源码）：** 课程块只回 checkpoint_id/values/metadata；EvoFlow snapshot 还返回 next/tasks/source 等 LangGraph 状态字段并规范化序列化。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/thread_state_reader.py`**）：** 课程块只回 checkpoint_id/values/metadata；EvoFlow snapshot 还返回 next/tasks/source 等状态字段并规范化序列化。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py（阅读示意，不作整文件替换）
 return {
     "checkpoint_id": checkpoint.get("id"),
     "values": checkpoint.get("channel_values", {}),
@@ -118,6 +106,7 @@ return {
 | 6 | `tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
 
 ### 3.1 失败隔离
+
 
 ```python
 # 目录：backend/app/gateway/routers/；文件：backend/app/gateway/routers/chat.py（阅读示意，不作整文件替换）
@@ -156,6 +145,8 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
 ```
@@ -189,6 +180,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py -q

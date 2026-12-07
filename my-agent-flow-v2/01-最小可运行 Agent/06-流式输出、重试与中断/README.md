@@ -57,8 +57,8 @@ flowchart TD
 
 ### 2.1 事件序列化
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/runtime/；文件：backend/packages/harness/myagentflow/runtime/events.py（阅读示意，不作整文件替换）
 def to_sse(self) -> str:
     payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
     return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
@@ -68,8 +68,8 @@ def to_sse(self) -> str:
 
 ### 2.2 取消的两段式
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/runtime/；文件：backend/packages/harness/myagentflow/runtime/streaming.py（阅读示意，不作整文件替换）
 if should_cancel is not None and should_cancel():
     if on_cancel is not None:
         on_cancel()
@@ -81,12 +81,8 @@ if should_cancel is not None and should_cancel():
 
 ### 2.3 终态保护
 
-**仿写/教学示例（非 EvoFlow 源码）：** rec.cancelled 是仿写内存对象上的取消标记；EvoFlow lifecycle 通过持久化 turn 状态和 force_end/start 流程管理运行，不是此事件对象逻辑。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/session_execution/lifecycle.py`**）：** rec.cancelled 是仿写内存对象上的取消标记；EvoFlow lifecycle 通过持久化 turn 状态管理运行，不是此事件对象逻辑。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/session_execution/；文件：backend/packages/harness/myagentflow/session_execution/lifecycle.py（阅读示意，不作整文件替换）
 if rec.cancelled.is_set() and status == "finished":
     status = "cancelled"
 ```
@@ -112,8 +108,8 @@ if rec.cancelled.is_set() and status == "finished":
 
 ### 3.2 `on_final` 失败不等于回答成功
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/runtime/；文件：backend/packages/harness/myagentflow/runtime/streaming.py（阅读示意，不作整文件替换）
 try:
     on_final(final_text)
 except Exception as exc:
@@ -141,6 +137,8 @@ EvoFlow 的流层还有：断线重连（`Last-Event-ID` 续传）、事件缓�
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q
@@ -171,6 +169,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py -q

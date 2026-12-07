@@ -55,10 +55,9 @@ flowchart TD
 
 ### 2.1 噪声过滤
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44`。低置信度且无 pin/subject/source 的过滤条件与上游 remember 逻辑一致。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 if (conf < 0.55 and not pin and not subject_key
         and source not in {"user", "manual", "migrate"}):
     return None
@@ -68,12 +67,8 @@ if (conf < 0.55 and not pin and not subject_key
 
 ### 2.2 同主题替换
 
-**仿写/教学示例（非 EvoFlow 源码）：** subject_key 更新逻辑是概念化伪码；EvoFlow upsert_atom 以实际存储更新/修订策略处理冲突，不等同于此处原地替换叙述。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/store.py`**）：** subject_key 更新逻辑是概念化伪码；EvoFlow upsert_atom 以真实存储更新/修订策略处理冲突，不等同于此处原地替换叙述。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/store.py（阅读示意，不作整文件替换）
 if subject_key:
     old = 找到同 namespace + subject_key 的活跃行
     if old: update content/fields, revision = old.revision + 1
@@ -127,6 +122,8 @@ EvoFlow 的写入还包含：LLM 抽取、防抖队列、向量写入、冲突�
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
@@ -156,6 +153,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q

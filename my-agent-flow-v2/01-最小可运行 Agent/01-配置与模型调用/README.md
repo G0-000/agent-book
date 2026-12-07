@@ -55,14 +55,9 @@ flowchart TD
 
 ### 2.1 路径优先级
 
-EvoFlow 对应实现：`AppConfig.resolve_config_path`，源码完整路径：
-
-`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py`
-
-下方是课程仿写代码（非 EvoFlow 源码），目标文件为 `backend/packages/harness/myagentflow/config/app_config.py`；它与 EvoFlow 上游实现存在差异，不能冒充逐字原码。上游还会检查配置文件是否存在，并在当前目录找不到时回退到父目录。
+参考源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145-171`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/config/；文件：backend/packages/harness/myagentflow/config/app_config.py（阅读示意，不作整文件替换）
 @classmethod
 def resolve_config_path(cls, config_path: str | None = None) -> Path:
     if config_path:
@@ -77,10 +72,9 @@ def resolve_config_path(cls, config_path: str | None = None) -> Path:
 
 ### 2.2 没有模型时的行为
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114`。只保留 require_configured 未找到模型时的报错分支；上游还按 runtime override、agent 专属模型、全局默认模型依次解析。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/models/；文件：backend/packages/harness/myagentflow/models/resolver.py（阅读示意，不作整文件替换）
 if require_configured and not name:
     raise NoChatModelConfiguredError("没有配置任何聊天模型")
 ```
@@ -110,10 +104,9 @@ if require_configured and not name:
 
 ### 3.1 models 两种写法摊平
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139`。保留 provider 字典展开与配置合并主逻辑；上游另有结构校验、排除项处理及 vendor 规范化。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/config/；文件：backend/packages/harness/myagentflow/config/models_yaml.py（阅读示意，不作整文件替换）
 def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for gateway, section in providers.items():
@@ -129,12 +122,8 @@ def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
 
 ### 3.2 工厂只做实例化
 
-**仿写/教学示例（非 EvoFlow 源码）：** stub 分支是仿写仓离线测试替身；EvoFlow factory 根据已配置 provider 创建模型，不含该 stub 分支。
-
-**仿写/功能对照（非 EvoFlow 源码；对照位置：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/models/factory.py`**）：** stub 分支是仿写仓离线测试替身；EvoFlow factory 根据已配置 provider 创建模型，不含该 stub 分支。
 
 ```python
-# 目录：backend/packages/harness/myagentflow/models/；文件：backend/packages/harness/myagentflow/models/factory.py（阅读示意，不作整文件替换）
 if entry.vendor == "stub":
     # 离线开发/测试替身：不联网、不装第三方 SDK
     UseClass = _load_use_class(entry.use) if entry.use else None
@@ -181,6 +170,8 @@ EvoFlow 的模型层还包含：多 vendor（openai/anthropic/google）、thinki
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
 
+执行目录：`/Users/main/my-agent-flow/backend`
+
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
 ```
@@ -211,6 +202,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q

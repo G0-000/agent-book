@@ -56,10 +56,9 @@ flowchart TD
 
 ### 2.1 稳定 id
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/artifacts/chat_artifact.py:68-83`。对应 make_artifact_id 的 path/url/content 哈希键；省略上游输入归一化、名称回退和边界处理。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/artifacts/chat_artifact.py:68-83`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/artifacts/；文件：backend/packages/harness/myagentflow/artifacts/chat_artifact.py（阅读示意，不作整文件替换）
 if path:
     key = f"path:{path.replace(chr(92), '/')}"
 elif url:
@@ -72,10 +71,9 @@ elif content:
 
 ### 2.2 事项过滤
 
-**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/items/service.py:58-128`。对应 list_items 的过滤过程；课程版只展示 status/done/tag/query，省略可见性、优先级和分页等条件。
+源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/items/service.py:58-128`
 
 ```python
-# 目录：backend/packages/harness/myagentflow/items/；文件：backend/packages/harness/myagentflow/items/service.py（阅读示意，不作整文件替换）
 if status_f and str(item.status) != status_f: continue
 if not include_done and item.status == ItemStatus.DONE: continue
 if tag_f and tag_f not in (item.tags or []): continue
@@ -132,6 +130,8 @@ EvoFlow 的资产层还包含：产物上传与预览、事项派发到子 Agent
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q

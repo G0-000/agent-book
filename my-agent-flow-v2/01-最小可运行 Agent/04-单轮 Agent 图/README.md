@@ -54,8 +54,8 @@ flowchart TD
 
 ### 2.1 节点函数
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 def call_model(state: MessagesState):
     history = list(state["messages"])
     if context_manager is not None:
@@ -77,8 +77,8 @@ def call_model(state: MessagesState):
 
 ### 2.2 无工具与有工具的分叉
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 if tools is not None:
     graph.add_node("tools", call_tools)
     graph.add_conditional_edges("call_model", route_after_model, {"tools": "tools", END: END})
@@ -114,8 +114,8 @@ else:
 
 ### 3.2 编译时注入 checkpointer
 
+
 ```python
-# 目录：backend/packages/harness/myagentflow/agents/lead_agent/；文件：backend/packages/harness/myagentflow/agents/lead_agent/graph.py（阅读示意，不作整文件替换）
 return graph.compile(checkpointer=checkpointer)
 ```
 
@@ -138,6 +138,8 @@ EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审�
 ### 4.2 运行
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
@@ -168,6 +170,8 @@ uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/tes
 ### 验收
 
 工作目录：现有仿写项目 `/Users/main/my-agent-flow/backend/`。
+
+执行目录：`/Users/main/my-agent-flow/backend`
 
 ```bash
 uv --directory "/Users/main/my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py -q
