@@ -55,6 +55,8 @@ flowchart TD
 
 ### 2.1 噪声过滤
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44`。低置信度且无 pin/subject/source 的过滤条件与上游 remember 逻辑一致。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 if (conf < 0.55 and not pin and not subject_key

@@ -119,6 +119,8 @@ def refill_target(threshold: int, same_turn: bool = False) -> int:
 
 ### 3.2 中间截断
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49`。上游通过 token 预算和二分查找裁剪，并为截断标记预留预算；此段是教学版裁剪逻辑。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/tool_output_truncation.py（阅读示意，不作整文件替换）
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
@@ -150,6 +152,8 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 用二分而不是按比例切：token 估算随字符单调增，二分能保证最终结果不超预算。
 
 ### 3.3 落盘信封
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-206`。沿用 maybe_persist 的落盘/引用思路；省略上游 feature/config gate、线程引用登记、摘要封装和 OSError 回退。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/tools/；文件：backend/packages/harness/myagentflow/tools/large_result_store.py（阅读示意，不作整文件替换）

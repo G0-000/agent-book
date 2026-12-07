@@ -52,6 +52,8 @@ flowchart TD
 
 ### 2.1 记忆块格式
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`。对应 format_atoms_block 的条目格式化；教学片段减少了字段处理。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def format_atoms_block(atoms, *, title="Memory") -> str:
@@ -63,6 +65,8 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 标签不是装饰：它让「这段是数据」在提示词里可被模型识别，也让后续做注入扫描时有明确的作用域。
 
 ### 2.2 预算裁剪
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:342-353`。保留上游按 max_chars 累加并在超限后停止的核心循环。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）

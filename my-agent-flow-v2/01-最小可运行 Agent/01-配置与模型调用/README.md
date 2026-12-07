@@ -55,6 +55,8 @@ flowchart TD
 
 ### 2.1 路径优先级
 
+EvoFlow 对应实现：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145`（`AppConfig.resolve_config_path`）。下方代码是仿写仓 `myagentflow` 的阅读示意，不是 EvoFlow 原码；上游还会检查配置文件是否存在，并在当前目录找不到时回退到父目录。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/config/；文件：backend/packages/harness/myagentflow/config/app_config.py（阅读示意，不作整文件替换）
 @classmethod
@@ -70,6 +72,8 @@ def resolve_config_path(cls, config_path: str | None = None) -> Path:
 显式参数只给测试和 CLI 用；线上靠环境变量，避免「配置在哪」靠猜。
 
 ### 2.2 没有模型时的行为
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114`。只保留 require_configured 未找到模型时的报错分支；上游还按 runtime override、agent 专属模型、全局默认模型依次解析。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/models/；文件：backend/packages/harness/myagentflow/models/resolver.py（阅读示意，不作整文件替换）
@@ -101,6 +105,8 @@ if require_configured and not name:
 | 6 | `tests/config/test_ch01_01_config.py` | 配置行为 | 9 个用例 |
 
 ### 3.1 models 两种写法摊平
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139`。保留 provider 字典展开与配置合并主逻辑；上游另有结构校验、排除项处理及 vendor 规范化。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/config/；文件：backend/packages/harness/myagentflow/config/models_yaml.py（阅读示意，不作整文件替换）

@@ -56,6 +56,8 @@ flowchart TD
 
 ### 2.1 稳定 id
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/artifacts/chat_artifact.py:68-83`。对应 make_artifact_id 的 path/url/content 哈希键；省略上游输入归一化、名称回退和边界处理。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/artifacts/；文件：backend/packages/harness/myagentflow/artifacts/chat_artifact.py（阅读示意，不作整文件替换）
 if path:
@@ -69,6 +71,8 @@ elif content:
 同一路径不因展示名变化而变 id：前端追加产物时能「更新」而不是「插一条重复」。
 
 ### 2.2 事项过滤
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/items/service.py:58-128`。对应 list_items 的过滤过程；课程版只展示 status/done/tag/query，省略可见性、优先级和分页等条件。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/items/；文件：backend/packages/harness/myagentflow/items/service.py（阅读示意，不作整文件替换）

@@ -54,6 +54,8 @@ flowchart TD
 
 ### 2.1 选 keep
 
+EvoFlow 源码来源：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171`。下方三行摘自上游同 subject 候选项的保留选择逻辑；仿写目标文件仍见代码注释。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/consolidate.py（阅读示意，不作整文件替换）
 keep = live[0]

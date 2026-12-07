@@ -90,6 +90,8 @@ flowchart TD
 
 ### 3.1 召回门面
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:249-293`。对应 recall；课程实现只演示关键词/层级召回，省略上游 embedding 相似度及多来源融合。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def recall(
@@ -126,6 +128,8 @@ def recall(
 
 ### 3.2 注入格式化
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`。对应 format_atoms_block；保留摘要/内容、layer/kind/pin 格式，课程版对输入字段做了简化。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/facade.py（阅读示意，不作整文件替换）
 def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") -> str:
@@ -152,6 +156,8 @@ def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") ->
 注意：这里没有删除可疑文本，只是包边界；删除会破坏证据，边界声明和下游扫描才是防御。
 
 ### 3.3 快照
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/recall_snapshot.py:27-69`。对应 record_thread_recall；课程版缩减了上游快照字段与裁剪/容量治理。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/memory/；文件：backend/packages/harness/myagentflow/memory/recall_snapshot.py（阅读示意，不作整文件替换）

@@ -56,6 +56,8 @@ flowchart TD
 
 ### 2.1 构建
 
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`。只摘出 SQLite saver 建立路径；省略上游连接生命周期、配置解析及持久化连接/WAL 等外围处理。
+
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/provider.py（阅读示意，不作整文件替换）
 if backend == "sqlite":
@@ -69,6 +71,8 @@ if backend == "sqlite":
 `check_same_thread=False` 是因为 FastAPI 线程池与图执行可能不同线程；WAL + 5s busy_timeout 是「短写高频读」场景的默认最佳组合。
 
 ### 2.2 剥对话的边界
+
+**EvoFlow 源码摘录：** `/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`。对应 unresolved tool-call 检查；课程版省略上游对消息类型和 tool-call id 配对等多种形态的兼容处理。
 
 ```python
 # 目录：backend/packages/harness/myagentflow/agents/checkpointer/；文件：backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py（阅读示意，不作整文件替换）
