@@ -54,6 +54,7 @@ flowchart TD
 
 ### 2.1 入库
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 
 ```python
 with db_connection_lock():
@@ -67,6 +68,7 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 
 ### 2.2 读取语义
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 
 ```python
 rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]

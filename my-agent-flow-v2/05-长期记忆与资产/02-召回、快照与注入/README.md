@@ -90,7 +90,8 @@ flowchart TD
 
 ### 3.1 召回门面
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:249-293`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:249-293
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 
 ```python
 def recall(
@@ -127,7 +128,8 @@ def recall(
 
 ### 3.2 注入格式化
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 
 ```python
 def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") -> str:
@@ -155,7 +157,8 @@ def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") ->
 
 ### 3.3 快照
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/recall_snapshot.py:27-69`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/recall_snapshot.py:27-69
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/recall_snapshot.py
 
 ```python
 def record_thread_recall(
@@ -196,6 +199,7 @@ def record_thread_recall(
 
 ### 4.1 先写失败用例
 
+目标：/Users/main/my-agent-flow/backend/tests/chapters/test_ch04_01_memory.py
 
 ```python
 # 目录：backend/tests/chapters/；文件：backend/tests/chapters/test_ch04_01_memory.py（阅读示意，不作整文件替换）

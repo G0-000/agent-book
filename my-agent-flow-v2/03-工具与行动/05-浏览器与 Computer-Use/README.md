@@ -57,6 +57,7 @@ flowchart TD
 
 ### 2.1 动作校验
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 
 ```python
 if kind == "click":
@@ -70,6 +71,7 @@ if kind == "click":
 
 ### 2.2 步数与关闭
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 
 ```python
 def _check_open(self):

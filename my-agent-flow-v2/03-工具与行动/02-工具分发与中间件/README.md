@@ -56,6 +56,7 @@ flowchart TD
 
 ### 2.1 链组装
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 
 ```python
 handler = call
@@ -68,6 +69,7 @@ return handler(request)
 
 ### 2.2 策略中间件
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
 
 ```python
 if result.decision is Decision.deny:

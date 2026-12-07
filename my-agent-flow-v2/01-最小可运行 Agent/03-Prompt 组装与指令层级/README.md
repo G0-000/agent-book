@@ -55,6 +55,7 @@ flowchart TD
 
 ### 2.1 拼装
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py
 
 ```python
 fragments = [
@@ -73,6 +74,7 @@ return compose(fragments, max_chars=max_chars)
 
 ### 2.2 记忆片段的边界
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py
 
 ```python
 return Fragment(
@@ -90,6 +92,7 @@ return Fragment(
 
 ### 2.3 临时注入
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
 messages = list(history)

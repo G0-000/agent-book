@@ -54,9 +54,9 @@ flowchart TD
 
 ### 2.1 选 keep
 
-EvoFlow 源码来源：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171`。下方三行摘自上游同 subject 候选项的保留选择逻辑；仿写目标文件仍见代码注释。
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/consolidate.py:169-171
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 
 ```python
 keep = live[0]
@@ -68,6 +68,7 @@ for cand in live[1:]:
 
 ### 2.2 相似度
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 
 ```python
 def _similarity(a, b) -> float:

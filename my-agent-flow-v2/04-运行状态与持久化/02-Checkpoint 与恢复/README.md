@@ -56,7 +56,8 @@ flowchart TD
 
 ### 2.1 构建
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/provider.py:79-93
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py
 
 ```python
 if backend == "sqlite":
@@ -71,7 +72,8 @@ if backend == "sqlite":
 
 ### 2.2 剥对话的边界
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:81-101；has_unresolved_tool_calls 辅助函数定义：/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:81-101；/Users/main/EvoFlow/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py:50-78
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 
 ```python
 if has_unresolved_tool_calls(messages):

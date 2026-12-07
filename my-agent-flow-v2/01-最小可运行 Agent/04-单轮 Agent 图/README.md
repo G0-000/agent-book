@@ -54,6 +54,7 @@ flowchart TD
 
 ### 2.1 节点函数
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
 def call_model(state: MessagesState):
@@ -77,6 +78,7 @@ def call_model(state: MessagesState):
 
 ### 2.2 无工具与有工具的分叉
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
 if tools is not None:
@@ -114,6 +116,7 @@ else:
 
 ### 3.2 编译时注入 checkpointer
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
 return graph.compile(checkpointer=checkpointer)

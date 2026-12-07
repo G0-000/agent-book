@@ -94,6 +94,7 @@ flowchart TD
 
 ### 3.1 阈值与回填
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 
 ```python
 DEFAULT_CONTEXT = 256_000
@@ -119,7 +120,8 @@ def refill_target(threshold: int, same_turn: bool = False) -> int:
 
 ### 3.2 中间截断
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/tool_output_truncation.py:11-49
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py
 
 ```python
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
@@ -152,7 +154,8 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
 
 ### 3.3 落盘信封
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/tools/large_result_store.py:144-188
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py
 
 ```python
 def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:

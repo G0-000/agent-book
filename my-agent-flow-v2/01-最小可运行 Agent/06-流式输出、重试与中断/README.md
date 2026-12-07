@@ -57,6 +57,7 @@ flowchart TD
 
 ### 2.1 事件序列化
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 
 ```python
 def to_sse(self) -> str:
@@ -68,6 +69,7 @@ def to_sse(self) -> str:
 
 ### 2.2 取消的两段式
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 
 ```python
 if should_cancel is not None and should_cancel():
@@ -81,6 +83,7 @@ if should_cancel is not None and should_cancel():
 
 ### 2.3 终态保护
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 
 ```python
 if rec.cancelled.is_set() and status == "finished":
@@ -108,6 +111,7 @@ if rec.cancelled.is_set() and status == "finished":
 
 ### 3.2 `on_final` 失败不等于回答成功
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 
 ```python
 try:

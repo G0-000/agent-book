@@ -58,6 +58,7 @@ flowchart TD
 
 ### 2.1 单活判定
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 
 ```python
 active = self.active_for_thread(thread_id)
@@ -69,6 +70,7 @@ if active is not None:
 
 ### 2.2 终态保护
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 
 ```python
 if status not in ALLOWED_END:

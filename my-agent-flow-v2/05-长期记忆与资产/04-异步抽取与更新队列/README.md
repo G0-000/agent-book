@@ -57,6 +57,7 @@ flowchart TD
 
 ### 2.1 防抖合并
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 
 ```python
 item = self._items.get(key)
@@ -73,6 +74,7 @@ item.due_at = now + self.debounce_seconds
 
 ### 2.2 抽取协议
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
 
 ```python
 reply = model.invoke([

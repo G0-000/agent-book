@@ -59,6 +59,7 @@ flowchart TD
 
 ### 2.1 创建
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 
 ```python
 token = secrets.token_urlsafe(24)
@@ -72,6 +73,7 @@ self._conn.execute(
 
 ### 2.2 解析顺序
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 
 ```python
 if row is None: return ShareResult("missing")

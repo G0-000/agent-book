@@ -60,6 +60,7 @@ flowchart TD
 
 ### 2.1 入站解析
 
+目标：/Users/main/my-agent-flow/backend/app/channels/feishu.py
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
@@ -71,6 +72,7 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 ### 2.2 thread 映射
 
+目标：/Users/main/my-agent-flow/backend/app/channels/message_bus.py
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
@@ -85,6 +87,7 @@ def thread_id(self) -> str:
 
 ### 2.3 出站
 
+目标：/Users/main/my-agent-flow/backend/app/channels/feishu.py
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/feishu.py（阅读示意，不作整文件替换）
@@ -122,6 +125,7 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 ### 3.1 总线分发
 
+目标：/Users/main/my-agent-flow/backend/app/channels/message_bus.py
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/message_bus.py（阅读示意，不作整文件替换）
@@ -140,6 +144,7 @@ handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就�
 
 ### 3.2 复用主链路
 
+目标：/Users/main/my-agent-flow/backend/app/channels/service.py
 
 ```python
 # 目录：backend/app/channels/；文件：backend/app/channels/service.py（阅读示意，不作整文件替换）

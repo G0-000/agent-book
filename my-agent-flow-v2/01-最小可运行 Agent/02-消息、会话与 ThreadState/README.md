@@ -52,6 +52,7 @@ flowchart TD
 
 ### 2.1 追加与读取
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 
 ```python
 def append_message(thread_id: str, role: str, content: str) -> int:
@@ -68,6 +69,7 @@ def append_message(thread_id: str, role: str, content: str) -> int:
 
 ### 2.2 标题只更新一次
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py
 
 ```python
 if row is None:
@@ -80,6 +82,7 @@ else:
 
 ### 2.3 检查点快照刻意收窄
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py
 
 ```python
 return {
@@ -107,6 +110,7 @@ return {
 
 ### 3.1 失败隔离
 
+目标：/Users/main/my-agent-flow/backend/app/gateway/routers/chat.py
 
 ```python
 # 目录：backend/app/gateway/routers/；文件：backend/app/gateway/routers/chat.py（阅读示意，不作整文件替换）

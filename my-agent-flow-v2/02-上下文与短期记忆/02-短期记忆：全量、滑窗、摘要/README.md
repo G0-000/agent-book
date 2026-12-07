@@ -84,6 +84,7 @@ flowchart TD
 
 ### 3.1 入口签名
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 class ContextManager:
@@ -98,6 +99,7 @@ class ContextManager:
 
 ### 3.2 按轮分组
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 def split_message_groups(messages):
@@ -120,6 +122,7 @@ def split_message_groups(messages):
 
 ### 3.3 滑窗
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 def _slide(self, messages, budget):
@@ -139,6 +142,7 @@ def _slide(self, messages, budget):
 
 ### 3.4 摘要与回注
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 summary_msg = SystemMessage(

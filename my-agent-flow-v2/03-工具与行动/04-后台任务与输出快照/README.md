@@ -57,6 +57,7 @@ flowchart TD
 
 ### 2.1 启动
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 
 ```python
 out_path = (_cwd() / ".myaf" / "background" / f"{task_id}.log")
@@ -70,6 +71,7 @@ fh.close()
 
 ### 2.2 快照
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 
 ```python
 raw = task.output_path.read_bytes()

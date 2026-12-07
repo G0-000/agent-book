@@ -55,7 +55,8 @@ flowchart TD
 
 ### 2.1 路径优先级
 
-参考源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145-171`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/config/app_config.py:145-171
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
 
 ```python
 @classmethod
@@ -72,7 +73,8 @@ def resolve_config_path(cls, config_path: str | None = None) -> Path:
 
 ### 2.2 没有模型时的行为
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/models/resolver.py:63-114
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py
 
 ```python
 if require_configured and not name:
@@ -104,7 +106,8 @@ if require_configured and not name:
 
 ### 3.1 models 两种写法摊平
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/config/models_yaml.py:116-139
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/config/models_yaml.py
 
 ```python
 def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
@@ -122,6 +125,7 @@ def flatten_providers_dict(providers: dict[str, Any]) -> list[dict[str, Any]]:
 
 ### 3.2 工厂只做实例化
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/models/factory.py
 
 ```python
 if entry.vendor == "stub":
@@ -144,7 +148,7 @@ if entry.vendor == "openai":
 
 `temperature=None` 时不传：显式传 `None` 会被部分 provider 拒绝。同理 `timeout`、`max_retries` 都只在配了才传。
 
-stub 分支的 `use` 可省略，工厂内置 `StubChatModel`；替身 `invoke()` 取 `messages[-1].content`，不筛角色：末项是助手消息时，回显助手文本；空列表或末项没有 `content` 属性时，只返回前缀（默认 `echo: `）。若 `fixed_output` 不为 `None`，直接返回该值，包括空字符串。只有 00 的 `reply()` 会向前找最近的用户消息。`bind_tools()` 返回自身以打通工具链路。**stub 仅用于本地开发/演示与测试，切勿写进生产配置。**
+stub 分支的 `use` 可省略，工厂内置 `StubChatModel`；替身 `invoke()` 取 `messages[-1].content`，不筛角色：末项是助手消息时，回显助手文本；空列表或末项没有 `content` 属性时，只返回前缀（默认 `echo: `）。若 `fixed_output` 不为 `None`，直接返回该值，包括空字符串。只有 00 的 `reply()` 会向前找最近的用户消息。`bind_tools()` 返回自身以打通工具链路。
 
 ### 3.3 上游对照
 

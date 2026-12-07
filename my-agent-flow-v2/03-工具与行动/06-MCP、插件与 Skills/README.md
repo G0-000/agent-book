@@ -56,6 +56,7 @@ flowchart TD
 
 ### 2.1 JSON-RPC 收发
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/mcp/client.py
 
 ```python
 payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
@@ -70,6 +71,7 @@ if not line:
 
 ### 2.2 manifest 校验
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
 
 ```python
 _VER = re.compile(r"^\d+\.\d+\.\d+$")

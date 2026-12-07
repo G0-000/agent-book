@@ -56,7 +56,8 @@ flowchart TD
 
 ### 2.1 稳定 id
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/artifacts/chat_artifact.py:68-83`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/artifacts/chat_artifact.py:68-83
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 
 ```python
 if path:
@@ -71,7 +72,8 @@ elif content:
 
 ### 2.2 事项过滤
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/items/service.py:58-128`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/items/service.py:58-128
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/items/service.py
 
 ```python
 if status_f and str(item.status) != status_f: continue

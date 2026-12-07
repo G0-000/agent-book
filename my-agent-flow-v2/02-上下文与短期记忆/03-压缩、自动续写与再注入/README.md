@@ -65,6 +65,7 @@ flowchart TD
 
 ### 2.2 续写判定
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 finish = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
@@ -94,6 +95,7 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 ### 3.1 压缩核心
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
 target = refill_target(compact_threshold(self.context_length))
@@ -113,6 +115,7 @@ summary = self._run_summarizer(old_groups)
 
 ### 3.2 续写循环
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
 combined = _message_text(reply)

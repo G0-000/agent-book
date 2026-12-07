@@ -53,6 +53,7 @@ flowchart TD
 
 ### 2.1 schema 生成
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 
 ```python
 def schemas(self):
@@ -66,6 +67,7 @@ def schemas(self):
 
 ### 2.2 调用
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 
 ```python
 def call(self, name: str, args: dict[str, Any]) -> Any:

@@ -52,7 +52,8 @@ flowchart TD
 
 ### 2.1 记忆块格式
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:317-339
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 
 ```python
 def format_atoms_block(atoms, *, title="Memory") -> str:
@@ -65,7 +66,8 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 
 ### 2.2 预算裁剪
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:342-353`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:342-353
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 
 ```python
 for atom in atoms:

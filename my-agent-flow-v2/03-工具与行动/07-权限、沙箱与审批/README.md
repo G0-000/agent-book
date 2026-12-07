@@ -56,6 +56,7 @@ flowchart TD
 
 ### 2.1 策略正则
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/sandbox/policy.py
 
 ```python
 DANGEROUS = [
@@ -71,6 +72,7 @@ WRITE_MARKERS = [re.compile(r">\s*/"), re.compile(r"\btee\b"), re.compile(r"\bse
 
 ### 2.2 审批单
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 
 ```python
 def is_approved(self, approval_id, tool, args, now=None) -> bool:

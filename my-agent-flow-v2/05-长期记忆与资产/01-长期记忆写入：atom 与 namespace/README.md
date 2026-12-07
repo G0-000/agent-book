@@ -55,7 +55,8 @@ flowchart TD
 
 ### 2.1 噪声过滤
 
-源码路径：`/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44`
+参考：/Users/main/EvoFlow/backend/packages/harness/evoflow/memory/facade.py:41-44
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 
 ```python
 if (conf < 0.55 and not pin and not subject_key
@@ -67,6 +68,7 @@ if (conf < 0.55 and not pin and not subject_key
 
 ### 2.2 同主题替换
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
 
 ```python
 if subject_key:

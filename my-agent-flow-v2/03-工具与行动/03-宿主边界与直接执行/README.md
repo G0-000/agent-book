@@ -55,6 +55,7 @@ flowchart TD
 
 ### 2.1 路径解析
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 
 ```python
 root = Path(os.path.realpath(str(workspace)))
@@ -69,6 +70,7 @@ inside = target == root or root in target.parents
 
 ### 2.2 同步执行
 
+目标：/Users/main/my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 
 ```python
 proc = subprocess.run(command, shell=True, cwd=_cwd(), capture_output=True,
