@@ -86,6 +86,12 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
+# 文件：myagentflow/agents/lead_agent/graph.py
+# 作用：在 01.4 的单轮图上加「工具循环」：模型要求调工具 -> 执行 -> 结果回灌 -> 模型再决定。
+# 三个节点/函数各管一件事：
+#   call_model        调模型（有工具时先把 schema 绑给模型）
+#   call_tools        执行模型要求的全部工具调用，产出 ToolMessage
+#   route_after_model 模型说完后决定：去 tools 还是 END（并限制最大轮数防死循环）
 from typing import Any
 
 from langchain_core.messages import SystemMessage, ToolMessage
@@ -93,32 +99,43 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 
 def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
                 system_prompt: str = "", max_tool_rounds: int = 4):
+    """编译并返回带工具循环的图。
+
+    model: 需实现 invoke(messages)->AIMessage；有工具时还需支持 bind_tools(schemas)。
+    tools: 需实现 schemas() 与 call(name, args)；为 None 时退化为单轮图。
+    max_tool_rounds: 最多执行几轮工具，防止模型反复要求调用同一工具。
+    """
     graph = StateGraph(MessagesState)
 
     def call_model(state: MessagesState):
         messages = list(state["messages"])
         if system_prompt:
-            messages = [SystemMessage(content=system_prompt), *messages]
+            messages = [SystemMessage(content=system_prompt), *messages]   # 临时注入，不进历史
+        # 有工具 → 把工具 schema 绑到模型上，模型才会在回复里给出 tool_calls
         bound = model.bind_tools(tools.schemas()) if tools is not None else model
         return {"messages": [bound.invoke(messages)]}
 
     def call_tools(state: MessagesState):
+        # 只看最后一条 AI 消息里的 tool_calls（模型一次可以要求多个工具）
         results = []
         for call in getattr(state["messages"][-1], "tool_calls", None) or []:
             name = str(call.get("name") or "")
             args = call.get("args") or {}
-            call_id = str(call.get("id") or "")
+            call_id = str(call.get("id") or "")        # 必须原样带回，模型才能对上「这是哪次调用的结果」
             try:
                 content = str(tools.call(name, args))
             except Exception as exc:
+                # 工具出错不抛出，而是把错误文本当结果回灌，让模型自己决定重试或解释
                 content = f"ERROR: {type(exc).__name__}: {exc}"
             results.append(ToolMessage(content=content, tool_call_id=call_id))
         return {"messages": results}
 
     def route_after_model(state: MessagesState):
+        """条件边的路由函数：返回节点名或 END。"""
         last = state["messages"][-1]
         if not getattr(last, "tool_calls", None):
-            return END
+            return END                                 # 模型不再要工具 → 对话结束
+        # 用历史里 ToolMessage 的数量近似「已执行的轮数」；达到上限就强制停止
         used = sum(isinstance(message, ToolMessage) for message in state["messages"])
         return "tools" if tools is not None and used < max_tool_rounds else END
 
@@ -126,10 +143,11 @@ def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
     graph.add_edge(START, "call_model")
     if tools is not None:
         graph.add_node("tools", call_tools)
+        # 条件边：route_after_model 返回 "tools" 就去工具节点，返回 END 就结束
         graph.add_conditional_edges("call_model", route_after_model, {"tools": "tools", END: END})
-        graph.add_edge("tools", "call_model")
+        graph.add_edge("tools", "call_model")           # 工具结果回灌 → 再调模型
     else:
-        graph.add_edge("call_model", END)
+        graph.add_edge("call_model", END)               # 没有工具：与 01.4 相同的单轮图
     return graph.compile(checkpointer=checkpointer)
 ```
 
@@ -155,46 +173,56 @@ def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
 
 my-agent-flow/backend/tests/agents/test_ch01_05_tool_loop_minimal.py
 ```python
+# 文件：backend/tests/agents/test_ch01_05_tool_loop_minimal.py
+# 验证点：① 工具结果带原 call_id 回灌；② 工具抛错时错误文本回灌而不是中断；③ 达到最大轮数后停止。
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from myagentflow.agents.lead_agent.graph import build_graph
 
 def tool_call(call_id="call-1"):
+    """构造一个模型发起的工具调用（和 LangChain AIMessage.tool_calls 里的元素同构）。"""
     return {"name": "echo", "args": {"text": "hello"}, "id": call_id, "type": "tool_call"}
 
 class ScriptedModel:
+    """按剧本依次回复的模型替身：第一次回 tool_calls，第二次回普通文本。"""
+
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls = []
 
-    def bind_tools(self, schemas):
+    def bind_tools(self, schemas):   # 图会调用 bind_tools；替身直接返回自身
         return self
 
     def invoke(self, messages):
         self.calls.append(list(messages))
-        return self.responses.pop(0)
+        return self.responses.pop(0)  # 弹出下一条预设回复
 
 class EchoTools:
+    """最小工具集：只有一个 echo 工具，原样返回参数 text。"""
+
     def __init__(self, fail=False):
         self.fail = fail
         self.calls = []
 
     def schemas(self):
+        # 给模型看的工具说明：名字 + 描述（真实项目还有 JSON Schema 参数）
         return [{"name": "echo", "description": "Echo text"}]
 
     def call(self, name, args):
         self.calls.append((name, args))
         if self.fail:
-            raise KeyError(name)
+            raise KeyError(name)          # 模拟工具内部出错
         if name != "echo":
-            raise KeyError(name)
+            raise KeyError(name)          # 未知工具
         return args["text"]
 
 def test_tool_loop_executes_and_feeds_back_call_id():
+    # 剧本：第 1 次模型要求调 echo；第 2 次模型看到结果后回复 "done"
     model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="done")])
     tools = EchoTools()
     graph = build_graph(model, tools=tools)
     result = graph.invoke({"messages": [HumanMessage(content="run echo")]})
+    # 第 2 次调模型时，消息里应有一条 ToolMessage，内容是工具返回值，id 等于发起时的 call_id
     returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
     assert returned.content == "hello"
     assert returned.tool_call_id == "call-1"
@@ -205,16 +233,17 @@ def test_tool_error_is_fed_back():
     graph = build_graph(model, tools=EchoTools(fail=True))
     graph.invoke({"messages": [HumanMessage(content="run echo")]})
     returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
-    assert returned.content.startswith("ERROR: KeyError:")
+    assert returned.content.startswith("ERROR: KeyError:")   # 错误被包装成文本回灌
     assert returned.tool_call_id == "call-1"
 
 def test_max_tool_rounds_stops_repeated_calls():
+    # 剧本：模型连续两次都要求调工具；max_tool_rounds=1 → 只执行一次就停
     model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call("a")]), AIMessage(content="", tool_calls=[tool_call("b")])])
     tools = EchoTools()
     graph = build_graph(model, tools=tools, max_tool_rounds=1)
     graph.invoke({"messages": [HumanMessage(content="keep calling")]})
-    assert len(model.calls) == 2
-    assert len(tools.calls) == 1
+    assert len(model.calls) == 2       # 模型共被调 2 次（第 2 次后不再执行工具）
+    assert len(tools.calls) == 1       # 工具只执行 1 次
 ```
 
 从同一练习根目录运行：
