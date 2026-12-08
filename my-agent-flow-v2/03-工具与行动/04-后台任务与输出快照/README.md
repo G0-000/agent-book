@@ -24,11 +24,10 @@
     │                   └── shell.py    ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch03_02_host_direct.py    ← 本章测试
-            └── test_ch03_03_host_tools.py    ← 本章测试
+            └── test_ch03_02_host_direct.py    ← 本章测试
 ```
 
-> **复现状态**：本章完整闭环尚未在独立目录复现；本页仍有依赖或接线缺口，见[逐章复现缺口审计](../../00-%E6%80%BB%E8%A7%88/%E8%BF%87%E7%A8%8B%E8%AE%B0%E5%BD%95/%E9%80%90%E7%AB%A0%E5%A4%8D%E7%8E%B0%E7%BC%BA%E5%8F%A3%E5%AE%A1%E8%AE%A1-20261208.md)。本章后续测试命令引用仓库用例时，不代表正文代码已闭环。
+> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：6 passed，覆盖后台启动、输出快照与停止；HTTP远程控制和持久化仍未实现。
 
 ## 1. 功能与知识点
 
@@ -91,38 +90,151 @@ flowchart TD
     K --> L[kill + cancelled]
 ```
 
-### 3.1 启动
+### 3.1 任务表、输出快照与停止
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
-```python
-out_path = (_cwd() / ".myaf" / "background" / f"{task_id}.log")
-fh = out_path.open("wb")
-proc = subprocess.Popen(command, shell=True, cwd=_cwd(), stdout=fh,
-                        stderr=subprocess.STDOUT, start_new_session=True)
-fh.close()
-```
-
-父进程立刻关掉句柄：文件已经在子进程里打开，父进程不需要一直持有。不关的话 Windows 上会锁文件、POSIX 上会泄漏 fd。
-
-### 3.2 快照
+在03.3已经创建的目录中，将任务生命周期完整放入 `background_bash.py`。它保存 task_id、进程和日志路径；读取时只返回日志尾部，并刷新已结束进程的状态。
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 ```python
-raw = task.output_path.read_bytes()
-if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
-    truncated = True
-    raw = raw[-BACKGROUND_BASH_OUTPUT_MAX_BYTES:]
-```
+"""一、文件说明
+    后台命令任务表：登记、查询、停止、输出快照。
+    为什么只做「内存表」：本章先把任务生命周期与 404/409 语义讲清；
+    真正的进程启动在工具层，落库/跨进程查询属于后续 Gateway 章节。
 
-读尾部而不是头部：后台任务的价值在「最新的报错」，头部往往是启动横幅。
+二、目录结构
+    packages/harness/myagentflow/tools/host_direct/
+    ├── __init__.py
+    ├── background_bash.py  ← 本文件：后台任务登记与查询
+    ├── bridge_auth.py      桥接鉴权：浏览器桥 / CUA 桥共用的 token 校验
+    └── workspace_path_guard.py  宿主路径守卫：解析 + 可切换策略
 
-### 3.3 本章实现步骤
+三、关键方法
+    BackgroundBashTask      一次后台命令的事实：id、命令、输出文件、状态、进程。
+    new_task_id()           生成 12 位十六进制任务 id。
+    register_task()         登记任务；同 id 覆盖（重放/恢复时用）。
+    get_task()              按 id 取任务；不存在返回 None。
+    mark()                  改状态与退出码，只在首次结束时写 ended_at。
+    stop_task()             杀进程并置 cancelled；不存在返回 None。
+    list_tasks()            列任务，可按 running_only / thread_id 过滤。
+    task_to_summary()       给状态面板的最小摘要。
+    read_output_snapshot()  读输出文件尾部（最多 8192 字节），标是否截断。
+"""
+from __future__ import annotations
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py` 创建或修改 `read_output_snapshot`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q`，确认输出超过 8KB 只回尾部并标 truncated。
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
+# 输出只回灌尾部 8KB：后台任务可能跑几小时，全量塞回模型会撑爆上下文
+BACKGROUND_BASH_OUTPUT_MAX_BYTES = 8192
 
-```python
+
+@dataclass
+class BackgroundBashTask:
+    """一次后台命令的事实：id、命令、输出文件、状态、进程。"""
+    task_id: str
+    command: str
+    description: str
+    output_path: Path
+    status: str = "running"          # running | completed | failed | stopped | cancelled
+    exit_code: int | None = None
+    error: str = ""
+    proc: object | None = None
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    thread_id: str = ""
+
+
+_LOCK = threading.Lock()
+_TASKS: dict[str, BackgroundBashTask] = {}
+
+
+def new_task_id() -> str:
+    """生成 12 位十六进制任务 id。"""
+    return uuid.uuid4().hex[:12]
+
+
+def register_task(task: BackgroundBashTask) -> None:
+    """登记任务；同 id 覆盖（重放/恢复时用）。"""
+    with _LOCK:
+        _TASKS[task.task_id] = task
+
+
+def get_task(task_id: str) -> BackgroundBashTask | None:
+    """按 id 取任务；不存在返回 None。"""
+    with _LOCK:
+        return _TASKS.get(task_id)
+
+
+def mark(
+    task: BackgroundBashTask,
+    *,
+    status: str,
+    exit_code: int | None = None,
+    error: str = "",
+) -> None:
+    """改状态与退出码，只在首次结束时写 ended_at。"""
+    task.status = status
+    task.exit_code = exit_code
+    if error:
+        task.error = error
+    if status != "running" and task.ended_at is None:
+        task.ended_at = time.time()
+
+
+def stop_task(task_id: str) -> BackgroundBashTask | None:
+    """杀进程并置 cancelled；不存在返回 None。
+
+    只停止 running 的任务：已结束的任务再 stop 是 no-op，不该改掉真实退出码。
+    """
+    task = get_task(task_id)
+    if task is None:
+        return None
+    proc = task.proc
+    if proc is not None and task.status == "running":
+        try:
+            proc.kill()  # type: ignore[attr-defined]
+        except Exception as exc:
+            task.error = str(exc)
+        mark(task, status="cancelled", exit_code=-1)
+    return task
+
+
+def list_tasks(*, running_only: bool = False, thread_id: str | None = None) -> list[BackgroundBashTask]:
+    """列任务，可按 running_only / thread_id 过滤。"""
+    with _LOCK:
+        items = list(_TASKS.values())
+    if thread_id:
+        tid = thread_id.strip()
+        items = [t for t in items if not t.thread_id or t.thread_id == tid]
+    if running_only:
+        items = [t for t in items if t.status == "running"]
+    items.sort(key=lambda t: t.started_at)
+    return items
+
+
+def task_to_summary(task: BackgroundBashTask) -> dict:
+    """给状态面板的最小摘要。"""
+    return {
+        "workId": task.task_id,
+        "kind": "bash",
+        "title": (task.description or task.command or task.task_id)[:200],
+        "status": "running" if task.status == "running" else (
+            "cancelled" if task.status in {"stopped", "cancelled"} else (
+                "failed" if task.status == "failed" else "resultPending"
+            )
+        ),
+        "startedAt": int(task.started_at * 1000),
+        "endedAt": int(task.ended_at * 1000) if task.ended_at else None,
+        "cancellable": bool(task.status == "running"),
+        "command": task.command,
+        "outputPath": str(task.output_path),
+        "exitCode": task.exit_code,
+    }
+
+
 def read_output_snapshot(task: BackgroundBashTask) -> dict:
     """读输出文件尾部（最多 8192 字节），标是否截断。"""
     text = ""
@@ -153,6 +265,157 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
     }
 ```
 
+### 3.2 接到 shell 工具
+
+把下面的三个入口追加到03.3的 `shell.py`。启动时在 workspace 建日志文件并立即返回任务 id；停止后可用同一个 id 查询最终状态。
+
+my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
+```python
+"""宿主命令工具：同步执行、后台启动、读输出、停止。"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from myagentflow.tools import large_result_store
+from myagentflow.tools.host_direct import background_bash as bg
+from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
+
+_DEFAULT_TIMEOUT = 10
+_MAX_OUTPUT_TOKENS = 4000
+
+
+def _cwd() -> Path:
+    root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    return resolve(".", root, Policy.confine).path
+
+
+def run_command(command: str, timeout: int = _DEFAULT_TIMEOUT) -> str:
+    """在工作区同步执行命令；超时杀进程，输出截断后回灌。"""
+    try:
+        proc = subprocess.run(
+            command,
+            shell=True,
+            cwd=_cwd(),
+            capture_output=True,
+            text=True,
+            timeout=max(1, int(timeout)),
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = (exc.stdout or "") + (exc.stderr or "")
+        return f"ERROR: timeout after {timeout}s\n{out}"[:20_000]
+    raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)
+    return large_result_store.maybe_persist(shaped, "run_command", "")
+
+
+def start_background_command(command: str, description: str = "", thread_id: str = "") -> str:
+    """启动后台命令，输出写文件；返回 task id 与输出路径。"""
+    task_id = bg.new_task_id()
+    out_dir = _cwd() / ".myaf" / "background"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{task_id}.log"
+    fh = out_path.open("wb")
+    proc = subprocess.Popen(
+        command,
+        shell=True,
+        cwd=_cwd(),
+        stdout=fh,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    fh.close()
+    task = bg.BackgroundBashTask(
+        task_id=task_id,
+        command=command,
+        description=description,
+        output_path=out_path,
+        proc=proc,
+        thread_id=thread_id,
+    )
+    bg.register_task(task)
+    return f"started: {task_id}\noutput: {out_path}"
+
+
+def get_background_output(task_id: str) -> str:
+    task = bg.get_task(task_id)
+    if task is None:
+        raise KeyError(f"未知后台任务：{task_id}")
+    if task.status == "running" and task.proc is not None:
+        rc = task.proc.poll()  # type: ignore[attr-defined]
+        if rc is not None:
+            bg.mark(task, status="completed" if rc == 0 else "failed", exit_code=rc)
+    snap = bg.read_output_snapshot(task)
+    return json.dumps(snap, ensure_ascii=False)
+
+
+def stop_background_command(task_id: str) -> str:
+    task = bg.stop_task(task_id)
+    if task is None:
+        raise KeyError(f"未知后台任务：{task_id}")
+    return f"{task.task_id}: {task.status}"
+
+
+def register_shell(registry: ToolRegistry) -> None:
+    registry.register(ToolSpec(
+        name="run_command",
+        description="在 workspace 同步执行 shell 命令；有超时，输出会截断/落盘。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 120},
+            },
+            "required": ["command"],
+        },
+        fn=run_command,
+    ))
+    registry.register(ToolSpec(
+        name="start_background_command",
+        description="在 workspace 启动后台命令，立即返回 task id。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "description": {"type": "string"},
+                "thread_id": {"type": "string"},
+            },
+            "required": ["command"],
+        },
+        fn=start_background_command,
+    ))
+    registry.register(ToolSpec(
+        name="get_background_output",
+        description="读取后台任务输出尾部，并刷新运行状态。",
+        input_schema={
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+        },
+        fn=get_background_output,
+    ))
+    registry.register(ToolSpec(
+        name="stop_background_command",
+        description="停止后台任务。",
+        input_schema={
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+        },
+        fn=stop_background_command,
+    ))
+```
+
+### 3.3 本章实现步骤
+
+在已有练习工程中保存上述模块和入口，再运行本章任务表与停止测试；03.3的同步命令、文件测试已在前一章运行，不重复拷贝。
+
 ### 3.4 失败点
 
 - 输出路径所在目录不可写：`mkdir` 或 `open` 抛错，任务根本没起来。
@@ -163,9 +426,7 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
 |---|---|---|---|
 | 1 | `tools/host_direct/background_bash.py` | 任务表、状态、快照 | `BackgroundBashTask`、`stop_task`、`read_output_snapshot` |
 | 2 | `tools/builtins/shell.py` | 工具层启动/读取/停止 | `start_background_command`、`get_background_output` |
-| 3 | `app/gateway/routers/chat.py` | 注册 shell 工具 | `register_shell(tools)` |
-| 4 | `tests/chapters/test_ch03_02_host_direct.py` | 任务表行为 | 4 个用例 |
-| 5 | `tests/chapters/test_ch03_03_host_tools.py` | 工具层生命周期 | 2 个后台用例 |
+| 3 | `tests/chapters/test_ch03_02_host_direct.py` | 任务表及工具层生命周期 | 6 个用例 |
 
 ### 3.5 为什么状态要懒刷新
 
@@ -185,22 +446,22 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
 | 正常 | `test_stop_task` | kill 后置 cancelled，重复 stop 幂等 |
 | 边界 | `test_read_output_snapshot` | 超 8KB 只回尾部且标 truncated |
 | 安全 | `test_bridge_token` | 未配 token 拒绝，配了常量时间比对 |
-| 接线 | `test_background_lifecycle`（工具层） | 启动 → 读 → 状态离开 running |
-| 接线 | `test_background_stop`（工具层） | 停止长任务 |
+| 接线 | `test_background_lifecycle` | 启动 → 读 → 状态离开 running |
+| 接线 | `test_background_stop` | 停止活动任务后状态为 cancelled |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
+按 §4.2 的正文命令运行本章六项测试。
 ```
 
-历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
+预期：`6 passed`。
 
 ### 4.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch03_02_host_direct.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_02_host_direct.py`
 
 ```python
 """一、文件说明
@@ -211,6 +472,8 @@ uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch0
     test_stop_task()               停止运行中的进程并置 cancelled，重复 stop 幂等。
     test_read_output_snapshot()    输出超过 8KB 只回尾部并标 truncated。
     test_bridge_token()            没配 token 一律拒绝；配了才按常量时间比对。
+    test_background_lifecycle()   启动 → 读输出 → 终态。
+    test_background_stop()        停止活动任务并回报 cancelled。
 
 三、运行
     uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
@@ -308,114 +571,37 @@ def test_bridge_token(monkeypatch):
     assert verify_bridge_token("s3cret") is True
     assert verify_bridge_token("wrong") is False
     assert verify_bridge_token(None) is False
-```
 
-`backend/tests/chapters/test_ch03_03_host_tools.py`
+def test_background_lifecycle(monkeypatch, tmp_path):
+    import json
+    import time
+    from myagentflow.tools.builtins.shell import start_background_command, get_background_output
 
-```python
-"""第 03.3 / 03.4 章：宿主命令与文件工具的最小行为测试。
-
-覆盖：
-- run_command：同步执行、退出码、超时杀进程
-- 文件工具：读写列目录都限定在 workspace 内，越界路径被拒
-- 后台任务：启动 → 读输出 → 停止，工具层与任务表状态一致
-"""
-
-from __future__ import annotations
-
-import json
-import time
-
-import pytest
-
-@pytest.fixture(autouse=True)
-def _workspace(monkeypatch, tmp_path):
-    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "ws"))
-    monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
-
-def test_run_command_returns_exit_code():
-    from myagentflow.tools.builtins.shell import run_command
-
-    out = run_command("echo hi")
-    assert out.startswith("exit=0")
-    assert "hi" in out
-
-def test_run_command_timeout(monkeypatch):
-    from myagentflow.tools.builtins.shell import run_command
-
-    out = run_command("sleep 5", timeout=1)
-    assert "timeout after 1s" in out
-
-def test_file_tools_confine_to_workspace(tmp_path):
-    from myagentflow.tools.builtins.workspace_files import (
-        list_dir,
-        read_file,
-        write_file,
-    )
-
-    assert "written" in write_file("sub/a.txt", "line1\nline2\nline3")
-    assert read_file("sub/a.txt", offset=1, limit=2) == "line2\nline3"
-    assert "d sub" in list_dir(".")
-
-    with pytest.raises(PermissionError):
-        write_file("../escape.txt", "x")
-    with pytest.raises(PermissionError):
-        read_file("/etc/passwd")
-
-def test_background_lifecycle():
-    from myagentflow.tools.builtins.shell import (
-        get_background_output,
-        start_background_command,
-    )
-
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "workspace"))
     started = start_background_command("echo bg-done")
     task_id = started.splitlines()[0].split(": ", 1)[1]
-
-    # 等进程把输出写进文件，再读快照
     deadline = time.time() + 5
-    snap: dict = {}
     while time.time() < deadline:
         snap = json.loads(get_background_output(task_id))
         if snap["status"] != "running":
             break
         time.sleep(0.05)
-
     assert "bg-done" in snap["output"]
-    assert snap["status"] in {"completed", "resultPending"}
+    assert snap["status"] in {"completed", "failed"}
 
-def test_background_stop():
-    from myagentflow.tools.builtins.shell import (
-        start_background_command,
-        stop_background_command,
-    )
+def test_background_stop(monkeypatch, tmp_path):
+    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.host_direct.background_bash import get_task
 
-    started = start_background_command("sleep 30")
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "workspace"))
+    started = start_background_command("exec sleep 30")
     task_id = started.splitlines()[0].split(": ", 1)[1]
-
     stopped = stop_background_command(task_id)
-    assert "cancelled" in stopped or "completed" in stopped
+    assert stopped.endswith("cancelled")
+    assert get_task(task_id).status == "cancelled"
 ```
 
-## 5. 验收
 
-### 5.1 验收
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：`5 passed`。失败时先查：日志文件是否真的写进 `.myaf/background/`、`sleep` 是否被杀（`start_new_session` 后 `kill` 只杀直接子进程）、读取是否发生在进程退出前导致状态仍 running。
-
-### 5.2 空目录验收命令
-
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_02_host_direct.py backend/tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
 
 ## 6. 完整化与边界
 

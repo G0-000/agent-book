@@ -176,7 +176,6 @@ def test_factory_prompt_and_graph_work_together_offline():
 
     config = AppConfig(
         models=[ModelConfig(name="offline", model="offline", vendor="stub")],
-        primary_model="offline",
     )
     model = create_chat_model(config=config)
     seen = []

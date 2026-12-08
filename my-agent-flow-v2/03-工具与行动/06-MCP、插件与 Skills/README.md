@@ -27,7 +27,7 @@
             └── test_ch03_06_mcp_skills.py    ← 本章测试
 ```
 
-> **复现状态**：本章完整闭环尚未在独立目录复现；本页仍有依赖或接线缺口，见[逐章复现缺口审计](../../00-%E6%80%BB%E8%A7%88/%E8%BF%87%E7%A8%8B%E8%AE%B0%E5%BD%95/%E9%80%90%E7%AB%A0%E5%A4%8D%E7%8E%B0%E7%BC%BA%E5%8F%A3%E5%AE%A1%E8%AE%A1-20261208.md)。本章后续测试命令引用仓库用例时，不代表正文代码已闭环。
+> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：11 passed，覆盖stdio请求、ToolRegistry桥接、配置装配、默认审批、manifest和插件失败隔离。
 
 ## 1. 功能与知识点
 
@@ -54,44 +54,9 @@
 
 **最小验收**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 
-## 2. EvoFlow 对照
+## 2. 设计边界
 
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:mcp/config_io.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/config_io.py) → [`h:mcp/client.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/client.py) → [`h:mcp/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/tools.py) → [`g:routers/plugins.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/plugins.py) → [`g:routers/skills.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/skills.py)
-
-先修知识与实验：[agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-Harbor404 的《[MCP 中台 Tool 数量治理成熟架构方案](https://harbor404.fushenlin.com/notes/mcp-tool-governance-architecture/)》建议按业务域拆 Server、用 Scope 做确定性授权过滤、运行时检索/rerank 以缩小候选，并通过离线相似度与 LLM 初筛、人工复核治理重复工具。它提醒我们工具数量会增加 schema 上下文成本、选择混淆和权限维护难度；语义相近不应直接自动合并或删除。这些是架构建议，不是 EvoFlow 实现证明。
-
-以下源码结论均对应固定提交 [`ad05f276`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c)。**外部 MCP 客户端接入**（本章现有 `config_io.py → client.py → tools.py`）与 EvoFlow 自带的 **MCP 服务端**是两条方向相反的链，不要混为同一条调用链。
-
-#### 3.3.1 MCP 服务端：请求进入 CapabilityRegistry
-
-```text
-FastAPI POST /mcp
-  → mcp_post：校验 bearer token、构造 remote CallerCtx、解析 JSON-RPC
-  → handle_mcp_request
-  → tools/list：CapabilityRegistry.tool_specs(Surface.Remote)
-  → tools/call：CapabilityRegistry.dispatch(name, args, caller_ctx)
-  → 权限决策 → 参数模型校验/handler → MCP 文本结果
-```
-
-- 入口 [`app/gateway/routers/mcp_server.py` 的 `mcp_post`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/mcp_server.py#L145) 从 Authorization bearer token 解析调用者；`_build_caller_ctx` 固定设置 `remote=True` 并携带 identity id（[`L112`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/mcp_server.py#L112)）。无效凭证在进入 JSON-RPC 路由前失败；坏 JSON 返回 400。
-- [`mcp/server.py` 的 `_handle_tools_list` 与 `_handle_tools_call`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/mcp/server.py#L149) 分别列出 Remote surface 可见工具、把调用交给 registry。未知方法名、拒绝、需要确认和参数校验错误有逻辑错误结果；成功时运行 handler 并回 MCP text content。确认需求/逻辑错误与传输层 HTTP/JSON-RPC 失败应区分。
-- [`capability/registry.py` 的 `tool_specs`/`dispatch`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L270)：列表会隐藏在该 surface 被硬拒绝的能力；调用前按 `CallerCtx.surface()` 与 danger 元数据决策，Deny 返回 error，Confirm 返回 `needs_confirmation`，Allow 才进入 handler。handler 包装器通过 [`Capability.from_model`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L166) 用 Pydantic 校验参数，校验失败返回结构化错误；重复注册会抛 `ValueError`（[`register`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/capability/registry.py#L253)）。HTTP 入口调用者与注册/策略实现共同构成这条链；不可把它缩写成“按业务域自动拆分与发现”。
-
-#### 3.3.2 Agent 运行时发现：按需披露 schema，不是向量检索
-
-`make_lead_agent` 在 `tool_search` 配置开启时建立 deferred registry，并装配 `DeferredToolFilterMiddleware`；模型调用前 `_filter_tools` 隐藏尚未加载的 schema，已显式装配的 MCP 工具保持可见。模型调用 `tool_search` 后，`DeferredToolRegistry.search` 用精确名称、关键词/正则匹配描述，候选最多 10 个；随后 middleware 把命中的确切工具名写入状态供后续调用。入口可从 [`lead_agent/agent.py` 的 `_build_middlewares`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L794) 追到 [`DeferredToolFilterMiddleware._filter_tools`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/deferred_tool_filter_middleware.py#L113)、[`DeferredToolRegistry.search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/builtins/tool_search.py#L65) 和 [`tool_search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/builtins/tool_search.py#L263)。这是运行时渐进披露；已读实现使用名称/文本匹配，不等同于 Harbor404 建议的 BM25/向量检索与 rerank。
-
-本次核对确认了 surface/danger 权限门、Remote 工具列表、受控 dispatch 和渐进 schema 发现。**业务域 Server 分区、离线相似度 + LLM 判重 + 人工复核**在本次检查的调用链中没有实现证据，暂列知识扩展/待核实；这不是对整个仓库的全局缺失结论。仿写章仍是本地 stdio MCP、插件与 Skills 生命周期教学，不据此新增上游没有证据的功能。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+本章实现本地 stdio MCP 客户端、注册表桥接、插件加载与 Skill manifest 安装。MCP 客户端与服务端是不同方向的接口；本章不实现 HTTP/SSE、OAuth 或按需发现工具。工具 schema 会占用模型上下文，装配时应使用稳定命名空间并拒绝重名。
 
 ## 3. 最小实现 {#implementation}
 
@@ -114,23 +79,180 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/client.py
 ```python
-payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
-self._proc.stdin.write(json.dumps(payload) + "\n")
-self._proc.stdin.flush()
-line = self._proc.stdout.readline()
-if not line:
-    raise RuntimeError(f"MCP 服务无响应：{method}")
+"""一、文件说明
+    最小 MCP 客户端：stdio + JSON-RPC。
+    为什么先只做 stdio：HTTP/SSE 传输要多处理一层鉴权与重连，
+    stdio 能把「协议本身」讲清楚。
+
+二、目录结构
+    packages/harness/myagentflow/mcp/
+    ├── __init__.py
+    └── client.py  ← 本文件
+
+三、关键方法
+    McpClient  以子进程启动 MCP server，按 JSON-RPC 逐行收发。
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Any
+
+
+class McpClient:
+    """以子进程启动 MCP server，按 JSON-RPC 逐行收发。"""
+    def __init__(self, command: list[str]) -> None:
+        self._proc = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+        )
+        self._id = 0
+
+    def _request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._id += 1
+        payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
+        assert self._proc.stdin and self._proc.stdout
+        self._proc.stdin.write(json.dumps(payload) + "\n")
+        self._proc.stdin.flush()
+        line = self._proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"MCP 服务无响应：{method}")
+        resp = json.loads(line)
+        if "error" in resp:
+            raise RuntimeError(f"MCP 错误 {resp['error'].get('code')}: {resp['error'].get('message')}")
+        return resp.get("result", {})
+
+    def initialize(self) -> dict[str, Any]:
+        return self._request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}})
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return self._request("tools/list").get("tools", [])
+
+    def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        return self._request("tools/call", {"name": name, "arguments": args})
+
+    def close(self) -> None:
+        self._proc.terminate()
 ```
 
 一次请求对应一次响应。**不做并发请求**：id 配对需要读线程，本章先保证顺序正确。
 
-### 3.2 本章实现步骤
+### 3.2 给现有 AppConfig 增加 MCP 配置
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py` 创建或修改 `parse_server_specs`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q`，确认一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
+不要重建01.1的项目。先在现有配置类中加一个默认空的 `mcp` 字段；配置文件缺少该节时不会启动子进程。保留01.1的 `primary_model` 与 `create_chat_model` 行为。
+
+my-agent-flow/backend/packages/harness/myagentflow/config/mcp_config.py
+```python
+"""一、文件说明
+    MCP 配置节：外部工具服务器的声明式配置，和 models/checkpointer/storage 同级。
+    为什么进 config.yaml：MCP server 是运行时依赖，不是一次性开关；
+    写进结构化配置后才能被配置检查、复用与审计。环境变量只做运行时覆盖
+    （MYAF_MCP_ALLOW 在免审批白名单上追加，逗号分隔）。
+
+二、目录结构
+    packages/harness/myagentflow/config/
+    ├── app_config.py       ← 根配置，挂 mcp 段
+    └── mcp_config.py       ← 本文件：server 列表 + 免审批工具白名单
+
+三、关键方法
+    McpServerConfig  一个 server：name / command / prefix（可选）
+    McpConfig        servers 列表 + allow 白名单
+"""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class McpServerConfig(BaseModel):
+    """一个 MCP server：用 command 启动 stdio 子进程。"""
+
+    name: str
+    command: list[str] = Field(
+        default_factory=list,
+        description="启动命令；缺 command 的条目在装配时跳过，不让启动失败",
+    )
+    prefix: str | None = Field(default=None, description="工具名前缀；缺省用 mcp__<name>__")
+
+
+class McpConfig(BaseModel):
+    """MCP 段：默认空，离线跑通不需要启动任何子进程。"""
+
+    servers: list[McpServerConfig] = Field(default_factory=list)
+    allow: list[str] = Field(
+        default_factory=list,
+        description="免审批的 MCP 工具全名；不在名单里的默认需要审批（MYAF_MCP_ALLOW 可运行时追加）",
+    )
+```
+
+在01.1的 `app_config.py` 顶部导入 `McpConfig`，给 `AppConfig` 加字段，并让 `load_app_config()` 把 YAML 的 `mcp` 段解析进去：
+
+my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
+```python
+from myagentflow.config.mcp_config import McpConfig
+
+# AppConfig class: add exactly once
+mcp: McpConfig = field(default_factory=McpConfig)
+
+# load_app_config() return call: add once
+mcp=McpConfig(**data.get("mcp", {})),
+```
+
+再在该模块加入进程内配置访问器，供装配函数和审批策略读取同一个对象：
+
+my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
+```python
+_CONFIG: AppConfig | None = None
+
+def get_app_config() -> AppConfig:
+    global _CONFIG
+    if _CONFIG is None:
+        import os
+        config_path = Path(os.getenv("MYAGENTFLOW_CONFIG_PATH", "config.yaml"))
+        _CONFIG = load_app_config(config_path) if config_path.exists() else AppConfig()
+    return _CONFIG
+
+def set_app_config(config: AppConfig) -> None:
+    global _CONFIG
+    _CONFIG = config
+
+def reset_app_config() -> None:
+    global _CONFIG
+    _CONFIG = None
+```
+
+在原来的练习根目录执行后续命令；不要再次 `uv init`。
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
 
 ```python
+"""按配置装配 MCP 工具：聊天入口不再只认内置工具。
+
+配置来源是 config.yaml 的 ``mcp.servers`` 段（与 models/checkpointer/storage 同级），例如::
+
+    mcp:
+      servers:
+        - name: fs
+          command: [npx, -y, "@modelcontextprotocol/server-filesystem", "."]
+
+为什么进 config.yaml：MCP server 是运行时依赖，声明式配置才能被检查、复用与审计；
+环境变量只保留 ``MYAF_MCP_ALLOW``，作为免审批白名单的运行时追加。
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from myagentflow.config.app_config import get_app_config
+from myagentflow.config.mcp_config import McpConfig
+from myagentflow.mcp.bridge import McpToolClient, register_mcp_tools
+from myagentflow.tools.registry import ToolRegistry
+
+logger = logging.getLogger(__name__)
+
+# 进程内保留客户端：注册进 registry 的闭包要一直能调到子进程。
+_clients: list[McpToolClient] = []
+
+
 def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
     """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。"""
     if config is None:
@@ -148,23 +270,264 @@ def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
             }
         )
     return specs
+
+
+def register_configured_mcp_tools(
+    registry: ToolRegistry,
+    *,
+    config: McpConfig | None = None,
+    client_factory: Callable[[list[str]], McpToolClient] | None = None,
+) -> list[str]:
+    """把配置里的 MCP server 全部接进注册表；单个 server 失败不影响其它。"""
+    specs = parse_server_specs(config)
+    if not specs:
+        return []
+    if client_factory is None:
+        from myagentflow.mcp.client import McpClient
+
+        def client_factory(command: list[str]) -> McpToolClient:
+            return McpClient(command)
+
+    registered: list[str] = []
+    for spec in specs:
+        try:
+            client = client_factory(spec["command"])
+            init = getattr(client, "initialize", None)
+            if callable(init):
+                init()
+            names = register_mcp_tools(registry, client, prefix=spec["prefix"])
+            _clients.append(client)
+            registered.extend(names)
+            logger.info("mcp server %s registered %d tools", spec["name"], len(names))
+        except Exception:
+            logger.exception("mcp server %s failed to register", spec["name"])
+    return registered
+
+
+def reset_clients() -> None:
+    """测试/退出用：关掉子进程并清空引用。"""
+    global _clients
+    for client in _clients:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                logger.exception("mcp client close failed")
+    _clients = []
 ```
 
-### 3.3 manifest 校验
+### 3.3 按配置装配 MCP Server
 
 my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
 ```python
+"""一、文件说明
+    技能包注册：manifest 校验 + 安装列表。
+    为什么安装时就校验：坏包在运行时才炸，用户看到的是「Agent 突然不能用了」，
+    很难联想到是某个技能包的问题。
+
+二、目录结构
+    packages/harness/myagentflow/skills/
+    ├── __init__.py
+    ├── loader.py  插件加载：声明式入口 + 失败隔离。
+    └── registry.py  ← 本文件
+
+三、关键方法
+    Manifest         技能包清单：名字、版本、入口。
+    read_manifest()  读 manifest.json 并校验必填字段与版本格式。
+    SkillRegistry    已安装技能的内存注册表。
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# manifest 的版本号只接受 x.y.z 三段数字：带 v 前缀或日期版本会让排序出错
 _VER = re.compile(r"^\d+\.\d+\.\d+$")
-for key in ("name", "version", "entry"):
-    if not data.get(key):
-        raise ValueError(f"manifest 缺少字段：{key}")
-if not _VER.match(data["version"]):
-    raise ValueError(f"版本号不合法：{data['version']}")
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """技能包清单：名字、版本、入口。"""
+    name: str
+    version: str
+    entry: str
+
+
+def read_manifest(pkg_dir: Path) -> Manifest:
+    """读 manifest.json 并校验必填字段与版本格式。"""
+    data = json.loads((pkg_dir / "manifest.json").read_text(encoding="utf-8"))
+    for key in ("name", "version", "entry"):
+        if not data.get(key):
+            raise ValueError(f"manifest 缺少字段：{key}")
+    if not _VER.match(data["version"]):
+        raise ValueError(f"版本号不合法：{data['version']}（应为 x.y.z）")
+    return Manifest(data["name"], data["version"], data["entry"])
+
+
+class SkillRegistry:
+    """已安装技能的内存注册表。"""
+    def __init__(self) -> None:
+        self._installed: dict[str, Manifest] = {}
+
+    def install(self, pkg_dir: Path) -> Manifest:
+        m = read_manifest(pkg_dir)
+        if m.name in self._installed:
+            raise ValueError(f"技能已安装：{m.name}（升级请走 upgrade）")
+        self._installed[m.name] = m
+        return m
+
+    def list(self) -> list[dict]:
+        return [{"name": m.name, "version": m.version} for m in self._installed.values()]
 ```
 
 版本只认三段数字：`v1.0` 或日期版本会让「谁更新」无法比较。
 
-### 3.4 失败点
+### 3.4 manifest 校验
+
+先用 `tools/list` 得到 schema，再用闭包固定远端名称；本地执行时调用 `tools/call`。
+
+my-agent-flow/backend/packages/harness/myagentflow/mcp/bridge.py
+```python
+"""MCP → ToolRegistry 的桥：外部 MCP server 的工具变成本地工具。
+
+对齐 EvoFlow 的「MCP 工具进注册表」这一步，只做最小面：
+`tools/list` → `ToolSpec`（name/description/inputSchema）→ `tools/call` 回灌文本。
+未做：HTTP/SSE 传输、OAuth、重连、工具名冲突策略、生命周期托管。
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Protocol
+
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+
+class McpToolClient(Protocol):
+    def list_tools(self) -> list[dict[str, Any]]: ...
+    def call_tool(self, name: str, args: dict[str, Any]) -> Any: ...
+
+
+def _result_to_text(result: Any) -> str:
+    """MCP 返回 content blocks；只拼文本，其它类型保留 JSON 便于排查。"""
+    if isinstance(result, dict):
+        blocks = result.get("content")
+        if isinstance(blocks, list):
+            parts = [
+                str(b.get("text") or "")
+                for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            if any(parts):
+                return "".join(parts)
+    if isinstance(result, str):
+        return result
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def register_mcp_tools(
+    registry: ToolRegistry,
+    client: McpToolClient,
+    *,
+    prefix: str = "mcp__",
+) -> list[str]:
+    """把 MCP 工具注册进本地注册表，返回注册后的名字。
+
+    加前缀是为了避免与内置工具重名；重名会由 `ToolRegistry.register` 直接拒绝，
+    这里不静默覆盖。
+    """
+    registered: list[str] = []
+    for tool in client.list_tools():
+        raw_name = str(tool.get("name") or "").strip()
+        if not raw_name:
+            continue
+        local_name = f"{prefix}{raw_name}" if prefix else raw_name
+        schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
+        registry.register(
+            ToolSpec(
+                name=local_name,
+                description=str(tool.get("description") or f"MCP 工具 {raw_name}"),
+                input_schema=schema,
+                fn=_make_caller(client, raw_name),
+            )
+        )
+        registered.append(local_name)
+    return registered
+
+
+def _make_caller(client: McpToolClient, remote_name: str):
+    """闭包绑定远端名，避免循环变量晚绑定导致所有工具都调到最后一个。"""
+
+    def call(**kwargs: Any) -> str:
+        return _result_to_text(client.call_tool(remote_name, kwargs))
+
+    return call
+```
+
+### 3.5 桥接到本地 ToolRegistry
+
+把 `package.module:function` 拆开导入；导入失败记日志并返回 `None`，宿主继续启动。
+
+my-agent-flow/backend/packages/harness/myagentflow/skills/loader.py
+```python
+"""一、文件说明
+    插件加载：声明式入口 + 失败隔离。
+    为什么失败不抛出：插件是第三方代码，一个 import 报错
+    不该让整个宿主起不来。
+
+二、目录结构
+    packages/harness/myagentflow/skills/
+    ├── __init__.py
+    ├── loader.py  ← 本文件
+    └── registry.py  技能包注册：manifest 校验 + 安装列表。
+
+三、关键方法
+    PluginSpec  插件声明：名字与 entry（模块:函数）。
+    load()      按 entry 动态导入可调用对象；失败返回 None 并记日志。
+    load_all()  批量加载插件，跳过加载失败的项。
+"""
+from __future__ import annotations
+
+import importlib
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PluginSpec:
+    """插件声明：名字与 entry（模块:函数）。"""
+    name: str
+    entry: str          # "package.module:function"
+
+
+def load(spec: PluginSpec) -> Callable[..., Any] | None:
+    """按 entry 动态导入可调用对象；失败返回 None 并记日志。"""
+    module_name, _, attr = spec.entry.partition(":")
+    try:
+        module = importlib.import_module(module_name)
+        fn = getattr(module, attr)
+    except Exception as exc:
+        logger.error("插件加载失败 %s：%s", spec.name, exc)
+        return None
+    return fn
+
+def load_all(specs: list[PluginSpec]) -> dict[str, Callable[..., Any]]:
+    """批量加载插件，跳过加载失败的项。"""
+    loaded = {}
+    for spec in specs:
+        fn = load(spec)
+        if fn is not None:
+            loaded[spec.name] = fn
+    return loaded
+```
+
+### 3.6 插件加载与失败隔离
 
 - MCP server 写了日志到 stdout：会污染 JSON 行，必须要求它只输出协议行（真实 server 通常写 stderr）。
 - 子进程卡死：`readline()` 会永久阻塞；本章没有超时。
@@ -178,11 +541,15 @@ if not _VER.match(data["version"]):
 | 4 | `skills/registry.py` | manifest 校验与安装 | `Manifest`、`read_manifest`、`SkillRegistry` |
 | 5 | `tests/chapters/test_ch03_06_mcp_skills.py` | 四条链路（含 MCP→ToolRegistry） | 6 个用例 |
 
-### 3.5 为什么 MCP 先做 stdio
+### 3.7 失败点
 
 HTTP/SSE 传输要额外处理鉴权、重连、会话 id；stdio 把「协议本身」讲清楚，也最适合本地工具服务器。
 
-### 3.6 取舍：自动注册 vs 显式桥接
+### 3.8 为什么 MCP 先做 stdio
+
+HTTP/SSE 传输还需要鉴权、重连和会话 id；本章先用 stdio 把 MCP 请求/响应协议讲清楚。
+
+### 3.9 取舍：自动注册 vs 显式桥接
 
 MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
 
@@ -199,17 +566,17 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+执行目录：练习根目录（以下命令从 `my-agent-flow` 根目录运行）
 
 ```bash
-uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_06_mcp_skills.py backend/tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
-组件用例与装配用例合计 11 项。
+组件与装配共 11 项正文测试。
 
 ### 4.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch03_06_mcp_assembly.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_assembly.py`
 
 ```python
 """03.6 / 03.7：MCP 配置装配（config.yaml 的 mcp 段）与「外部工具默认需审批」。"""
@@ -339,7 +706,7 @@ def test_parse_specs_defaults_to_app_config(monkeypatch, tmp_path):
         reset_app_config()
 ```
 
-`backend/tests/chapters/test_ch03_06_mcp_skills.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_skills.py`
 
 ```python
 """第 03.6 章：MCP 客户端与 Skills 注册的最小行为测试。
@@ -474,19 +841,6 @@ def test_mcp_bridge_does_not_overwrite_builtin():
     with pytest.raises(ValueError, match="工具重名"):
         register_mcp_tools(reg, _FakeMcp())
 ```
-
-## 5. 验收
-
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
-
-### 5.1 空目录验收命令
-
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_06_mcp_assembly.py backend/tests/chapters/test_ch03_06_mcp_skills.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
 
 ## 6. 完整化与边界
 

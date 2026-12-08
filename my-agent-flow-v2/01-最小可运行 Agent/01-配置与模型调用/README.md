@@ -45,7 +45,7 @@
 | 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
 |---|---|---|---|
 | `ModelConfig` | `ModelConfig`（app_config.py） | 字段 name/model/vendor/base_url/api_key | 砍掉 `use`、网关级默认值合并 |
-| `AppConfig` + `load_app_config` | `AppConfig` + YAML 加载 | YAML → dataclass 列表 | 砍掉环境变量路径、单例缓存 |
+| `AppConfig` + `load_app_config` | `AppConfig` + YAML 加载 | YAML → dataclass 列表，并可选指定 `primary_model` | 砍掉环境变量路径、单例缓存 |
 | `create_chat_model` | `create_chat_model`（factory.py） | 按 vendor 分发 | 砍掉 `resolve_run_model` 路由、多供应商分支 |
 | `StubChatModel` | 无（EvoFlow 用真实 provider） | 离线替身 | — |
 
@@ -70,7 +70,7 @@ models:
 
 ### 3.2 两个配置类
 
-`backend/packages/harness/myagentflow/config/model_config.py`
+`my-agent-flow/backend/packages/harness/myagentflow/config/model_config.py`
 
 ```python
 from dataclasses import dataclass
@@ -85,7 +85,7 @@ class ModelConfig:
     api_key: str | None = None
 ```
 
-`backend/packages/harness/myagentflow/config/app_config.py`
+`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
 
 ```python
 from dataclasses import dataclass, field
@@ -100,6 +100,7 @@ from myagentflow.config.model_config import ModelConfig
 class AppConfig:
     log_level: str = "info"
     models: list[ModelConfig] = field(default_factory=list)
+    primary_model: str | None = None
 
     def model(self, name: str) -> ModelConfig:
         return next(m for m in self.models if m.name == name)
@@ -110,12 +111,13 @@ def load_app_config(path: str | Path) -> AppConfig:
     return AppConfig(
         log_level=data.get("log_level", "info"),
         models=[ModelConfig(**item) for item in data.get("models", [])],
+        primary_model=data.get("primary_model"),
     )
 ```
 
 ### 3.3 替身与工厂
 
-`backend/packages/harness/myagentflow/models/factory.py`
+`my-agent-flow/backend/packages/harness/myagentflow/models/factory.py`
 
 ```python
 from typing import Any
@@ -142,7 +144,8 @@ class StubChatModel:
 
 
 def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
-    entry = config.model(name) if name else config.models[0]
+    selected = name or config.primary_model
+    entry = config.model(selected) if selected else config.models[0]
     if entry.vendor == "stub":
         return StubChatModel(fixed_output=None)
     if entry.vendor == "openai":
@@ -167,7 +170,7 @@ def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
 
 ### 4.2 完整测试文件（可直接保存后运行）
 
-`backend/tests/test_ch01_01_config.py`
+`my-agent-flow/backend/tests/test_ch01_01_config.py`
 
 ```python
 import pytest

@@ -141,6 +141,20 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
             break
         prefix += char
     return prefix
+
+
+def formatted_truncate_tool_output(text: str, max_tokens: int) -> str:
+    """在 token 预算内保留截断提示和原文首尾。"""
+    raw = str(text or "")
+    if not raw or max_tokens <= 0:
+        return ""
+    if count_tool_tokens(raw) <= max_tokens:
+        return raw
+    header = (
+        f"Warning: truncated output (original token count: {count_tool_tokens(raw)})\n"
+        f"Total output lines: {len(raw.splitlines()) or 1}"
+    )
+    return truncate_text_to_token_budget(f"{header}\n\n{raw}", max_tokens)
 ```
 
 结果超过落盘阈值时，用内容哈希保存原文，并返回简短信封。目录由 `MYAF_DATA_DIR` 指定，默认写到当前目录下的 `.myagentflow/tool-results`。
@@ -152,7 +166,10 @@ import os
 from pathlib import Path
 
 from myagentflow.context.tool_tokens import count_tool_tokens
-from myagentflow.tools.tool_output_truncation import truncate_text_to_token_budget
+from myagentflow.tools.tool_output_truncation import (
+    formatted_truncate_tool_output,
+    truncate_text_to_token_budget,
+)
 
 THRESHOLD_CHARS = 10_000
 SUMMARY_MAX_TOKENS = 200
@@ -196,7 +213,7 @@ def maybe_persist(content: str, tool_name: str, tool_call_id: str,
 
 ## 5. 验收
 
-把以下测试保存为 `backend/tests/context/test_ch02_01_budget.py`。它验证压缩阈值与配额、200 token 头尾截断，以及完整文件落盘和重复调用稳定性；测试只调用本章刚创建的模块。
+把以下测试保存为 `backend/tests/context/test_ch02_01_budget.py`。它验证压缩阈值与配额、200 token 头尾截断、带提示截断，以及完整文件落盘和重复调用稳定性；测试只调用本章刚创建的模块。
 
 my-agent-flow/backend/tests/context/test_ch02_01_budget.py
 ```python
@@ -220,6 +237,14 @@ def test_truncation_keeps_head_tail_within_budget():
     result = truncate_text_to_token_budget(text, 200)
     assert result.startswith("HEAD ") and result.endswith(" TAIL")
     assert "middle omitted" in result
+    assert count_tool_tokens(result) <= 200
+
+def test_formatted_output_stays_within_token_budget():
+    from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
+
+    text = "HEAD\n" + ("x" * 4_000) + "\nTAIL"
+    result = formatted_truncate_tool_output(text, 200)
+    assert "Warning: truncated output" in result
     assert count_tool_tokens(result) <= 200
 
 def test_large_output_is_saved_once(tmp_path, monkeypatch):

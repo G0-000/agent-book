@@ -36,7 +36,7 @@
 2. **自动续写**：模型因 `finish_reason=length / max_tokens` 截断时，带“从截断处继续”的提示再调一次模型，把两段回答拼成一条。
 3. **再注入**：摘要和续写结果都在下一轮模型调用前重新进入消息列表，不依赖模型“自己记得”。
 
-目标入口是 `/api/chat` → `build_graph.call_model`。02.2提供 `prepare_context()`；本章把它与有限续写包进模型适配器，再传给01.4的图。摘要只在当轮消息中，不写回检查点。
+目标入口是 `/api/chat` → `build_graph.call_model`。02.2提供 `prepare_context()`；本章把它与有限续写包进模型适配器，再传给01.5已经加入工具循环的图。摘要只在当轮消息中，不写回检查点。
 
 ### 知识点如何体现
 
@@ -140,7 +140,7 @@ def continue_truncated_answer(model, messages: list[BaseMessage], first: AIMessa
     )
 ```
 
-接着在同一模块加入适配器：它先调用02.2的 `prepare_context()`，再调用模型；遇到长度截断时沿着准备好的完整消息续写。工具 schema 不在消息列表里，调用 `bind_tools` 时把 schema 的 token 估算作为 `reserved_tokens` 传入，避免重复绑定时预算累加。把适配器传给01.4的 `build_graph`，图会将最终回答写入当前 thread。
+接着在同一模块加入适配器：它先调用02.2的 `prepare_context()`，再调用模型；遇到长度截断时沿着准备好的完整消息续写。工具 schema 不在消息列表里，调用 `bind_tools` 时把 schema 的 token 估算作为 `reserved_tokens` 传入，避免重复绑定时预算累加。把适配器传给01.5工具图的 `build_graph`，图会将最终回答写入当前 thread。
 
 my-agent-flow/backend/packages/harness/myagentflow/context/continuation.py
 ```python
@@ -152,17 +152,27 @@ from myagentflow.context.short_term import prepare_context
 class ContextAwareModel:
     def __init__(self, model, *, context_length, count_tokens: Callable,
                  summarize=None, max_continuations=2, reserved_tokens=0):
+        self._base_model = model
         self.model = model
         self.context_length = context_length
         self.count_tokens = count_tokens
         self.summarize = summarize
         self.max_continuations = max_continuations
         self.reserved_tokens = max(0, reserved_tokens)
+        self._bound_schemas = None
         self._bound_schema_tokens = 0
 
-    def bind_tools(self, schemas, *, reserved_tokens=0):
-        self.model = self.model.bind_tools(schemas)
-        self._bound_schema_tokens = max(0, reserved_tokens)
+    def bind_tools(self, schemas, *, reserved_tokens=None):
+        # build_graph 可能再次绑定同一组 schema；保留它已计入的预算。
+        # schema 变化时必须重新给预算，不能沿用旧 schema 的估算。
+        same_schema = schemas == self._bound_schemas
+        if reserved_tokens is None:
+            schema_tokens = self._bound_schema_tokens if same_schema else 0
+        else:
+            schema_tokens = max(0, reserved_tokens)
+        self.model = self._base_model.bind_tools(schemas)
+        self._bound_schemas = schemas
+        self._bound_schema_tokens = schema_tokens
         return self
 
     def invoke(self, messages: list[BaseMessage]):
@@ -290,9 +300,12 @@ def test_graph_summarizes_old_turn_and_reinjects_summary():
     assert any("当前问题" in str(m.content) for m in second_call)
     assert result["messages"][-1].content == "新答复"
 
-def test_tool_schema_reserve_reaches_context_adapter_before_graph_model_call():
+def test_tool_schema_reserve_survives_graph_binding_and_reaches_model():
     model = FakeModel([AIMessage(content="已答")])
-    schemas = [{"type": "function", "function": {"name": "lookup"}}]
+    schemas = [{"type": "function", "function": {
+        "name": "lookup", "description": "lookup",
+        "parameters": {"type": "object", "properties": {}},
+    }}]
     contextual = ContextAwareModel(
         model, context_length=100, reserved_tokens=5,
         count_tokens=lambda items: sum(len(str(getattr(m, "content", ""))) for m in items),
@@ -300,11 +313,32 @@ def test_tool_schema_reserve_reaches_context_adapter_before_graph_model_call():
     old_turn = [HumanMessage(content="o" * 15), AIMessage(content="a" * 15)]
     latest = HumanMessage(content="q" * 10)
     # 不计 schema 时总量 40 会走 full；额外 15 token 使其走滑窗并删除旧轮。
-    graph = build_graph(contextual)
+    from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+    tools = ToolRegistry()
+    tools.register(ToolSpec(
+        name="lookup", description="lookup", input_schema=schemas[0]["function"]["parameters"],
+        fn=lambda: "ok",
+    ))
+    graph = build_graph(contextual, tools=tools)
     graph.invoke({"messages": [*old_turn, latest]})
     assert model.bound_schemas == schemas
+    assert contextual._bound_schema_tokens == 10  # 图的同 schema 绑定没有清零
     assert not any(getattr(m, "content", "") == "o" * 15 for m in model.calls[0])
     assert any(getattr(m, "content", "") == "q" * 10 for m in model.calls[0])
+
+
+def test_changed_schema_does_not_reuse_old_reserve():
+    model = FakeModel([AIMessage(content="已答")])
+    first_schema = [{"type": "function", "function": {"name": "first"}}]
+    next_schema = [{"type": "function", "function": {"name": "next"}}]
+    contextual = ContextAwareModel(
+        model, context_length=100, reserved_tokens=5,
+        count_tokens=lambda items: sum(len(str(getattr(m, "content", ""))) for m in items),
+    ).bind_tools(first_schema, reserved_tokens=10)
+    contextual.bind_tools(next_schema)
+    assert contextual._bound_schema_tokens == 0
+    assert model.bound_schemas == next_schema
 ```
 
 从练习根目录运行：
@@ -334,7 +368,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 ### 3.6 接到01.4的图
 
-先把基础模型包装为 `ContextAwareModel`，再把包装后的对象传给 `build_graph`。适配器准备上下文、执行必要的有限续写，最后只返回一条合并后的 `AIMessage`，由 `MessagesState` 追加到 thread。
+先把基础模型包装为 `ContextAwareModel`，再把包装后的对象传给01.5的 `build_graph`。适配器准备上下文、执行必要的有限续写，最后只返回一条合并后的 `AIMessage`，由 `MessagesState` 追加到 thread。
 
 ### 3.7 下一轮再注入
 
@@ -360,7 +394,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 | 边界 | `test_continuation_count_is_bounded` | 续写次数受上限约束 |
 | 图接线 | `test_graph_saves_final_answer_for_next_turn` | 最终回答进入同 thread，下轮模型可见 |
 | 摘要接线 | `test_graph_summarizes_old_turn_and_reinjects_summary` | 压缩旧轮后，摘要与当前请求进入模型输入 |
-| 预算接线 | `test_tool_schema_reserve_reaches_context_adapter_before_graph_model_call` | schema 预留经适配器传到裁剪，再进入图模型调用 |
+| 预算接线 | `test_tool_schema_reserve_survives_graph_binding_and_reaches_model` | schema 预留经适配器传到裁剪，再进入图模型调用 |
 
 ### 4.2 运行
 

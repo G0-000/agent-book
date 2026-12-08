@@ -28,7 +28,7 @@
             └── test_ch03_03_host_tools.py    ← 本章测试
 ```
 
-> **复现状态**：本章完整闭环尚未在独立目录复现；本页仍有依赖或接线缺口，见[逐章复现缺口审计](../../00-%E6%80%BB%E8%A7%88/%E8%BF%87%E7%A8%8B%E8%AE%B0%E5%BD%95/%E9%80%90%E7%AB%A0%E5%A4%8D%E7%8E%B0%E7%BC%BA%E5%8F%A3%E5%AE%A1%E8%AE%A1-20261208.md)。本章后续测试命令引用仓库用例时，不代表正文代码已闭环。
+> **复现状态**：本章正文测试已在同一个新练习工程按01→02→03顺序运行：7 passed，覆盖路径守卫和直接命令/文件工具。该结果不代表跨平台真实沙箱。
 
 ## 1. 功能与知识点
 
@@ -87,27 +87,51 @@ flowchart TD
     I -- 是 --> K[文件操作]
 ```
 
-### 3.1 路径解析
+### 3.1 路径解析与桥接鉴权
+
+在同一工程创建两个完整模块。`resolve()` 先以 workspace 为基准解析相对路径，再折平软链和 `..`；桥接 token 未配置时一律拒绝。
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 ```python
-root = Path(os.path.realpath(str(workspace)))
-candidate = Path(os.path.expanduser(path))
-if not candidate.is_absolute():
-    candidate = root / candidate
-target = Path(os.path.realpath(str(candidate)))
-inside = target == root or root in target.parents
-```
+"""一、文件说明
+    宿主路径守卫：解析 + 可切换策略。
+    为什么要有显式开关：很多宿主工具默认「信任调用方」，一旦上层把用户输入
+    直接透传，路径就会逃出工作区；这里把策略摆到明面上，便于逐章收紧。
 
-只用字符串 `startswith` 判前缀会放过 `/ws2` 这种「前缀相同但不在区内」的路径，也会被软链绕过。`realpath` + `parents` 是更稳的判定。
+二、目录结构
+    packages/harness/myagentflow/tools/host_direct/
+    ├── __init__.py
+    ├── background_bash.py  后台命令：启动、查询、终止。
+    ├── bridge_auth.py  桥接鉴权：浏览器桥 / CUA 桥共用的 token 校验。
+    └── workspace_path_guard.py  ← 本文件
 
-### 3.2 本章实现步骤
+三、关键方法
+    Policy      路径策略：disabled 原样放行，confine 限制在工作区内。
+    Resolution  路径解析结果：实际路径、是否在区内、结论。
+    resolve()   相对路径先拼 workspace，再 realpath 折平 .. 与软链，按策略给出结论。
+"""
+from __future__ import annotations
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q`，确认相对路径拼到 workspace，不受进程 cwd 影响。
+import os
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 
-```python
+class Policy(str, Enum):
+    """路径策略：disabled 原样放行，confine 限制在工作区内。"""
+    disabled = "disabled"   # 原样使用，绝对路径也放行（默认策略）
+    confine = "confine"     # 必须落在 workspace 之下
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """路径解析结果：实际路径、是否在区内、结论。"""
+    path: Path
+    inside: bool
+    decision: str          # allowed | escaped | resolved
+
+
 def resolve(path: str, workspace: str | Path, policy: Policy = Policy.disabled) -> Resolution:
     """相对路径先拼 workspace，再 realpath 折平 .. 与软链，按策略给出结论。
 
@@ -126,18 +150,189 @@ def resolve(path: str, workspace: str | Path, policy: Policy = Policy.disabled) 
     return Resolution(target, inside, "resolved" if inside else "escaped")
 ```
 
-### 3.3 同步执行
+my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/bridge_auth.py
+```python
+"""一、文件说明
+    桥接鉴权：浏览器桥 / CUA 桥共用的 token 校验。
+    为什么不用 ==：字符串比较会在第一个不同字符处提前返回，
+    攻击者能靠响应时间逐位猜出 token。
+
+二、目录结构
+    packages/harness/myagentflow/tools/host_direct/
+    ├── __init__.py
+    ├── background_bash.py  后台命令：启动、查询、终止。
+    ├── bridge_auth.py  ← 本文件
+    └── workspace_path_guard.py  宿主路径守卫：解析 + 可切换策略。
+
+三、关键方法
+    verify_bridge_token()  校验宿主桥接 token；没配 token 一律拒绝，不「没配就放行」。
+"""
+from __future__ import annotations
+
+import hmac
+import os
+
+# token 从环境变量读，不落配置文件：桥接 token 等同于本机执行权限
+BRIDGE_TOKEN_ENV = "MYAF_BRIDGE_TOKEN"
+
+
+def verify_bridge_token(provided: str | None) -> bool:
+    """校验宿主桥接 token；没配 token 一律拒绝，不「没配就放行」。"""
+    expected = os.getenv(BRIDGE_TOKEN_ENV, "")
+    if not expected or not provided:
+        return False          # 没配 token 一律拒绝，不能「没配就放行」
+    return hmac.compare_digest(provided, expected)
+```
+
+### 3.2 同步执行与文件工具
+
+在 `shell.py` 中粘贴完整同步执行入口；它复用02.1的输出截断和大结果存储。再创建 `workspace_files.py`，所有读写列目录都先走上面的路径守卫。
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
-proc = subprocess.run(command, shell=True, cwd=_cwd(), capture_output=True,
-                      text=True, timeout=max(1, int(timeout)), check=False)
-raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)
-return large_result_store.maybe_persist(shaped, "run_command", "")
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from myagentflow.tools import large_result_store
+from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
+
+_DEFAULT_TIMEOUT = 10
+_MAX_OUTPUT_TOKENS = 4000
+
+
+def _cwd() -> Path:
+    root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    return resolve(".", root, Policy.confine).path
+
+
+def run_command(command: str, timeout: int = _DEFAULT_TIMEOUT) -> str:
+    try:
+        proc = subprocess.run(
+            command, shell=True, cwd=_cwd(), capture_output=True, text=True,
+            timeout=max(1, int(timeout)), check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        parts = []
+        for chunk in (exc.stdout, exc.stderr):
+            if isinstance(chunk, bytes):
+                chunk = chunk.decode("utf-8", errors="replace")
+            parts.append(chunk or "")
+        return f"ERROR: timeout after {max(1, int(timeout))}s\n{''.join(parts)}"[:20_000]
+    raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)
+    return large_result_store.maybe_persist(shaped, "run_command", "")
+
+
+def register_shell(registry: ToolRegistry) -> None:
+    registry.register(ToolSpec(
+        name="run_command",
+        description="在 workspace 同步执行 shell 命令；有超时，输出会截断或落盘。",
+        input_schema={"type": "object", "properties": {
+            "command": {"type": "string"},
+            "timeout": {"type": "integer", "minimum": 1, "maximum": 120},
+        }, "required": ["command"]},
+        fn=run_command,
+    ))
 ```
 
-`check=False`：退出码交给模型判断，不把非零退出当异常。很多命令用退出码表达「没找到匹配」，这不等于工具坏了。
+my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/workspace_files.py
+```python
+"""宿主文件工具：读、写、列目录；所有路径先过 workspace 守卫。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+
+def workspace_root() -> Path:
+    root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+
+def _safe(path: str) -> Path:
+    r = resolve(path, workspace_root(), Policy.confine)
+    if not r.inside:
+        raise PermissionError(f"路径越出 workspace：{path}")
+    return r.path
+
+
+def read_file(path: str, offset: int = 0, limit: int = 4000) -> str:
+    p = _safe(path)
+    if not p.is_file():
+        raise FileNotFoundError(str(p))
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    start = max(0, int(offset))
+    end = start + max(1, int(limit))
+    return "\n".join(lines[start:end])
+
+
+def write_file(path: str, content: str) -> str:
+    p = _safe(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    return f"written: {p} ({len(content)} chars)"
+
+
+def list_dir(path: str = ".") -> str:
+    p = _safe(path)
+    if not p.is_dir():
+        raise NotADirectoryError(str(p))
+    entries = sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name))
+    return "\n".join(f"{'d' if e.is_dir() else 'f'} {e.name}" for e in entries)
+
+
+def register_workspace_files(registry: ToolRegistry) -> None:
+    registry.register(ToolSpec(
+        name="read_file",
+        description="读取 workspace 内文本文件；offset/limit 以行计。",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1},
+            },
+            "required": ["path"],
+        },
+        fn=read_file,
+    ))
+    registry.register(ToolSpec(
+        name="write_file",
+        description="写入 workspace 内文本文件；父目录不存在会自动创建。",
+        input_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        },
+        fn=write_file,
+    ))
+    registry.register(ToolSpec(
+        name="list_dir",
+        description="列出 workspace 内目录的直接子项。",
+        input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+        fn=list_dir,
+    ))
+```
+
+### 3.3 本章实现步骤
+
+从 `my-agent-flow` 项目根目录运行内嵌测试：
+
+```bash
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
+```
+
+路径守卫 4 项、同步命令与文件操作 3 项，共 7 项；后台任务测试在下一章实现并运行。
 
 ### 3.4 失败点
 
@@ -152,7 +347,7 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 | 3 | `tools/builtins/shell.py` | 同步命令 | `run_command` |
 | 4 | `tools/builtins/workspace_files.py` | 读/写/列目录 | `read_file`、`write_file`、`list_dir` |
 | 5 | `tests/chapters/test_ch03_01_guard.py` | 守卫四类 | 4 个用例 |
-| 6 | `tests/chapters/test_ch03_03_host_tools.py` | 命令与文件 | 5 个用例 |
+| 6 | `tests/chapters/test_ch03_03_host_tools.py` | 命令与文件 | 3 个用例 |
 
 ### 3.5 为什么 `confine` 不是默认
 
@@ -178,21 +373,20 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 | 正常 | `test_run_command_returns_exit_code` | `echo hi` 返回 `exit=0` |
 | 边界 | `test_run_command_timeout` | 超时返回 `timeout after 1s` |
 | 安全 | `test_file_tools_confine_to_workspace` | `../` 与 `/etc/passwd` 被拒 |
-| 正常 | `test_background_lifecycle` | 后台启停与快照（03.4 共用） |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
-历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
+本轮同一新练习工程复现：7 passed。
 
 ### 4.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch03_01_guard.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_01_guard.py`
 
 ```python
 """一、文件说明
@@ -254,21 +448,15 @@ def test_disabled_follows_evoflow(tmp_path):
     assert resolve("/etc/passwd", tmp_path, Policy.disabled).decision == "allowed"
 ```
 
-`backend/tests/chapters/test_ch03_03_host_tools.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_03_host_tools.py`
 
 ```python
-"""第 03.3 / 03.4 章：宿主命令与文件工具的最小行为测试。
+"""第 03.3 章：宿主命令与文件工具的最小行为测试。
 
-覆盖：
-- run_command：同步执行、退出码、超时杀进程
-- 文件工具：读写列目录都限定在 workspace 内，越界路径被拒
-- 后台任务：启动 → 读输出 → 停止，工具层与任务表状态一致
+覆盖：同步执行、超时杀进程；workspace 内读写列及越界拒绝。
 """
 
 from __future__ import annotations
-
-import json
-import time
 
 import pytest
 
@@ -306,60 +494,8 @@ def test_file_tools_confine_to_workspace(tmp_path):
     with pytest.raises(PermissionError):
         read_file("/etc/passwd")
 
-def test_background_lifecycle():
-    from myagentflow.tools.builtins.shell import (
-        get_background_output,
-        start_background_command,
-    )
 
-    started = start_background_command("echo bg-done")
-    task_id = started.splitlines()[0].split(": ", 1)[1]
-
-    # 等进程把输出写进文件，再读快照
-    deadline = time.time() + 5
-    snap: dict = {}
-    while time.time() < deadline:
-        snap = json.loads(get_background_output(task_id))
-        if snap["status"] != "running":
-            break
-        time.sleep(0.05)
-
-    assert "bg-done" in snap["output"]
-    assert snap["status"] in {"completed", "resultPending"}
-
-def test_background_stop():
-    from myagentflow.tools.builtins.shell import (
-        start_background_command,
-        stop_background_command,
-    )
-
-    started = start_background_command("sleep 30")
-    task_id = started.splitlines()[0].split(": ", 1)[1]
-
-    stopped = stop_background_command(task_id)
-    assert "cancelled" in stopped or "completed" in stopped
 ```
-
-## 5. 验收
-
-### 5.1 验收
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：`5 passed`。失败时先查：`MYAF_WORKSPACE` 是否指向存在的目录、`realpath` 是否在 macOS 上把 `/tmp` 折成 `/private/tmp`（前缀比较要用解析后的 root）。
-
-### 5.2 空目录验收命令
-
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
 
 ## 6. 完整化与边界
 
