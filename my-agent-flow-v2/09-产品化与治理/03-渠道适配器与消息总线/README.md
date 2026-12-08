@@ -63,9 +63,10 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 `message_type != "text"` 直接返回 `None`。图片/文件后续要做，但必须先有媒体下载与存储，不能把 `content` 里的 file_key 当文本塞给模型。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-渠道适配器与消息总线 {#implementation}
 
-在下方路径对应文件中替换 `parse_message_event`，其他代码保持不变。第 4 节的测试应确认：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
+在 `backend/app/channels/feishu.py` 新建本章模块，并将下方 `parse_message_event` 实现放入该文件。 完成后核对：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
+
 
 my-agent-flow/backend/app/channels/feishu.py
 

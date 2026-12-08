@@ -28,9 +28,10 @@
 3. [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
 4. [`g:workflow_reconcile_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/workflow_reconcile_runner.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：06-失败恢复与幂等 {#implementation}
 
-在下方路径对应文件中替换 `begin`，其他代码保持不变。第 4 节的测试应确认：同 key 首次 fresh、执行中 running、完成后 cached 带结果。
+在 `backend/packages/harness/myagentflow/session_execution/idempotency.py` 新建本章模块，并将下方 `begin` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch07_05_idempotency.py -q`，核对：同 key 首次 fresh、执行中 running、完成后 cached 带结果。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py
 

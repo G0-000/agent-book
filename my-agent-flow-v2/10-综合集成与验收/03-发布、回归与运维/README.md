@@ -35,9 +35,10 @@
 | 安装包与校验 | Windows 工作流构建安装包，生成 SHA-256 并把制品上传到发行页。[构建与制品步骤](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/.github/workflows/release-windows-public.yml#L155-L196) |
 | 客户端更新 | 发布说明描述何时刷新更新清单以及客户端读取顺序。[发版说明](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/RELEASE.md) |
 
-### 实现步骤 {#implementation}
+### 本章实现：03-发布、回归与运维 {#implementation}
 
-在下方路径对应文件中替换 `test_demo_script_runs`，其他代码保持不变。第 4 节的测试应确认：六个脚本独立启动、都以 0 退出；模型冒烟示例首行为 echo:，其他为 OK:。
+在 `backend/tests/chapters/test_demos.py` 新建本章模块，并将下方 `test_demo_script_runs` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，核对：六个脚本独立启动、都以 0 退出；模型冒烟示例首行为 echo:，其他为 OK:。
+
 
 my-agent-flow/backend/tests/chapters/test_demos.py
 

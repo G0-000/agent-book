@@ -76,9 +76,10 @@ if subject_key:
 - 同 subject 但 layer 不同：当前仍合并；是否允许「语义层/情节层各存一条」需要策略。
 - 软删后同 subject 再写：新行 revision 从 1 开始，旧行仍留 `deleted_at`，历史可查但不可召回。
 
-### 实现步骤 {#implementation}
+### 本章实现：01-长期记忆写入：atom 与 namespace {#implementation}
 
-在下方路径对应的 `namespaces.py` 中替换 `agent_ns` 函数，其他函数保持不变。运行第 4 节的命令，检查有效标识生成 `agent:` 前缀、空标识回退到 `user:default`，且非法 namespace 解析为 workspace 默认值。
+在 `backend/packages/harness/myagentflow/memory/namespaces.py` 新建本章模块，并将下方 `agent_ns` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_01_memory.py -q`，核对：命名空间是「类型:归属」；解析非法时按 workspace 兜底。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py
 

@@ -62,9 +62,10 @@ with db_connection_lock():
 
 SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞吐有限，收益是「不会出现两个 seq=2」。
 
-### 实现步骤 {#implementation}
+### 本章实现：01-消息与会话持久化 {#implementation}
 
-在下方路径对应文件中替换 `_initial_state`，其他代码保持不变。第 4 节的测试应确认：检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
+在 `backend/app/gateway/routers/chat.py` 新建本章模块，并将下方 `_initial_state` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q`，核对：检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
+
 
 my-agent-flow/backend/app/gateway/routers/chat.py
 

@@ -48,9 +48,10 @@ flowchart TD
 ### 2.1 追加与读取
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
-### 实现步骤 {#implementation}
+### 本章实现：02-消息、会话与 ThreadState {#implementation}
 
-在下方路径对应文件中替换 `append_message`，其他代码保持不变。第 4 节的测试应确认：seq 连续、不同会话各自从 1 开始、limit 取最近 N 条、计数正确。
+在 `backend/packages/harness/myagentflow/persistence/chat_message_repositories.py` 新建本章模块，并将下方 `append_message` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q`，核对：seq 连续、不同会话各自从 1 开始、limit 取最近 N 条、计数正确。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 

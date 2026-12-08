@@ -32,9 +32,10 @@
 5. [`stream_v4_session`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/v4/routes.py#L86)
 6. [`g:traffic_lanes.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/traffic_lanes.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：01-Gateway 与聊天 API {#implementation}
 
-在下方路径对应文件中替换 `_history_from_table`，其他代码保持不变。第 4 节的测试应确认：chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
+在 `backend/app/gateway/routers/chat.py` 新建本章模块，并将下方 `_history_from_table` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
+
 
 my-agent-flow/backend/app/gateway/routers/chat.py
 

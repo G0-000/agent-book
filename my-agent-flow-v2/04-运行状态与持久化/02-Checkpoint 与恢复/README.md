@@ -74,9 +74,10 @@ return omit_transcript_channels(checkpoint)
 
 剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。
 
-### 实现步骤 {#implementation}
+### 本章实现：02-Checkpoint 与恢复 {#implementation}
 
-在下方路径对应文件中替换 `omit_transcript_channels`，其他代码保持不变。第 4 节的测试应确认：正常轮次（工具都配对）写入前把两个对话通道清空，其他通道保留。
+在 `backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 新建本章模块，并将下方 `omit_transcript_channels` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：正常轮次（工具都配对）写入前把两个对话通道清空，其他通道保留。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 

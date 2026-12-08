@@ -61,9 +61,10 @@ return handler(request)
 
 从后往前包：最后被包的（列表第一个）在最外层。这里用 `_wrap_one` 单独函数，避免闭包共享最后一个 `handler`。
 
-### 实现步骤 {#implementation}
+### 本章实现：02-工具分发与中间件 {#implementation}
 
-在下方路径对应文件中替换 `run_chain`，其他代码保持不变。第 4 节的测试应确认：列表第一个在最外层：进正序、出逆序。
+在 `backend/packages/harness/myagentflow/agents/middlewares/chain.py` 新建本章模块，并将下方 `run_chain` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q`，核对：列表第一个在最外层：进正序、出逆序。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 

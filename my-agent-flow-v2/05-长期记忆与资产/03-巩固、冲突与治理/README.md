@@ -59,9 +59,10 @@ for cand in live[1:]:
 
 `_keep_prefer` 的比较顺序是「pin → importance → confidence → updated_at」。pin 在第一位，因为人工固定的事实优先级高于模型评分。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-巩固、冲突与治理 {#implementation}
 
-在下方路径对应文件中替换 `_keep_prefer`，其他代码保持不变。第 4 节的测试应确认：同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
+在 `backend/packages/harness/myagentflow/memory/consolidate.py` 新建本章模块，并将下方 `_keep_prefer` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_02_consolidate.py -q`，核对：同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 

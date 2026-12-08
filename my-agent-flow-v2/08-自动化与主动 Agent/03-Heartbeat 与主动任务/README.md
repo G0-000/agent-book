@@ -28,9 +28,10 @@
 3. [`h:proactive/runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/proactive/runner.py)
 4. [`h:proactive/employee_automation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/proactive/employee_automation.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：03-Heartbeat 与主动任务 {#implementation}
 
-在下方路径对应文件中替换 `should_run`，其他代码保持不变。第 4 节的测试应确认：状态没变不重复跑，总次数不超过每小时上限。
+在 `backend/packages/harness/myagentflow/automation/heartbeat.py` 新建本章模块，并将下方 `should_run` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q`，核对：状态没变不重复跑，总次数不超过每小时上限。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py
 

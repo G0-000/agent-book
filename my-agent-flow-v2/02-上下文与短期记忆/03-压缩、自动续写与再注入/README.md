@@ -68,9 +68,10 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 不用“回答很短”判断截断：短回答可能是正常结论，误续写会重复内容。只认 provider 的结束原因。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-压缩、自动续写与再注入 {#implementation}
 
-在下方路径对应文件中替换 `needs_continuation`，其他代码保持不变。第 4 节的测试应确认：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
+在 `backend/packages/harness/myagentflow/context/short_term.py` 新建本章模块，并将下方 `needs_continuation` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_03_compaction.py -q`，核对：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 

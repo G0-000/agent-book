@@ -66,9 +66,10 @@ item.due_at = now + self.debounce_seconds
 
 每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
 
-### 实现步骤 {#implementation}
+### 本章实现：04-异步抽取与更新队列 {#implementation}
 
-在下方路径对应文件中替换 `tick`，其他代码保持不变。第 4 节的测试应确认：单次 tick 处理 1 项、写入 1 项，待处理数归零。
+在 `backend/packages/harness/myagentflow/memory/worker.py` 新建本章模块，并将下方 `tick` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，核对：单次 tick 处理 1 项、写入 1 项，待处理数归零。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
 

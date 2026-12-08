@@ -29,9 +29,10 @@
 3. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/automation_repositories.py)
 4. [`t:test_automation_scheduler_slot_claim.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/tests/test_automation_scheduler_slot_claim.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：02-调度器与重启补偿 {#implementation}
 
-在下方路径对应文件中替换 `catch_up`，其他代码保持不变。第 4 节的测试应确认：通配 cron 命中；*/5 补跑次数不超过 limit。
+在 `backend/packages/harness/myagentflow/automation/scheduler.py` 新建本章模块，并将下方 `catch_up` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_02_scheduler.py -q`，核对：通配 cron 命中；*/5 补跑次数不超过 limit。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py
 

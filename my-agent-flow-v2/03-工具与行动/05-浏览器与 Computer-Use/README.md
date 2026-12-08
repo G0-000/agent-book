@@ -63,9 +63,10 @@ if kind == "click":
 
 `bool` 是 `int` 的子类，理论上 `True` 能过；这里不额外处理，因为模型不会产出布尔坐标，而 API 的 pydantic 已限定 `int`。
 
-### 实现步骤 {#implementation}
+### 本章实现：05-浏览器与 Computer-Use {#implementation}
 
-在下方路径对应文件中替换 `act`，其他代码保持不变。第 4 节的测试应确认：无效动作被拒后，步数仍为 0。
+在 `backend/packages/harness/myagentflow/cua/session.py` 新建本章模块，并将下方 `act` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_05_cua.py -q`，核对：无效动作被拒后，步数仍为 0。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 

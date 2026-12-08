@@ -29,13 +29,24 @@
 3. [`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/guardrails/middleware.py)
 4. [`g:routers/security_settings.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/security_settings.py)
 
-### 实现步骤 {#implementation}
+### JWT 验签实作 {#implementation}
 
-在下方路径对应文件中替换 `verify`，其他代码保持不变。第 4 节的测试应确认：正常 token 通过；改签名与过期 token 都抛 ValueError。
+在 `authz/jwt.py` 中先添加下方 imports 与 `_b64d`，再实现 `verify`。运行本章 JWT 用例；正常签名应返回 claims，篡改签名、过期、audience 或 issuer 不匹配都应以 `ValueError` 拒绝。
 
 my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py
 
 ```python
+import base64
+import hashlib
+import hmac
+import json
+import time
+
+def _b64d(part: str) -> bytes:
+    padding = "=" * (-len(part) % 4)
+    return base64.urlsafe_b64decode(part + padding)
+
+
 def verify(token: str, secret: str, audience: str, issuer: str,
            now: float | None = None) -> dict:
     """校验 HS256 JWT 的签名、受众、签发者与过期时间，返回 payload。"""

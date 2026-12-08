@@ -62,9 +62,10 @@ inside = target == root or root in target.parents
 
 只用字符串 `startswith` 判前缀会放过 `/ws2` 这种「前缀相同但不在区内」的路径，也会被软链绕过。`realpath` + `parents` 是更稳的判定。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-宿主边界与直接执行 {#implementation}
 
-在下方路径对应文件中替换 `resolve`，其他代码保持不变。第 4 节的测试应确认：相对路径拼到 workspace，不受进程 cwd 影响。
+在 `backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py` 新建本章模块，并将下方 `resolve` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q`，核对：相对路径拼到 workspace，不受进程 cwd 影响。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 

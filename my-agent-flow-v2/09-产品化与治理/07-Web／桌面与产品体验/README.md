@@ -29,9 +29,10 @@
 4. [`evopanel/src-tauri/src/lib.rs`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src-tauri/src/lib.rs)
 5. [`evopanel/src-tauri/capabilities/default.json`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src-tauri/capabilities/default.json)
 
-### 实现步骤 {#implementation}
+### 本章实现：07-Web／桌面与产品体验 {#implementation}
 
-在下方路径对应文件中替换 `call`，其他代码保持不变。第 4 节的测试应确认：注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
+在 `backend/packages/harness/myagentflow/webui/rpc.py` 新建本章模块，并将下方 `call` 实现放入该文件。 完成后核对：注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py
 

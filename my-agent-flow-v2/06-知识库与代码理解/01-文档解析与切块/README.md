@@ -29,9 +29,10 @@ EvoFlow 的知识库上传入口校验数据集和空文件，service 交给 pro
 3. [`parse_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/parser.py#L61)
 4. [`chunk_text`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/chunker.py#L37)
 
-### 实现步骤 {#implementation}
+### 本章实现：01-文档解析与切块 {#implementation}
 
-在下方路径对应文件中替换 `_make_chunk`，其他代码保持不变。第 4 节的测试应确认：每块字符区间落在原文内；超长段落切出的块保留重叠。
+在 `backend/packages/harness/myagentflow/knowledge/chunker.py` 新建本章模块，并将下方 `_make_chunk` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_01_chunker.py -q`，核对：每块字符区间落在原文内；超长段落切出的块保留重叠。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py
 

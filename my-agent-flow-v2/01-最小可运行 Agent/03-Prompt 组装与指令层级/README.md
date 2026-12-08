@@ -66,9 +66,10 @@ return compose(fragments, max_chars=max_chars)
 
 `compose()` 按 priority 从高到低装，超预算就跳过整段。顺序是「最重要的先占位」，不是「按章节顺序排」。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-Prompt 组装与指令层级 {#implementation}
 
-在下方路径对应文件中替换 `compose`，其他代码保持不变。第 4 节的测试应确认：小预算下，长的低优先级片段整体消失，而不是被截掉半句。
+在 `backend/packages/harness/myagentflow/agents/persona.py` 新建本章模块，并将下方 `compose` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_03_prompt.py -q`，核对：小预算下，长的低优先级片段整体消失，而不是被截掉半句。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py
 

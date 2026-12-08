@@ -29,9 +29,10 @@
 3. [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
 4. [`evaluate_goal`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_controller.py#L36)
 
-### 实现步骤 {#implementation}
+### 本章实现：01-Plan 解析与目标图 {#implementation}
 
-在下方路径对应文件中替换 `parse`，其他代码保持不变。第 4 节的测试应确认：`depends:` 被解析成前置步骤 id。
+在 `backend/packages/harness/myagentflow/plans/parser.py` 新建本章模块，并将下方 `parse` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch07_01_plan.py -q`，核对：depends: 被解析成前置步骤 id。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
 

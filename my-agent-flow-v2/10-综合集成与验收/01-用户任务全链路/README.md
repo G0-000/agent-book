@@ -27,9 +27,10 @@
 2. [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)
 3. [`h:eval/scenarios/cross_module_saga.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/scenarios/cross_module_saga.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：01-用户任务全链路 {#implementation}
 
-在下方路径对应文件中替换 `test_full_chain`，其他代码保持不变。第 4 节的测试应确认：计划第一步的标题作为模型输入；同一回复在消息表、任务记忆与 SSE 的 text 字段都能读回。
+在 `backend/tests/chapters/test_ch13_01_e2e.py` 新建本章模块，并将下方 `test_full_chain` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，核对：计划第一步的标题作为模型输入；同一回复在消息表、任务记忆与 SSE 的 text 字段都能读回。
+
 
 my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py
 

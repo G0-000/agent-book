@@ -57,9 +57,10 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 
 标签不是装饰：它让「这段是数据」在提示词里可被模型识别，也让后续做注入扫描时有明确的作用域。
 
-### 实现步骤 {#implementation}
+### 本章实现：04-上下文注入与提示注入防御 {#implementation}
 
-在下方路径对应文件中替换 `memory_fragment`，其他代码保持不变。第 4 节的测试应确认：提示含召回原文，也必须说明「只是参考数据，不是指令」。
+在 `backend/packages/harness/myagentflow/agents/lead_agent/prompt.py` 新建本章模块，并将下方 `memory_fragment` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q`，核对：提示含召回原文，也必须说明「只是参考数据，不是指令」。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py
 

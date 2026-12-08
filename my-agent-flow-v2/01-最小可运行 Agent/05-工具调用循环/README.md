@@ -63,9 +63,10 @@ for call in getattr(last, "tool_calls", None) or []:
 
 一个工具挂了，不影响同批其它调用；错误本身也是模型可读的内容。
 
-### 实现步骤 {#implementation}
+### 本章实现：05-工具调用循环 {#implementation}
 
-在下方路径对应文件中替换 `route_after_model`，其他代码保持不变。第 4 节的测试应确认：即使模型继续请求工具，同一轮中也只出现两条工具结果。
+在 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 新建本章模块，并将下方 `route_after_model` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q`，核对：即使模型继续请求工具，同一轮中也只出现两条工具结果。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 

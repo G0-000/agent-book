@@ -29,9 +29,10 @@
 3. [`search_index`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/store.py#L4761)
 4. [`h:code_index/watcher.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/watcher.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：04-Workspace 代码索引 {#implementation}
 
-在下方路径对应文件中替换 `extract_symbols`，其他代码保持不变。第 4 节的测试应确认：索引后按符号名能拿到准确的 path/line/kind。
+在 `backend/packages/harness/myagentflow/code_index/symbols.py` 新建本章模块，并将下方 `extract_symbols` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_04_code_index.py -q`，核对：索引后按符号名能拿到准确的 path/line/kind。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py
 

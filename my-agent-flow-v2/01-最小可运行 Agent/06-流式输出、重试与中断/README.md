@@ -53,9 +53,10 @@ flowchart TD
 ### 2.1 事件序列化
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
-### 实现步骤 {#implementation}
+### 本章实现：06-流式输出、重试与中断 {#implementation}
 
-在下方路径对应文件中替换 `to_sse`，其他代码保持不变。第 4 节的测试应确认：模型回复落库后按角色读回，SSE 首帧带 id。
+在 `backend/packages/harness/myagentflow/runtime/events.py` 新建本章模块，并将下方 `to_sse` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：模型回复落库后按角色读回，SSE 首帧带 id。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 

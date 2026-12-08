@@ -75,9 +75,10 @@ if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
 
 读尾部而不是头部：后台任务的价值在「最新的报错」，头部往往是启动横幅。
 
-### 实现步骤 {#implementation}
+### 本章实现：04-后台任务与输出快照 {#implementation}
 
-在下方路径对应文件中替换 `read_output_snapshot`，其他代码保持不变。第 4 节的测试应确认：输出超过 8KB 只回尾部并标 truncated。
+在 `backend/packages/harness/myagentflow/tools/host_direct/background_bash.py` 新建本章模块，并将下方 `read_output_snapshot` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q`，核对：输出超过 8KB 只回尾部并标 truncated。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 

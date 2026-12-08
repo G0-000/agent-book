@@ -50,9 +50,10 @@ flowchart TD
 ### 2.1 节点函数
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-### 实现步骤 {#implementation}
+### 本章实现：04-单轮 Agent 图 {#implementation}
 
-在下方路径对应文件中替换 `call_model`，其他代码保持不变。第 4 节的测试应确认：一轮 invoke 把用户消息交给模型并取回回复。
+在 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 新建本章模块，并将下方 `call_model` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：一轮 invoke 把用户消息交给模型并取回回复。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 

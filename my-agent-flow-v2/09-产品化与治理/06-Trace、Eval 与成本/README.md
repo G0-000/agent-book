@@ -29,9 +29,10 @@
 3. [`h:persistence/usage_ledger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/usage_ledger.py)
 4. [`h:eval/eval_engine.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/eval_engine.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：06-Trace、Eval 与成本 {#implementation}
 
-在下方路径对应文件中替换 `score`，其他代码保持不变。第 4 节的测试应确认：同一判分规则要求两个片段：全有才为真，漏一个即为假。
+在 `backend/packages/harness/myagentflow/eval/runner.py` 新建本章模块，并将下方 `score` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch11_05_eval.py -q`，核对：同一判分规则要求两个片段：全有才为真，漏一个即为假。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 

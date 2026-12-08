@@ -27,9 +27,10 @@
 2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md)
 3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：02-复刻对照与差异台账 {#implementation}
 
-在下方路径对应文件中替换 `run`，其他代码保持不变。第 4 节的测试应确认：通过率按用例算；模型异常记 error 而不是整体崩。
+在 `backend/packages/harness/myagentflow/eval/runner.py` 新建本章模块，并将下方 `run` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，核对：通过率按用例算；模型异常记 error 而不是整体崩。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 

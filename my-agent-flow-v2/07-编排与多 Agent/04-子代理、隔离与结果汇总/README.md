@@ -29,9 +29,10 @@
 3. [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/runtime_guard.py)
 4. [`h:subagents/detached_poll_scheduler.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/detached_poll_scheduler.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：04-子代理、隔离与结果汇总 {#implementation}
 
-在下方路径对应文件中替换 `pick`，其他代码保持不变。第 4 节的测试应确认：标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+在 `backend/packages/harness/myagentflow/subagents/registry.py` 新建本章模块，并将下方 `pick` 实现放入该文件。 完成后核对：标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py
 

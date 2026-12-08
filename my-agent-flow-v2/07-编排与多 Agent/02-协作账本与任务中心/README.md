@@ -28,9 +28,10 @@
 3. [`h:collab/authorize_execution.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/authorize_execution.py)
 4. [`h:collab/task_reclaim.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/task_reclaim.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：02-协作账本与任务中心 {#implementation}
 
-在下方路径对应文件中替换 `claim`，其他代码保持不变。第 4 节的测试应确认：旧版本号二次认领被拒；超时后回收成 open 且版本递增。
+在 `backend/packages/harness/myagentflow/collab/ledger.py` 新建本章模块，并将下方 `claim` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch07_02_ledger.py -q`，核对：旧版本号二次认领被拒；超时后回收成 open 且版本递增。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
 

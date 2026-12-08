@@ -29,9 +29,10 @@
 3. [`VectorStore`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/vector/sqlite_vec.py#L83)
 4. [`search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/service.py#L534)
 
-### 实现步骤 {#implementation}
+### 本章实现：02-Embedding 与向量检索 {#implementation}
 
-在下方路径对应文件中替换 `embed_sync`，其他代码保持不变。第 4 节的测试应确认：同文本两次向量化结果一致，且 L2 范数为 1。
+在 `backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py` 新建本章模块，并将下方 `embed_sync` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_02_vector.py -q`，核对：同文本两次向量化结果一致，且 L2 范数为 1。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py
 

@@ -29,9 +29,10 @@
 4. [`h:collab/peer/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/peer/service.py)
 5. [`h:external_agents/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/external_agents/registry.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：05-多 Agent 通信与 A2A {#implementation}
 
-在下方路径对应文件中替换 `to_summary`，其他代码保持不变。第 4 节的测试应确认：成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+在 `backend/packages/harness/myagentflow/subagents/adapter.py` 新建本章模块，并将下方 `to_summary` 实现放入该文件。 完成后核对：成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py
 

@@ -27,9 +27,10 @@
 2. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/automation_repositories.py)
 3. [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/automation_runner.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：01-Automation 定义与执行 {#implementation}
 
-在下方路径对应文件中替换 `begin_run`，其他代码保持不变。第 4 节的测试应确认：运行结果落库；停用的自动化不再出现在 enabled()。
+在 `backend/packages/harness/myagentflow/automation/store.py` 新建本章模块，并将下方 `begin_run` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_01_automation.py -q`，核对：运行结果落库；停用的自动化不再出现在 enabled()。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 

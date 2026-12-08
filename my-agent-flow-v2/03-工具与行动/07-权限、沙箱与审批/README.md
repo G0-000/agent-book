@@ -67,9 +67,10 @@ WRITE_MARKERS = [re.compile(r">\s*/"), re.compile(r"\btee\b"), re.compile(r"\bse
 ### 2.2 审批单
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
-### 实现步骤 {#implementation}
+### 本章实现：07-权限、沙箱与审批 {#implementation}
 
-在下方路径对应文件中替换 `is_approved`，其他代码保持不变。第 4 节的测试应确认：审批前阻止执行；批准同一工具和参数后才会到达测试中的替身。
+在 `backend/packages/harness/myagentflow/sandbox/approvals.py` 新建本章模块，并将下方 `is_approved` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q`，核对：审批前阻止执行；批准同一工具和参数后才会到达测试中的替身。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 

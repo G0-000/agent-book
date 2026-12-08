@@ -28,9 +28,10 @@
 3. [`ask`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/service.py#L2250)
 4. [`h:knowledge/owned/kg.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/kg.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：03-Owned Knowledge 与知识地图 {#implementation}
 
-在下方路径对应文件中替换 `add_triples`，其他代码保持不变。第 4 节的测试应确认：两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
+在 `backend/packages/harness/myagentflow/knowledge/owned/kg.py` 新建本章模块，并将下方 `add_triples` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_03_owned.py -q`，核对：两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py
 

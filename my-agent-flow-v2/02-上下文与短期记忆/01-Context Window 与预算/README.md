@@ -51,13 +51,24 @@ flowchart TD
 - `ABSOLUTE_CAP = 150_000`：实测超过后 TTFT 从 2s 级飙到 10s 级。
 - `POST_COMPRESS_REFILL = 1.22`、`SAME_TURN_REFILL = 1.5`：回填到阈值的 1/1.22 或 1/1.5。
 
-### 实现步骤 {#implementation}
+### 分层预算实作 {#implementation}
 
-在下方路径对应文件中替换 `layered_quotas`，其他代码保持不变。第 4 节的测试应确认：请求系统/工具/结果配额 2000/3000/10000 时，历史仍有正预算，四项合计不越界。
+在 `context/budget.py` 中先放入下方的阈值常量和 `compact_threshold`，再定义 `layered_quotas`；不要让历史、工具结果的配额相加超过 `usable`。从后端目录运行本章测试，并核对系统/工具/结果预算为 2000/3000/10000 时仍给历史留出正预算。
 
 my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 
 ```python
+DEFAULT_CONTEXT = 256_000
+AUTO_COMPACT_RATIO = 0.9
+ABSOLUTE_CAP = 150_000
+SYSTEM_SHARE = 0.15
+TOOL_SCHEMA_SHARE = 0.15
+TOOL_RESULT_SHARE = 0.25
+
+def compact_threshold(context_length: int = DEFAULT_CONTEXT) -> int:
+    return min(int(context_length * AUTO_COMPACT_RATIO), ABSOLUTE_CAP)
+
+
 def layered_quotas(
     context_length: int = DEFAULT_CONTEXT,
     *,

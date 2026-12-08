@@ -63,9 +63,10 @@ if not line:
 
 一次请求对应一次响应。**不做并发请求**：id 配对需要读线程，本章先保证顺序正确。
 
-### 实现步骤 {#implementation}
+### 本章实现：06-MCP、插件与 Skills {#implementation}
 
-在下方路径对应文件中替换 `parse_server_specs`，其他代码保持不变。第 4 节的测试应确认：一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
+在 `backend/packages/harness/myagentflow/mcp/assembly.py` 新建本章模块，并将下方 `parse_server_specs` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q`，核对：一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
 

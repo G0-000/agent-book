@@ -65,9 +65,10 @@ self._conn.execute(
 
 用 `secrets` 不用 `random`：分享 token 等价于「读这段对话的凭证」，必须密码学随机。
 
-### 实现步骤 {#implementation}
+### 本章实现：04-分享、导出与一致性 {#implementation}
 
-在下方路径对应文件中替换 `resolve`，其他代码保持不变。第 4 节的测试应确认：撤销后旧 token 立即变成 revoked。
+在 `backend/packages/harness/myagentflow/collab/shares.py` 新建本章模块，并将下方 `resolve` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q`，核对：撤销后旧 token 立即变成 revoked。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 

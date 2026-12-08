@@ -59,9 +59,10 @@ def schemas(self):
 
 不做「从函数签名自动推断 schema」：推断出来的 `required`、枚举、范围往往不准，宁可手写。
 
-### 实现步骤 {#implementation}
+### 本章实现：01-工具协议与注册 {#implementation}
 
-在下方路径对应文件中替换 `call`，其他代码保持不变。第 4 节的测试应确认：调不存在的工具抛 KeyError。
+在 `backend/packages/harness/myagentflow/tools/registry.py` 新建本章模块，并将下方 `call` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_04_tools.py -q`，核对：调不存在的工具抛 KeyError。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 

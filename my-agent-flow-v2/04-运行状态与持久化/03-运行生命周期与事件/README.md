@@ -62,9 +62,10 @@ if active is not None:
 
 不是「后来的覆盖前面的」：两条同时跑会各自写 checkpoint，历史交错，恢复时无法判断哪条是事实。
 
-### 实现步骤 {#implementation}
+### 本章实现：03-运行生命周期与事件 {#implementation}
 
-在下方路径对应文件中替换 `finish`，其他代码保持不变。第 4 节的测试应确认：cancel 后即使再 finish，状态仍是 cancelled。
+在 `backend/packages/harness/myagentflow/session_execution/lifecycle.py` 新建本章模块，并将下方 `finish` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q`，核对：cancel 后即使再 finish，状态仍是 cancelled。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 

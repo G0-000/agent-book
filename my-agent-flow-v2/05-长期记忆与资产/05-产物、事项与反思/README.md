@@ -63,9 +63,10 @@ elif content:
 
 同一路径不因展示名变化而变 id：前端追加产物时能「更新」而不是「插一条重复」。
 
-### 实现步骤 {#implementation}
+### 本章实现：05-产物、事项与反思 {#implementation}
 
-在下方路径对应文件中替换 `artifact_state_key`，其他代码保持不变。第 4 节的测试应确认：ThreadState 字符串键：path > url > id。
+在 `backend/packages/harness/myagentflow/artifacts/chat_artifact.py` 新建本章模块，并将下方 `artifact_state_key` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q`，核对：ThreadState 字符串键：path > url > id。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 

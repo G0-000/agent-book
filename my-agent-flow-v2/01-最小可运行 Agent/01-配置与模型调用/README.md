@@ -52,14 +52,20 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
 ```python
-@classmethod
-def resolve_config_path(cls, config_path: str | None = None) -> Path:
-    if config_path:
-        return Path(config_path).expanduser()
-    env_path = os.getenv(CONFIG_PATH_ENV, "").strip()
-    if env_path:
-        return Path(env_path)
-    return Path.cwd() / "config.yaml"
+import os
+from pathlib import Path
+
+CONFIG_PATH_ENV = "MYAGENTFLOW_CONFIG_PATH"
+
+class AppConfig:
+    @classmethod
+    def resolve_config_path(cls, config_path: str | None = None) -> Path:
+        if config_path:
+            return Path(config_path).expanduser()
+        env_path = os.getenv(CONFIG_PATH_ENV, "").strip()
+        if env_path:
+            return Path(env_path).expanduser()
+        return Path.cwd() / "config.yaml"
 ```
 
 显式参数只给测试和 CLI 用；线上靠环境变量，避免「配置在哪」靠猜。
@@ -74,31 +80,142 @@ if require_configured and not name:
 
 这里刻意不返回 `None`：空模型一路传到图里，报错会变成 `AttributeError`，定位成本高得多。
 
-### 实现步骤 {#implementation}
+### 2.4 从配置到模型名：最小闭环 {#implementation}
 
-在下方路径对应文件中替换 `resolve_run_model`，其他代码保持不变。第 4 节的测试应确认：一个模型都没配时抛 NoChatModelConfiguredError，不静默开跑。
+从空目录做本章练习时，只创建这三个模块和一个测试文件；本练习只解析模型名，不发网络请求。先在临时目录初始化环境并安装 YAML 读取依赖：
+
+```bash
+mkdir -p backend/packages/harness/myagentflow/{config,models} backend/tests
+touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/config/__init__.py backend/packages/harness/myagentflow/models/__init__.py
+uv init --bare
+uv add pyyaml
+```
+
+在 `config/model_config.py` 定义条目名与厂商模型 ID；这两个字段不能互换：
+
+my-agent-flow/backend/packages/harness/myagentflow/config/model_config.py
+```python
+from dataclasses import dataclass
+
+@dataclass
+class ModelConfig:
+    name: str
+    model: str
+    vendor: str = "openai"
+```
+
+在 `config/app_config.py` 建立 YAML 读取和路径优先级。显式参数用于测试，环境变量覆盖当前目录默认文件；空 `models` 时才尝试环境变量模型：
+
+my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
+```python
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from myagentflow.config.model_config import ModelConfig
+
+CONFIG_PATH_ENV = "MYAGENTFLOW_CONFIG_PATH"
+
+@dataclass
+class AppConfig:
+    models: list[ModelConfig] = field(default_factory=list)
+    primary_model: str | None = None
+
+    @classmethod
+    def resolve_config_path(cls, config_path: str | None = None) -> Path:
+        if config_path:
+            return Path(config_path).expanduser()
+        env_path = os.getenv(CONFIG_PATH_ENV, "").strip()
+        return Path(env_path).expanduser() if env_path else Path.cwd() / "config.yaml"
+
+    @classmethod
+    def load(cls, config_path: str | None = None) -> "AppConfig":
+        path = cls.resolve_config_path(config_path)
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+        models = [ModelConfig(**item) for item in data.get("models", [])]
+        primary = data.get("primary_model")
+        if not models and os.getenv("MYAF_MODEL_NAME", "").strip():
+            name = os.environ["MYAF_MODEL_NAME"].strip()
+            models = [ModelConfig(name=name, model=os.getenv("MYAF_MODEL_ID", name).strip() or name)]
+            primary = name
+        return cls(models=models, primary_model=primary)
+```
+
+再在 `models/resolver.py` 把运行时覆盖、全局默认和空配置失败顺序写全。文件不存在或两处模型名都为空时，由 `NoChatModelConfiguredError` 明确失败：
 
 my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py
-
 ```python
-def resolve_run_model(
-    *,
-    agent_code: str | None = None,
-    cfg: Mapping[str, Any] | None = None,
-    require_configured: bool = True,
-) -> str:
-    """Resolve the model name that the next chat turn should use.
+from collections.abc import Mapping
+from typing import Any
 
-    本复刻里 ``agent_code`` 暂不参与选择（还没有 agent 维度配置），
-    保留参数是为了以后加层时调用方不用改签名。
-    """
-    runtime_name = _runtime_override(cfg)
-    name = runtime_name or _global_default_model()
+from myagentflow.config.app_config import AppConfig
+
+class NoChatModelConfiguredError(RuntimeError):
+    pass
+
+def _runtime_override(cfg: Mapping[str, Any] | None) -> str:
+    for key in ("model", "model_name"):
+        value = cfg.get(key) if cfg else None
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+def _global_default_model(config_path: str | None = None) -> str:
+    cfg = AppConfig.load(config_path)
+    if cfg.primary_model:
+        return cfg.primary_model.strip()
+    return cfg.models[0].name.strip() if cfg.models else ""
+
+def resolve_run_model(*, cfg: Mapping[str, Any] | None = None,
+                      config_path: str | None = None,
+                      require_configured: bool = True) -> str:
+    name = _runtime_override(cfg) or _global_default_model(config_path)
     if not name and require_configured:
-        raise NoChatModelConfiguredError(
-            "未配置任何模型：在 config.yaml 写 primary_model，或设 MYAF_MODEL_NAME"
-        )
+        raise NoChatModelConfiguredError("未配置任何聊天模型")
     return name
+```
+
+在临时目录新建 `config.yaml`，并验证三层行为。测试从同一空目录导入刚创建的包，不依赖既有项目：
+
+my-agent-flow/backend/tests/test_resolver.py
+```python
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from myagentflow.config.app_config import AppConfig
+from myagentflow.models.resolver import NoChatModelConfiguredError, resolve_run_model
+
+class ResolverTest(unittest.TestCase):
+    def test_priority_and_empty_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.yaml"
+            config.write_text("primary_model: chat\nmodels:\n  - name: chat\n    model: vendor-id\n", encoding="utf-8")
+            with patch.dict(os.environ, {"MYAGENTFLOW_CONFIG_PATH": str(config)}):
+                self.assertEqual(AppConfig.resolve_config_path("explicit.yaml"), Path("explicit.yaml"))
+                self.assertEqual(resolve_run_model(cfg={"model": "runtime"}), "runtime")
+                self.assertEqual(resolve_run_model(), "chat")
+            config.write_text("models:\n  - name: first\n    model: vendor-id\n", encoding="utf-8")
+            with patch.dict(os.environ, {"MYAGENTFLOW_CONFIG_PATH": str(config)}):
+                self.assertEqual(resolve_run_model(), "first")
+            config.write_text("models: []\n", encoding="utf-8")
+            with patch.dict(os.environ, {"MYAGENTFLOW_CONFIG_PATH": str(config)}, clear=False):
+                os.environ.pop("MYAF_MODEL_NAME", None)
+                with self.assertRaises(NoChatModelConfiguredError):
+                    resolve_run_model()
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+从练习根目录运行：
+
+```bash
+PYTHONPATH=backend/packages/harness uv run python -m unittest discover -s backend/tests -v
 ```
 
 ### 2.3 失败点

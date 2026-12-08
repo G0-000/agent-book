@@ -29,9 +29,10 @@
 3. [`g:routers/speech.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/speech.py)
 4. [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/langgraph_proxy.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：02-兼容协议、语音与代理 {#implementation}
 
-在下方路径对应文件中替换 `completions`，其他代码保持不变。第 4 节的测试应确认：离线模型对「你好」返回 HTTP 200，choices[0].message.content 等于 echo: 你好。
+在 `backend/app/gateway/routers/compat.py` 新建本章模块，并将下方 `completions` 实现放入该文件。 完成后核对：离线模型对「你好」返回 HTTP 200，choices[0].message.content 等于 echo: 你好。
+
 
 my-agent-flow/backend/app/gateway/routers/compat.py
 

@@ -28,9 +28,10 @@
 3. [`g:channel_result_push.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/channel_result_push.py)
 4. [`h:persistence/session_notification_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/session_notification_repositories.py)
 
-### 实现步骤 {#implementation}
+### 本章实现：04-通知投递与任务管理 {#implementation}
 
-在下方路径对应文件中替换 `send`，其他代码保持不变。第 4 节的测试应确认：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
+在 `backend/packages/harness/myagentflow/automation/notify.py` 新建本章模块，并将下方 `send` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_04_notify.py -q`，核对：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py
 

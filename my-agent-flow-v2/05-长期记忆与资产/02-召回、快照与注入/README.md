@@ -52,9 +52,10 @@ flowchart TD
 - `query` 为空：不检索，按 importance + 更新时间取该 namespace 的活跃 atom。
 - `query` 非空：先取 `top_k * 3`（至少 12）候选，再过滤、截断到 `top_k` 和字符预算。
 
-### 实现步骤 {#implementation}
+### 本章实现：02-召回、快照与注入 {#implementation}
 
-在下方路径对应文件中替换 `build_memory_context`，其他代码保持不变。第 4 节的测试应确认：结果同时含 `<memory>` 和 `<memory_archival>`，回读快照包含召回命中。
+在 `backend/packages/harness/myagentflow/memory/injection.py` 新建本章模块，并将下方 `build_memory_context` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q`，核对：结果同时含 <memory> 和 <memory_archival>，回读快照包含召回命中。
+
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py
 
