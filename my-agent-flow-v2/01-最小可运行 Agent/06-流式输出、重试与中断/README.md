@@ -55,7 +55,7 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 ### 本章实现：06-流式输出、重试与中断 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py` 创建或修改 `to_sse`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q`，确认模型回复落库后按角色读回，SSE 首帧带 id。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py` 创建或修改 `to_sse`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q`，确认模型回复落库后按角色读回，SSE 首帧带 id。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py

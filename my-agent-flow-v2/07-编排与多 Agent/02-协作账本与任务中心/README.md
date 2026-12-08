@@ -30,7 +30,7 @@
 
 ### 本章实现：02-协作账本与任务中心 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py` 创建或修改 `claim`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch07_02_ledger.py -q`，确认旧版本号二次认领被拒；超时后回收成 open 且版本递增。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py` 创建或修改 `claim`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch07_02_ledger.py -q`，确认旧版本号二次认领被拒；超时后回收成 open 且版本递增。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py

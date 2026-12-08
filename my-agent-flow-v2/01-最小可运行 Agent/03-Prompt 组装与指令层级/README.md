@@ -97,7 +97,7 @@ def build_system_prompt(memory_block: str | None = None, max_chars: int = 2000) 
 
 ### 本章实现：03-Prompt 组装与指令层级 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py` 创建或修改 `build_system_prompt`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_03_prompt.py -q`，确认观察本节说明的目标输出与错误分支。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py` 创建或修改 `build_system_prompt`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_03_prompt.py -q`，确认观察本节说明的目标输出与错误分支。
 
 
 

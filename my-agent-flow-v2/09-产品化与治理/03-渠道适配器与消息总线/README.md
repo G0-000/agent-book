@@ -65,7 +65,7 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 ### 本章实现：03-渠道适配器与消息总线 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/app/channels/feishu.py` 创建或修改 `parse_message_event`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch09_03_channels.py -q`，确认输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
+按顺序完成：在 `my-agent-flow/backend/app/channels/feishu.py` 创建或修改 `parse_message_event`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch09_03_channels.py -q`，确认输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
 
 
 my-agent-flow/backend/app/channels/feishu.py

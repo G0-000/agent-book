@@ -93,7 +93,7 @@ mkdir -p my-agent-flow/backend/packages/harness/myagentflow/tools/builtins
 touch my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/__init__.py
 ```
 
-保存下面两段代码后，从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_04_tools.py -q`；测试验证 schema、echo 调用与未知工具的 `KeyError`。
+保存下面两段代码后，从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_04_tools.py -q`；测试验证 schema、echo 调用与未知工具的 `KeyError`。
 
 
 ### 2.2 调用

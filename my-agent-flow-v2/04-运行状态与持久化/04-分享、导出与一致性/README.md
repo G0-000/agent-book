@@ -67,7 +67,7 @@ self._conn.execute(
 
 ### 本章实现：04-分享、导出与一致性 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q`，确认撤销后旧 token 立即变成 revoked。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q`，确认撤销后旧 token 立即变成 revoked。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py

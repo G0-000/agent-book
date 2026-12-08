@@ -31,7 +31,7 @@
 
 ### 本章实现：02-调度器与重启补偿 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py` 创建或修改 `catch_up`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch08_02_scheduler.py -q`，确认通配 cron 命中；*/5 补跑次数不超过 limit。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py` 创建或修改 `catch_up`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch08_02_scheduler.py -q`，确认通配 cron 命中；*/5 补跑次数不超过 limit。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py

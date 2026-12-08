@@ -30,7 +30,7 @@
 
 ### 本章实现：06-失败恢复与幂等 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py` 创建或修改 `begin`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch07_05_idempotency.py -q`，确认同 key 首次 fresh、执行中 running、完成后 cached 带结果。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py` 创建或修改 `begin`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch07_05_idempotency.py -q`，确认同 key 首次 fresh、执行中 running、完成后 cached 带结果。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py

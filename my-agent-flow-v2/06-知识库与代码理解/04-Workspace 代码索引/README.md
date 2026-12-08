@@ -31,7 +31,7 @@
 
 ### 本章实现：04-Workspace 代码索引 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py` 创建或修改 `extract_symbols`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch05_04_code_index.py -q`，确认索引后按符号名能拿到准确的 path/line/kind。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py` 创建或修改 `extract_symbols`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_04_code_index.py -q`，确认索引后按符号名能拿到准确的 path/line/kind。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py

@@ -31,7 +31,7 @@
 
 ### 本章实现：06-Trace、Eval 与成本 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 依次定义 `Case`、`score` 与 `run`；`run` 捕获单条用例异常并继续汇总。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch11_05_eval.py -q`，检查必需片段全有才通过、缺一个就失败。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 依次定义 `Case`、`score` 与 `run`；`run` 捕获单条用例异常并继续汇总。运行 `uv run pytest tests/chapters/test_ch11_05_eval.py -q`，检查必需片段全有才通过、缺一个就失败。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py

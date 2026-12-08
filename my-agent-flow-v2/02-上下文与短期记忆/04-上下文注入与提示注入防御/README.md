@@ -50,7 +50,20 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 ```python
 def format_atoms_block(atoms, *, title="Memory") -> str:
-    lines = [f"- {pin}{prefix}{text}" for atom in atoms ...]
+    if not atoms:
+        return ""
+    lines = []
+    for atom in atoms:
+        text = str(atom.get("summary") or atom.get("content") or "").strip()
+        if not text:
+            continue
+        layer, kind = atom.get("layer") or "", atom.get("kind") or ""
+        prefix = f"[{layer}:{kind}] " if layer and kind else f"[{layer or kind}] " if layer or kind else ""
+        pin = "★ " if atom.get("pin") else ""
+        lines.append(f"- {pin}{prefix}{text}")
+    if not lines:
+        return ""
+    body = "\n".join(lines)
     tag = title.lower().replace(" ", "_")
     return f"<{tag}>\n{body}\n</{tag}>"
 ```
@@ -59,7 +72,7 @@ def format_atoms_block(atoms, *, title="Memory") -> str:
 
 ### 本章实现：04-上下文注入与提示注入防御 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py` 创建或修改 `memory_fragment`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q`，确认提示含召回原文，也必须说明「只是参考数据，不是指令」。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py` 创建或修改 `memory_fragment`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_03_prompt.py tests/chapters/test_ch05_02_injection.py -q`，确认提示含召回原文，也必须说明「只是参考数据，不是指令」。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py

@@ -76,7 +76,7 @@ return omit_transcript_channels(checkpoint)
 
 ### 本章实现：02-Checkpoint 与恢复 {#implementation}
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 依次加入 typing import、`has_unresolved_tool_calls` 与 `omit_transcript_channels`。将本节最小断言保存为 `backend/tests/test_omit_transcript_minimal.py`，从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/test_omit_transcript_minimal.py -q`；检查配对消息会清空对话通道而保留其他状态，未配对工具调用会原样保留检查点。
+在 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 依次加入 typing import、`has_unresolved_tool_calls` 与 `omit_transcript_channels`。将本节最小断言保存为 `backend/tests/test_omit_transcript_minimal.py`，从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/test_omit_transcript_minimal.py -q`；检查配对消息会清空对话通道而保留其他状态，未配对工具调用会原样保留检查点。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
@@ -199,7 +199,7 @@ EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 r
 从仓库根目录运行：
 
 ```bash
-uv --directory my-agent-flow/backend run pytest tests/test_omit_transcript_minimal.py -q
+uv run pytest tests/test_omit_transcript_minimal.py -q
 ```
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。

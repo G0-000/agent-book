@@ -54,7 +54,7 @@ flowchart TD
 
 ### 本章实现：02-召回、快照与注入 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py` 创建或修改 `build_memory_context`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q`，确认结果同时含 <memory> 和 <memory_archival>，回读快照包含召回命中。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py` 创建或修改 `build_memory_context`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q`，确认结果同时含 <memory> 和 <memory_archival>，回读快照包含召回命中。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py

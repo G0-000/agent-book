@@ -64,7 +64,7 @@ if active is not None:
 
 ### 本章实现：03-运行生命周期与事件 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py` 创建或修改 `finish`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_02_lifecycle.py -q`，确认cancel 后即使再 finish，状态仍是 cancelled。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py` 创建或修改 `finish`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q`，确认cancel 后即使再 finish，状态仍是 cancelled。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py

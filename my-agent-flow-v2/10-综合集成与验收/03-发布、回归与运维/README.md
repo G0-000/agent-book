@@ -37,7 +37,7 @@
 
 ### 本章实现：03-发布、回归与运维 {#implementation}
 
-在 `my-agent-flow/backend/tests/chapters/test_demos.py` 先列出六个离线脚本与输出前缀，并写入隔离的 stub YAML；再用参数化子进程测试检查退出码和首行。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，确认模型冒烟输出以 `echo:` 开头，其余五个以 `OK:` 开头。
+在 `my-agent-flow/backend/tests/chapters/test_demos.py` 先列出六个离线脚本与输出前缀，并写入隔离的 stub YAML；再用参数化子进程测试检查退出码和首行。运行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，确认模型冒烟输出以 `echo:` 开头，其余五个以 `OK:` 开头。
 
 
 my-agent-flow/backend/tests/chapters/test_demos.py

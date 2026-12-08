@@ -48,7 +48,7 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ### 本章实现：04-单轮 Agent 图 {#implementation}
 
-先完成 01.1 的 Python 环境和 01.3 的 `build_system_prompt`。在本文件的 `build_graph` 代码块中，依次导入 `SystemMessage` 与 LangGraph 状态图类型、建立 `MessagesState`、添加模型节点并连接 START/END；若在空白练习环境操作，先执行 `uv add langchain-core langgraph`。从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_02_graph.py -q`，检查单轮回复和同一 thread 的历史累积。
+先完成 01.1 的 Python 环境和 01.3 的 `build_system_prompt`。在本文件的 `build_graph` 代码块中，依次导入 `SystemMessage` 与 LangGraph 状态图类型、建立 `MessagesState`、添加模型节点并连接 START/END；若在空白练习环境操作，先执行 `uv add langchain-core langgraph`。从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_02_graph.py -q`，检查单轮回复和同一 thread 的历史累积。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py

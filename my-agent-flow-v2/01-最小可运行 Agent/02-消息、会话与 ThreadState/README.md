@@ -75,7 +75,7 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
 
 ### 本章实现：02-消息、会话与 ThreadState {#implementation}
 
-接续 01.1 初始化的项目。在本节给出的顺序创建 SQLite 表、`get_db`/锁、`_next_seq` 和 `append_message`，然后补上读取、计数、删除三个仓储函数；它们都接收同一个 `thread_id`。将下方最小测试保存为 `backend/tests/test_messages_minimal.py`。在仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/test_messages_minimal.py -q`；它验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
+接续 01.1 初始化的项目。在本节给出的顺序创建 SQLite 表、`get_db`/锁、`_next_seq` 和 `append_message`，然后补上读取、计数、删除三个仓储函数；它们都接收同一个 `thread_id`。将下方最小测试保存为 `backend/tests/test_messages_minimal.py`。从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/test_messages_minimal.py -q`；它验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
@@ -224,7 +224,7 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 从仓库根目录运行：
 
 ```bash
-uv --directory my-agent-flow/backend run pytest tests/test_messages_minimal.py -q
+uv run pytest tests/test_messages_minimal.py -q
 ```
 
 该练习只测试本节创建的消息表，不依赖尚未教学的会话仓储或图检查点。

@@ -29,7 +29,7 @@
 
 ### 本章实现：01-用户任务全链路 {#implementation}
 
-在 `my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py` 先定义固定回复的 `ScriptedModel`，再按顺序测试计划解析、图回复、消息与记忆落库、SSE 输出。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，检查同一回复能从消息表、任务记忆和 SSE 读回。
+在 `my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py` 先定义固定回复的 `ScriptedModel`，再按顺序测试计划解析、图回复、消息与记忆落库、SSE 输出。运行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，检查同一回复能从消息表、任务记忆和 SSE 读回。
 
 
 my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py

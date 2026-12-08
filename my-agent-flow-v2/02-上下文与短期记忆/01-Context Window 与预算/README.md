@@ -2,250 +2,223 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md)
 
-**知识点**　系统指令、用户输入、历史、tool schema 和工具结果都会占用模型输入空间。先给输出保留额度，再为可删部分分配预算。
-
-**动手观察**　把 02 篇里 limit 从 18 改成 17，验证最近一轮整体被裁掉；对照原仓的估算入口查工具定义在哪计入。
-
+**知识点**　模型窗口不等于本轮可用预算。输入预算要给系统指令、工具定义、工具结果和历史分层；工具结果超限时保留头尾，特别大的结果写入文件并把路径交回上下文。
 
 ## 1. 功能与知识点
 
-### 功能
+本章从空目录实现两个小闭环：上下文预算估算与工具输出截断/落盘。估算值用于触发压缩，不能替代供应商返回的真实 usage。
 
-在调用模型前回答三个问题：这轮上下文有多大、什么时候必须压缩、压缩后能回填多少；在工具输出进入上下文前回答：超长结果截断还是落盘。
+- 压缩阈值取窗口比例与绝对上限中的较小值；压缩后按更低目标回填，避免下一轮马上再次超限。
+- 系统提示和工具 schema 不应被截断；配额主要限制历史与工具结果。
+- 普通超长输出保留开头和结尾，中间插入省略标记；超过字符阈值的完整结果落盘。
+- 落盘使用内容哈希命名，同一结果重复处理会命中同一文件。目录不可写时退回截断摘要。
 
-这是两个入口，共用一个预算概念：
+## 2. 上下文预算 {#implementation}
 
-- **模型上下文预算**：`estimate_tokens` → `compact_threshold` → `should_compact` → `refill_target`。
-- **工具输出预算**：`count_tool_tokens` → `truncate_text_to_token_budget` 或 `maybe_persist`。
+`256_000` 窗口按 90% 得到 `230_400`，但绝对上限将压缩阈值限制为 `150_000`；`100_000` 窗口按比例得到 `90_000`。压缩完成后，跨轮回填上限是阈值除以 `1.22`，同轮则除以 `1.5`。
 
-### 知识点如何体现
+在空练习目录创建包、模块和测试目录，并安装 pytest。以下命令都从这个目录运行。
 
-| 知识点 | 在本功能里体现为 | 可观察证据 |
-|---|---|---|
-| Context window 不等于可用预算 | 模型写 256K，但超过 150K 就压缩；阈值取「比例」和「绝对上限」的较小值 | `compact_threshold(256_000) == 150_000`，`compact_threshold(100_000) == 90_000` |
-| 估算宁可高估 | 中文按 1 字 1 token，英文按约 3 字符 1 token | 同一段中英混排，估算值不低于真实分词上限 |
-| 压缩后不能立刻再超 | 回填目标 = 阈值 / 1.22（跨轮）或 / 1.5（同轮） | `refill_target(150_000) < 150_000` |
-| 截断要保头尾 | 头是命令/错误摘要，尾是最新输出；中间只放省略标记 | 输出以 `HEAD` 开头、`TAIL` 结尾，含 `tokens truncated` |
-| 大结果不硬塞上下文 | 超过字符阈值落盘，返回 `<persisted-output>` 信封 | 信封含路径，原文件内容与输入一致 |
-
-**最小验收**：构造 20K 字符工具输出 → 200 token 预算截断 → 头尾保留且 token 不超预算；再构造 20K 字符结果 → 落盘 → 返回信封。
-
-## 2. 最小调用链
-
-### 2.1 模型上下文预算
-
-```mermaid
-flowchart TD
-    A[本轮 messages + 工具结果] --> B[estimate_tokens]
-    B --> C{should_compact?}
-    C -- 否 --> D[直接调用模型]
-    C -- 是 --> E[触发压缩]
-    E --> F[refill_target 计算回填上限]
-    F --> G[压缩后按预算回填]
+```bash
+mkdir -p backend/packages/harness/myagentflow/context backend/packages/harness/myagentflow/tools backend/tests/context
+touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/context/__init__.py backend/packages/harness/myagentflow/tools/__init__.py backend/tests/context/__init__.py
+uv init --bare
+uv add pytest
 ```
 
-关键参数：
-
-- `DEFAULT_CONTEXT = 256_000`：模型没写窗口时的保守估值。
-- `AUTO_COMPACT_RATIO = 0.9`：留 10% 给压缩本身。
-- `ABSOLUTE_CAP = 150_000`：实测超过后 TTFT 从 2s 级飙到 10s 级。
-- `POST_COMPRESS_REFILL = 1.22`、`SAME_TURN_REFILL = 1.5`：回填到阈值的 1/1.22 或 1/1.5。
-
-### 分层预算实作 {#implementation}
-
-在 `my-agent-flow/backend/packages/harness/myagentflow/context/budget.py` 依次写入下方六个常量、`compact_threshold` 和 `layered_quotas`。仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_01_layered.py -q`，核对系统/工具/结果预算为 2000/3000/10000 时历史仍有正预算，且四项总和不超过压缩阈值。
-
-my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
-
-```python
-DEFAULT_CONTEXT = 256_000
-AUTO_COMPACT_RATIO = 0.9
-ABSOLUTE_CAP = 150_000
-SYSTEM_SHARE = 0.15
-TOOL_SCHEMA_SHARE = 0.15
-TOOL_RESULT_SHARE = 0.25
-
-def compact_threshold(context_length: int = DEFAULT_CONTEXT) -> int:
-    return min(int(context_length * AUTO_COMPACT_RATIO), ABSOLUTE_CAP)
-
-
-def layered_quotas(
-    context_length: int = DEFAULT_CONTEXT,
-    *,
-    system_tokens: int = 0,
-    tool_tokens: int = 0,
-    tool_result_tokens: int = 0,
-) -> dict[str, int]:
-    """把压缩阈值拆成四层配额。
-
-    system 与工具 schema 不按配额截断（截断安全声明比省 token 更危险），
-    配额只用于给历史和工具结果设上限；调用方应按 ``min(实际, 配额)`` 规划。
-    """
-    usable = compact_threshold(context_length)
-    system_quota = min(max(0, system_tokens), int(usable * SYSTEM_SHARE))
-    tool_quota = min(max(0, tool_tokens), int(usable * TOOL_SCHEMA_SHARE))
-    result_quota = min(max(0, tool_result_tokens), int(usable * TOOL_RESULT_SHARE))
-    history_quota = max(1, usable - system_quota - tool_quota - result_quota)
-    return {
-        "system": system_quota,
-        "tools": tool_quota,
-        "tool_results": result_quota,
-        "history": history_quota,
-    }
-```
-
-### 2.2 工具输出预算
-
-```mermaid
-flowchart TD
-    A[工具返回 raw] --> B[count_tool_tokens]
-    B --> C{超 max_tokens?}
-    C -- 否 --> D[原样返回]
-    C -- 是 --> E{字符数超落盘阈值?}
-    E -- 否 --> F[truncate_text_to_token_budget 中间截断]
-    E -- 是 --> G[maybe_persist 落盘]
-    G --> H[返回 persisted-output 信封]
-```
-
-注意顺序：先判断是否超 token 预算，再决定截断；落盘判断看字符数，避免每次大结果都做 token 计数。
-
-### 2.3 失败点
-
-- 空文本：`estimate_tokens("") == 0`；截断函数返回空串，不抛异常。
-- `max_tokens <= 0`：截断返回空串，调用方必须自己决定是否报错。
-- 预算小到放不下头尾：退化为固定头部 + 提示，不能返回空串。
-- 落盘目录不可写：`OSError` 时退回截断摘要，不阻断工具调用。
-- 重复落盘：文件名含内容哈希，同一内容重放命中同一文件，不互相覆盖。
-
-## 3. 代码创建
-
-| 顺序 | 文件 | 本章职责 | 关键符号 |
-|---|---|---|---|
-| 1 | `context/budget.py` | 估算、阈值、是否压缩、回填目标 | `estimate_tokens`、`compact_threshold`、`should_compact`、`refill_target` |
-| 2 | `context/tool_tokens.py` | 工具输出 token 计数与字符/ token 换算 | `count_tool_tokens` |
-| 3 | `tools/tool_output_truncation.py` | 中间截断、带原始计数的格式化头 | `truncate_text_to_token_budget`、`formatted_truncate_tool_output` |
-| 4 | `tools/large_result_store.py` | 超阈值落盘、信封、清理 | `maybe_persist`、`is_persisted_output_content` |
-| 5 | `context/short_term.py` | 每轮按预算选策略并在图上生效 | `ContextManager.prepare` |
-
-### 3.1 阈值与回填
+删除 `context/budget.py` 的空文件内容，写入阈值、压缩判断和分层配额。历史配额是剩余预算；系统与工具配额按实际输入封顶。
 
 my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 ```python
+import math
+
 DEFAULT_CONTEXT = 256_000
 AUTO_COMPACT_RATIO = 0.9
 ABSOLUTE_CAP = 150_000
 POST_COMPRESS_REFILL = 1.22
 SAME_TURN_REFILL = 1.5
+SYSTEM_SHARE = 0.15
+TOOL_SCHEMA_SHARE = 0.15
+TOOL_RESULT_SHARE = 0.25
+
+
+def estimate_tokens(text: str) -> int:
+    """粗估中英文本：CJK 字符按 1，其他字符按约 3 字符 1 token。"""
+    units = sum(1.0 if 0x3400 <= ord(ch) <= 0x9FFF else 1 / 3 for ch in text)
+    return math.ceil(units)
 
 
 def compact_threshold(context_length: int = DEFAULT_CONTEXT) -> int:
-    """压缩触发阈值：上下文比例与绝对上限取较小值。"""
-    by_ratio = int(context_length * AUTO_COMPACT_RATIO)
-    return min(by_ratio, ABSOLUTE_CAP)
+    return min(int(context_length * AUTO_COMPACT_RATIO), ABSOLUTE_CAP)
+
+
+def should_compact(input_tokens: int, context_length: int = DEFAULT_CONTEXT) -> bool:
+    return input_tokens >= compact_threshold(context_length)
 
 
 def refill_target(threshold: int, same_turn: bool = False) -> int:
-    """压缩后的回填目标：按同轮/跨轮比例把阈值换算成可用预算。"""
     ratio = SAME_TURN_REFILL if same_turn else POST_COMPRESS_REFILL
     return int(threshold / ratio)
+
+
+def layered_quotas(context_length: int = DEFAULT_CONTEXT, *, system_tokens: int = 0,
+                   tool_tokens: int = 0, tool_result_tokens: int = 0) -> dict[str, int]:
+    usable = compact_threshold(context_length)
+    system = min(max(0, system_tokens), int(usable * SYSTEM_SHARE))
+    tools = min(max(0, tool_tokens), int(usable * TOOL_SCHEMA_SHARE))
+    results = min(max(0, tool_result_tokens), int(usable * TOOL_RESULT_SHARE))
+    return {"system": system, "tools": tools, "tool_results": results,
+            "history": max(0, usable - system - tools - results)}
 ```
 
-这里最容易讲错的是“窗口 256K 就能用 256K”。绝对上限的存在说明：预算是延迟/成本约束，不是模型容量。
+## 3. 工具输出：截断或落盘
 
-### 3.2 中间截断
+先用同一个估算口径计数，再截断。字符预算小到放不下标记时，函数仍保证不超过 token 上限。
+
+my-agent-flow/backend/packages/harness/myagentflow/context/tool_tokens.py
+```python
+from myagentflow.context.budget import estimate_tokens
+
+
+def count_tool_tokens(text: str) -> int:
+    return estimate_tokens(text)
+```
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py
 ```python
+from myagentflow.context.tool_tokens import count_tool_tokens
+
+
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
-    """中间截断到 max_tokens：保留头尾，中间放省略标记。"""
     raw = str(text or "")
     if not raw or max_tokens <= 0:
         return ""
     if count_tool_tokens(raw) <= max_tokens:
         return raw
 
-    omitted = max(0, count_tool_tokens(raw) - max_tokens)
-    marker = f"... {omitted} tokens truncated ..."
-
-    lo, hi = 0, len(raw)
-    head_len = 0
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        head = raw[:mid]
-        tail = raw[len(raw) - mid:] if mid < len(raw) else ""
-        candidate = f"{head}\n\n{marker}\n\n{tail}" if tail else f"{head}\n\n{marker}"
+    marker = "… [middle omitted] …"
+    # 逐步缩短头尾；每次都用正式估算器检查结果，不依赖字符比例猜测。
+    keep = len(raw)
+    while keep >= 0:
+        head_len = (keep + 1) // 2
+        tail_len = keep // 2
+        head = raw[:head_len]
+        tail = raw[len(raw) - tail_len:] if tail_len else ""
+        candidate = f"{head}{marker}{tail}"
         if count_tool_tokens(candidate) <= max_tokens:
-            head_len = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    ...
+            return candidate
+        keep -= max(1, keep // 20)
+    # 极小预算可能连标记都放不下，返回可容纳的原文前缀。
+    prefix = ""
+    for char in raw:
+        if count_tool_tokens(prefix + char) > max_tokens:
+            break
+        prefix += char
+    return prefix
 ```
 
-用二分而不是按比例切：token 估算随字符单调增，二分能保证最终结果不超预算。
-
-### 3.3 落盘信封
+结果超过落盘阈值时，用内容哈希保存原文，并返回简短信封。目录由 `MYAF_DATA_DIR` 指定，默认写到当前目录下的 `.myagentflow/tool-results`。
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py
 ```python
-def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
-    n = len(content)
-    if n <= THRESHOLD_CHARS or is_persisted_output_content(content):
-        return content
+import hashlib
+import os
+from pathlib import Path
 
-    content_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:12]
-    filename = f"{tool_name}_{tool_call_id}_{content_hash}.txt"
-    filepath = store_dir / filename
+from myagentflow.context.tool_tokens import count_tool_tokens
+from myagentflow.tools.tool_output_truncation import truncate_text_to_token_budget
+
+THRESHOLD_CHARS = 10_000
+SUMMARY_MAX_TOKENS = 200
+
+
+def is_persisted_output_content(content: str) -> bool:
+    return content.lstrip().startswith("<persisted-output>")
+
+
+def _store_dir() -> Path:
+    root = Path(os.getenv("MYAF_DATA_DIR", ".myagentflow"))
+    return root / "tool-results"
+
+
+def _format_persisted_output_envelope(filepath: Path, content: str) -> str:
+    preview = truncate_text_to_token_budget(content, 40)
+    return ("<persisted-output>\n"
+            f"path: {filepath}\nchars: {len(content)}\n"
+            f"preview: {preview}\n"
+            "</persisted-output>")
+
+
+def maybe_persist(content: str, tool_name: str, tool_call_id: str,
+                  *, max_tokens: int = SUMMARY_MAX_TOKENS) -> str:
+    if len(content) <= THRESHOLD_CHARS or is_persisted_output_content(content):
+        return content
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
+    safe_tool = "".join(c if c.isalnum() or c in "-_." else "_" for c in tool_name)
+    path = _store_dir() / f"{safe_tool}_{tool_call_id}_{digest}.txt"
     try:
-        _prune_old_files(store_dir)
-        filepath.write_text(content, encoding="utf-8")
-        return _format_persisted_output_envelope(...)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text(content, encoding="utf-8")
+        return _format_persisted_output_envelope(path, content)
     except OSError:
-        return content[:SUMMARY_MAX_CHARS] + f"\n\n… [persist failed, total {n:,} chars]"
+        summary = truncate_text_to_token_budget(content, max_tokens)
+        return summary or f"[persist failed; {count_tool_tokens(content)} tokens omitted]"
 ```
 
-信封只给路径和摘要，不把大内容重新塞回上下文；模型需要细节时再读文件。
+## 4. 从空目录验证
 
-## 4. 测试
+把以下测试保存为 `backend/tests/context/test_ch02_01_budget.py`。它验证压缩阈值与配额、200 token 头尾截断，以及完整文件落盘和重复调用稳定性；测试只调用本章刚创建的模块。
 
-### 4.1 覆盖矩阵
+my-agent-flow/backend/tests/context/test_ch02_01_budget.py
+```python
+from myagentflow.context.budget import compact_threshold, layered_quotas, refill_target, should_compact
+from myagentflow.context.tool_tokens import count_tool_tokens
+from myagentflow.tools.large_result_store import maybe_persist
+from myagentflow.tools.tool_output_truncation import truncate_text_to_token_budget
 
-| 类型 | 用例 | 验证什么 |
-|---|---|---|
-| 阈值 | `test_cap_beats_ratio` | 大窗口被 150K 截住，小窗口按 90% 算 |
-| 回填 | `test_refill` | 回填目标小于阈值，同轮更保守 |
-| 截断 | `test_truncate_middle` | 头尾保留、含省略标记、token 不超预算 |
-| 落盘 | `test_persist_large` | 信封、路径、原文件内容、重复调用 |
-| 边界（建议补） | `truncate_text_to_token_budget("", 0)` | 空输入/零预算返回空串，不抛异常 |
-| 失败（建议补） | monkeypatch 写文件抛 `OSError` | 返回摘要，不阻断工具调用 |
 
-### 4.2 运行
+def test_context_threshold_and_quotas():
+    assert compact_threshold(256_000) == 150_000
+    assert compact_threshold(100_000) == 90_000
+    assert should_compact(90_000, 100_000)
+    assert refill_target(150_000) < 150_000
+    quotas = layered_quotas(20_000, system_tokens=2_000, tool_tokens=3_000,
+                            tool_result_tokens=10_000)
+    assert quotas == {"system": 2_000, "tools": 2_700,
+                      "tool_results": 4_500, "history": 8_800}
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+
+def test_truncation_keeps_head_tail_within_budget():
+    text = "HEAD " + ("x" * 4_000) + " TAIL"
+    result = truncate_text_to_token_budget(text, 200)
+    assert result.startswith("HEAD ") and result.endswith(" TAIL")
+    assert "middle omitted" in result
+    assert count_tool_tokens(result) <= 200
+
+
+def test_large_output_is_saved_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))
+    text = "tool-result-" * 2_000
+    first = maybe_persist(text, "search", "call-1")
+    second = maybe_persist(text, "search", "call-1")
+    assert first == second and first.startswith("<persisted-output>")
+    path_line = next(line for line in first.splitlines() if line.startswith("path: "))
+    assert open(path_line.removeprefix("path: "), encoding="utf-8").read() == text
+```
+
+从空练习目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_01_budget.py -q
 ```
 
-基线共 7 个用例。新增三项断言覆盖分层配额总量、旧工具结果裁剪和 `prepare` 的历史配额。
+预期 `3 passed`。本练习没有实现完整的对话压缩器，也不运行仿写仓库中依赖其他模块的历史测试；它验证本章的阈值、截断和落盘边界。
 
-## 5. 完整化
+## 5. 边界
 
-`context/budget.py` 的 `layered_quotas` 将阈值分给 system、工具 schema 和历史等组成部分。`ContextManager.prepare` 接收 `tool_tokens`，按历史配额选策略，并经 `prune_tool_results` 裁剪旧轮的工具结果，保留最近一组消息。对应的模型前装配在 `agents/lead_agent/graph.py`。
-
-逐步补完整结果引用回读、统一工具输出落盘与预算观测。成本用模型实际 usage 计算，预算估算用于决策与告警。
-
-## 6. 边界与验收
-
-先用覆盖矩阵中的中英文本和大工具结果跑基础用例，再用分层用例检查配额与最近一组消息。期望 7 项通过。失败时分别检查阈值、工具 schema 估算、历史预算以及落盘目录的写权限。落盘信封当前仅有组件用例。
+估算器只服务于本地预算决策，正式调用仍应记录供应商 usage。工具结果落盘目录需要受控访问；信封只包含文件路径和预览，不代表模型自动拥有读取该路径的权限。
 
 ### 下一章依赖
 
-02.2 的短期记忆策略要用本章的预算：全量/滑窗/摘要不是三种文风，而是三种“在预算内保留什么”的选择。
-
-
-## 审计补充：前缀缓存命中诊断 {#audit-cache-diagnostics}
-
-上游 `observability/cache_metrics.py::diagnose_cache_hit` 根据供应商 usage/cache token 诊断命中，`inspect_request_cache_risks` 检查请求缓存风险；`queries.py` 与 `summaries.py` 有调用点。输入是用量指标和请求特征，输出分类/风险说明；供应商未报告应是 unknown，不能记成零命中，冷启动写入也要与命中区分。仿写 `context/budget.py` 和 `observability/trace.py` 分别做预算与轨迹，没有相等的供应商缓存诊断。本轮未用真实供应商数据验证。详见[覆盖矩阵 02.1/09.6](../../重编排框架与覆盖矩阵.md)。
-
-源码锚点：[命中诊断](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/cache_metrics.py#L184)、[请求风险诊断](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/cache_metrics.py#L91)、[queries 调用点](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/observability/queries.py#L1373)。
+02.2 会在本章预算概念上比较全量、滑窗和摘要策略；本章代码不依赖下一章实现。

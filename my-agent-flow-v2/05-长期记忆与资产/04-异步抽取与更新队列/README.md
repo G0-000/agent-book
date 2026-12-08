@@ -68,7 +68,7 @@ item.due_at = now + self.debounce_seconds
 
 ### 本章实现：04-异步抽取与更新队列 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py` 创建或修改 `tick`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，确认单次 tick 处理 1 项、写入 1 项，待处理数归零。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py` 创建或修改 `tick`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，确认单次 tick 处理 1 项、写入 1 项，待处理数归零。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py

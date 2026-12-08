@@ -77,7 +77,7 @@ if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
 
 ### 本章实现：04-后台任务与输出快照 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py` 创建或修改 `read_output_snapshot`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q`，确认输出超过 8KB 只回尾部并标 truncated。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py` 创建或修改 `read_output_snapshot`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q`，确认输出超过 8KB 只回尾部并标 truncated。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py

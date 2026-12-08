@@ -61,7 +61,7 @@ for cand in live[1:]:
 
 ### 本章实现：03-巩固、冲突与治理 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py` 创建或修改 `_keep_prefer`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_02_consolidate.py -q`，确认同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py` 创建或修改 `_keep_prefer`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_02_consolidate.py -q`，确认同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
@@ -89,7 +89,18 @@ def _keep_prefer(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
 def _similarity(a, b) -> float:
-    # 词集合 Jaccard + 字符 bigram Jaccard 的加权
+    import re
+
+    def features(text: str) -> set[str]:
+        words = set(re.findall(r"[a-z0-9]+", text.lower()))
+        chars = [c for c in text if not c.isspace()]
+        bigrams = {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
+        return words | bigrams
+
+    left = features(str(a.get("content") or ""))
+    right = features(str(b.get("content") or ""))
+    union = left | right
+    return len(left & right) / len(union) if union else 0.0
 ```
 
 英文按词、中文按字符 bigram；纯词集合对中文几乎无效（没有空格分词），所以要加 bigram。

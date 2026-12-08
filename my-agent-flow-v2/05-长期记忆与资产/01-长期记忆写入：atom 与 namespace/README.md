@@ -62,10 +62,11 @@ if (conf < 0.55 and not pin and not subject_key
 ### 2.2 同主题替换
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
-```python
+```text
 if subject_key:
-    old = 找到同 namespace + subject_key 的活跃行
-    if old: update content/fields, revision = old.revision + 1
+    查询同 namespace + subject_key 且未软删的活跃行
+    找到时更新该行字段，并把 revision 加 1
+    没找到时插入新行
 ```
 
 不插第二行：两行互相矛盾的偏好同时存在，召回时只能靠「谁更新」猜，模型会随机选一条。
@@ -78,7 +79,7 @@ if subject_key:
 
 ### 本章实现：01-长期记忆写入：atom 与 namespace {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py` 创建或修改 `agent_ns`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_01_memory.py -q`，确认命名空间是「类型:归属」；解析非法时按 workspace 兜底。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py` 创建或修改 `agent_ns`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_01_memory.py -q`，确认命名空间是「类型:归属」；解析非法时按 workspace 兜底。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py
