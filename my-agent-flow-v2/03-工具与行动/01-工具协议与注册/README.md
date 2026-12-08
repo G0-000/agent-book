@@ -76,14 +76,10 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 ```python
-<<<<<<< HEAD
-# 文件职责：registry.py；本段实现“2.1 schema 生成”涉及的输入、输出和边界处理。
-=======
 # 文件：myagentflow/tools/registry.py
 # 作用：工具的「声明 + 注册 + 调用」三件事，全部集中在这一个类里。
 # 为什么要声明（ToolSpec）：模型只认识 JSON Schema，不认识 Python 函数；
 #   所以每个工具都要同时给出「给模型看的说明」和「真正执行用的函数」。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -144,13 +140,9 @@ touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/ha
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
 ```python
-<<<<<<< HEAD
-# 文件职责：echo.py；本段实现“2.3 调用”涉及的输入、输出和边界处理。
-=======
 # 文件：myagentflow/tools/builtins/echo.py
 # 作用：最小的内置工具——原样返回文本，用来验证「注册 → 模型调用 → 执行」整条链。
 # 真实工具（读文件、查库、调 HTTP）都放在这个 builtins 目录下，写法完全一样。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 def register_echo(registry: ToolRegistry) -> None:
@@ -171,12 +163,8 @@ def register_echo(registry: ToolRegistry) -> None:
 
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
-<<<<<<< HEAD
-# 测试目的：验证test_echo_schema_and_call对应的行为；边界断言与本节最小验收一致。
-=======
 # 文件：backend/tests/tools/test_ch03_01_registry_body.py
 # 验证点：schema 形状与必填项；重名/未注册两条失败路径；echo 能真正走通 01.5 的工具循环图。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import pytest
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.builtins.echo import register_echo

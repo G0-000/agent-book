@@ -365,11 +365,7 @@ def close(session_id: str, x_bridge_token: str | None = Header(default=None)) ->
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
-<<<<<<< HEAD
-# 文件职责：main.py；本段实现“2.2 HTTP 路由与最小应用”涉及的输入、输出和边界处理。
-=======
 # 挂到应用上：路由统一在 /api 前缀下，例如 POST /api/cua/sessions。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 

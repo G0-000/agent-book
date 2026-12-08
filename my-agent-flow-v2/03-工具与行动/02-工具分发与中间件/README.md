@@ -79,16 +79,12 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
-<<<<<<< HEAD
-# 文件职责：chain.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
-=======
 # 文件：myagentflow/agents/middlewares/chain.py
 # 作用：把若干中间件串成一条「洋葱式」调用链。
 # 顺序规则：外层先进、最后出。middlewares=[audit, approval] 时执行顺序为
 #   audit:in → approval:in → 真正的工具 → approval:out → audit:out
 # 实现手法：从列表尾部往前包，每次把当前 handler 塞给下一个中间件，
 #   所以列表第一个元素最终变成最外层。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from typing import Any, Callable, Iterable, Protocol
 
 class Middleware(Protocol):
@@ -213,13 +209,9 @@ class ToolExecutor:
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/audit.py
 ```python
-<<<<<<< HEAD
-# 文件职责：audit.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
-=======
 # 文件：myagentflow/agents/middlewares/audit.py
 # 作用：审计中间件——记录每次工具调用的名字、参数、耗时、成败。
 # 它是一层「旁路」：只观察、不改写，也不吞异常。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import json
 import logging
 import time
@@ -252,12 +244,8 @@ class AuditMiddleware:
 
 my-agent-flow/backend/tests/tools/test_ch03_02_chain_body.py
 ```python
-<<<<<<< HEAD
-# 测试目的：验证test_chain_enters_forward_and_exits_reverse对应的行为；边界断言与本节最小验收一致。
-=======
 # 文件：backend/tests/tools/test_ch03_02_chain_body.py
 # 验证点：中间件的进出顺序是「洋葱」；工具调用经 executor 后审计日志真的落了。
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import logging
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph

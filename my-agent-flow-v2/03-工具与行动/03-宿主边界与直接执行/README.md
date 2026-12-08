@@ -178,15 +178,11 @@ def verify_bridge_token(provided: str | None) -> bool:
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
-<<<<<<< HEAD
-# 文件职责：shell.py；本段实现“2.2 同步执行与文件工具”涉及的输入、输出和边界处理。
-=======
 # 文件：myagentflow/tools/builtins/shell.py（同步部分）
 # 作用：给模型一个能执行 shell 的工具，但把三件事管住：
 #   ① 工作目录被限制在 workspace 内（用 03.1 的 resolve + confine）
 #   ② 有超时，超时就杀进程并把已有输出带回来
 #   ③ 输出先截断再考虑落盘，绝不让几十万字符直接进上下文
->>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from __future__ import annotations
 
 import os
