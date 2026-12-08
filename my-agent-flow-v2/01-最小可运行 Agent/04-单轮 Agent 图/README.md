@@ -4,7 +4,7 @@
 
 **知识点**　节点处理状态，边决定下一步。条件边读取模型结果，就可以在「交付回答」和「执行工具」间切换。
 
-**动手观察**　看本章两个测试：无 checkpointer 时只验证单轮；带 `thread_id` 时第二轮模型收到前一轮消息。
+**动手观察**　看本章测试：无 checkpointer 时验证单轮；带 `thread_id` 时验证历史累积；最后观察工厂模型如何接上 Prompt 和图。
 
 
 ## 1. 功能与知识点
@@ -30,7 +30,7 @@
 | system 不落历史 | 拼在局部变量 `messages`，不回写状态 | 第二轮 messages 里没有 system 累积 |
 | 先建立最小闭环 | 本章先不做预算裁剪 | 上下文策略在 02.1 实现后再接入 |
 
-**最小验收**：`graph.invoke({"messages":[HumanMessage("你好")]})` 返回新 `AIMessage`；同 thread 再 invoke 一次，模型看到 4 条消息。
+**最小验收**：单轮调用返回新 `AIMessage`；同 thread 第二轮模型输入有 3 条（首轮 user、首轮 assistant、第二轮 user），图状态返回 4 条（再加第二轮 assistant）。随后用工厂创建的离线模型接入 Prompt 和图，验证完整调用链。
 
 ## 2. 最小调用链
 
@@ -45,7 +45,7 @@ flowchart TD
 
 ### 2.1 节点函数 {#implementation}
 
-01.3 已在本章顺序练习中创建 `build_graph` 和 LangGraph 依赖。这里用同一文件验证无状态单轮与带 `thread_id` 的历史累积，不要另建工程。
+01.3 已安装 `langchain-core`、`langgraph` 并创建 Prompt。接续同一练习目录，在同一个 `graph.py` 中实现本章图；工厂返回的离线模型必须使用 LangChain 的 `AIMessage`，才能被 `MessagesState` 正确合并。
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
@@ -132,6 +132,36 @@ def test_same_thread_restores_dialogue_history():
     assert len(model.calls[1]) == 3
     assert [message.content for message in model.calls[1]] == ["一", "echo: 一", "二"]
     assert len(result["messages"]) == 4
+
+
+def test_factory_prompt_and_graph_work_together_offline():
+    from langchain_core.messages import SystemMessage
+
+    from myagentflow.agents.lead_agent.prompt import build_system_prompt
+    from myagentflow.config.app_config import AppConfig
+    from myagentflow.config.model_config import ModelConfig
+    from myagentflow.models.factory import create_chat_model
+
+    config = AppConfig(
+        models=[ModelConfig(name="offline", model="offline", vendor="stub")],
+        primary_model="offline",
+    )
+    model = create_chat_model(config=config)
+    seen = []
+    original_invoke = model.invoke
+
+    def record(messages):
+        seen.append(list(messages))
+        return original_invoke(messages)
+
+    model.invoke = record
+    prompt = build_system_prompt()
+    graph = build_graph(model, system_prompt=prompt)
+    result = graph.invoke({"messages": [HumanMessage(content="你好")]})
+
+    assert isinstance(seen[0][0], SystemMessage)
+    assert "先给结论" in seen[0][0].content
+    assert result["messages"][-1].content == "echo: 你好"
 ```
 
 从与 01.1 相同的练习根目录运行；依赖已由 01.3 安装：
@@ -140,7 +170,7 @@ def test_same_thread_restores_dialogue_history():
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
-预期 `2 passed`。
+预期 `3 passed`。第三个用例从 01.1 的 `create_chat_model` 创建离线模型，经 01.3 的 `build_system_prompt` 注入 01.4 的图，再收到 `AIMessage` 回答；整个链路不访问网络。
 
 ## 3. 代码创建
 
@@ -149,7 +179,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 | 1 | `agents/lead_agent/graph.py` | 建图与模型节点 | `build_graph`、`call_model` |
 | 2 | `runtime/streaming.py` | 把图事件转 SSE | `stream_graph` |
 | 3 | `app/gateway/routers/chat.py` | 装配 checkpointer/system/context | `build_graph(...)` 调用处 |
-| 4 | `backend/tests/agents/test_ch01_04_graph_minimal.py` | 单轮与同线程历史 | `test_single_turn_without_checkpoint`、`test_same_thread_restores_dialogue_history` |
+| 4 | `backend/tests/agents/test_ch01_04_graph_minimal.py` | 单轮、同线程历史及工厂到图接线 | `test_single_turn_without_checkpoint`、`test_same_thread_restores_dialogue_history`、`test_factory_prompt_and_graph_work_together_offline` |
 
 ### 3.1 为什么用 `MessagesState` 而不是自定义状态
 
@@ -175,7 +205,8 @@ EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审�
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 正常 | `test_single_turn_without_checkpoint` | 一轮 invoke 输入输出契约 |
-| 接线 | `test_same_thread_restores_dialogue_history` | 同 thread 第二轮带上前一轮，共 4 条 |
+| 接线 | `test_same_thread_restores_dialogue_history` | 模型输入 3 条历史消息，图状态含 4 条消息 |
+| 工厂到图 | `test_factory_prompt_and_graph_work_together_offline` | 工厂模型接受 system/user 消息并返回可合并的 `AIMessage` |
 
 ### 4.2 运行
 
@@ -209,13 +240,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 ### 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从 01.1 建立的练习根目录运行；`PYTHONPATH` 和测试路径均相对于该目录：
 
 ```bash
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
-预期：`2 passed`。失败时先查：`checkpointer` 是否传了同一个实例、`thread_id` 是否一致、模型替身是否实现 `invoke`。
+预期：`3 passed`。失败时先查：`checkpointer` 是否传了同一个实例、`thread_id` 是否一致、模型替身是否实现 `invoke` 并返回 `AIMessage`。
 
 ### 下一章依赖
 

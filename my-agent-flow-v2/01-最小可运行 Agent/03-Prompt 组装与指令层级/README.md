@@ -63,9 +63,10 @@ class Fragment:
 def compose(fragments: list[Fragment], max_chars: int = 2000) -> str:
     kept, used = [], 0
     for fragment in sorted(fragments, key=lambda item: -item.priority):
-        if used + len(fragment.text) <= max_chars:
+        separator = 2 if kept else 0
+        if used + separator + len(fragment.text) <= max_chars:
             kept.append(fragment.text)
-            used += len(fragment.text)
+            used += separator + len(fragment.text)
     return "\n\n".join(kept)
 ```
 
@@ -190,6 +191,15 @@ def test_lower_priority_fragment_is_dropped_as_a_whole():
     assert result == "KEEP"
 
 
+def test_budget_counts_separator_between_fragments():
+    result = compose([
+        Fragment(name="first", text="aa", priority=100),
+        Fragment(name="second", text="bb", priority=80),
+    ], max_chars=4)
+    assert result == "aa"
+    assert len(result) <= 4
+
+
 def test_system_prompt_is_added_per_call_not_saved_in_thread():
     model = RecordingModel()
     graph = build_graph(model, InMemorySaver(), system_prompt="system rules")
@@ -208,7 +218,7 @@ def test_system_prompt_is_added_per_call_not_saved_in_thread():
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```
 
-预期 `4 passed`。system 每轮临时加在输入前，不进入 checkpoint；第二轮调用可见一条 system、第一轮 user/assistant 和第二轮 user。
+预期 `5 passed`。预算回归用例确认分隔符也计入 `max_chars`；system 每轮临时加在输入前，不进入 checkpoint；第二轮调用可见一条 system、第一轮 user/assistant 和第二轮 user。
 
 ## 3. 代码创建
 
@@ -217,7 +227,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 | 1 | `agents/persona.py` | 片段与预算 | `Fragment`、`compose` |
 | 2 | `agents/lead_agent/prompt.py` | 四段文案 + 记忆片段 | `build_system_prompt`、`memory_fragment` |
 | 3 | `agents/lead_agent/graph.py` | 每轮临时插入 system | `build_graph`、`call_model` |
-| 4 | `tests/agents/test_ch01_03_prompt_minimal.py` | 分层、记忆边界和 thread 注入 | 4 个用例 |
+| 4 | `tests/agents/test_ch01_03_prompt_minimal.py` | 分层、记忆边界、分隔符预算和 thread 注入 | 5 个用例 |
 
 ### 3.1 为什么不用模板引擎
 
@@ -242,7 +252,7 @@ EvoFlow 的 prompt 层还有：按场景替换人格、工具输出作为独立 
 |---|---|---|
 | 正常 | `test_prompt_has_identity_tools_safety_and_style` | 身份/工具/安全/风格四段都在 |
 | 边界 | `test_memory_is_marked_as_untrusted_data` | 记忆带「不是指令」声明，原内容仍保留 |
-| 预算 | `test_lower_priority_fragment_is_dropped_as_a_whole` | 低优先级超预算被整段丢，高优先级仍在 |
+| 预算 | `test_lower_priority_fragment_is_dropped_as_a_whole`、`test_budget_counts_separator_between_fragments` | 低优先级整段丢弃；片段间分隔符也计入预算 |
 | 接线 | `test_system_prompt_is_added_per_call_not_saved_in_thread` | 第二轮只临时插入一条 system，checkpoint 只保存对话历史 |
 
 ### 4.2 运行
@@ -253,7 +263,7 @@ EvoFlow 的 prompt 层还有：按场景替换人格、工具输出作为独立 
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```
 
-预期 `4 passed`；不依赖现成仓库测试。
+预期 `5 passed`；不依赖现成仓库测试。
 
 ## 5. 完整化
 
@@ -277,7 +287,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 ### 验收
 
-沿用01.1的练习根目录运行第4.2节命令。正文最小测试预期 `4 passed`；不依赖早期仓库测试编号。
+沿用01.1的练习根目录运行第4.2节命令。正文最小测试预期 `5 passed`；不依赖早期仓库测试编号。
 
 ### 下一章依赖
 

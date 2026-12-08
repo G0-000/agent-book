@@ -2,7 +2,7 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 模型请求和 Provider](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/04_api_basics.md)
 
-**知识点**　应用固定消息与回复契约，把供应商差异放进模型适配器。离线替身让配置和路由可以不连网络地验证。
+**知识点**　模型接收 LangChain 消息列表并返回 `AIMessage`，供应商差异放进模型适配器。离线替身让配置和路由可以不连网络地验证。
 
 ## 1. 功能与知识点
 
@@ -22,7 +22,7 @@
 | 配置缺失 | `NoChatModelConfiguredError`，不把 `None` 传给 Agent |
 | 工厂隔离供应商差异 | `stub` 离线回显，未知 vendor 抛错 |
 
-**本章验收**：从空目录创建下方文件，运行整份测试文件，预期 `9 passed`。这九项检查与本章实现对应；不会调用现成仿写项目的测试。
+**本章验收**：从空目录创建下方文件，运行整份测试文件，预期 `9 passed`。测试覆盖配置解析、模型选择和离线工厂返回的消息类型；图接线在 01.4 用同一个练习工程验证。
 
 ## 2. 最小调用链
 
@@ -54,7 +54,7 @@ flowchart TD
 mkdir -p backend/packages/harness/myagentflow/config backend/packages/harness/myagentflow/models/providers backend/tests/config
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/config/__init__.py backend/packages/harness/myagentflow/models/__init__.py backend/packages/harness/myagentflow/models/providers/__init__.py
 uv init --bare
-uv add pyyaml pytest
+uv add pyyaml pytest langchain-core
 ```
 
 先定义模型条目。`base_url` 的空白值会归一为 `None`。
@@ -239,23 +239,21 @@ def resolve_run_model(*, cfg: Mapping[str, Any] | None = None,
 
 my-agent-flow/backend/packages/harness/myagentflow/models/providers/stub.py
 ```python
-from dataclasses import dataclass
 from typing import Any
 
-@dataclass
-class StubMessage:
-    content: str
+from langchain_core.messages import AIMessage
+
 
 class StubChatModel:
     def __init__(self, *, prefix: str = "echo: ", fixed_output: str | None = None):
         self.prefix = prefix
         self.fixed_output = fixed_output
 
-    def invoke(self, messages: list[Any]) -> StubMessage:
+    def invoke(self, messages: list[Any]) -> AIMessage:
         if self.fixed_output is not None:
-            return StubMessage(self.fixed_output)
+            return AIMessage(content=self.fixed_output)
         last = getattr(messages[-1], "content", messages[-1]) if messages else ""
-        return StubMessage(f"{self.prefix}{last}")
+        return AIMessage(content=f"{self.prefix}{last}")
 
     def bind_tools(self, tools: list[Any]) -> "StubChatModel":
         return self
@@ -366,9 +364,13 @@ def test_providers_layout_is_flattened():
     assert rows[0]["base_url"] == "https://api.openai.com/v1"
 
 
-def test_stub_vendor():
+def test_stub_vendor_returns_langchain_ai_message():
+    from langchain_core.messages import AIMessage
+
     cfg = AppConfig(models=[ModelConfig(name="offline", model="offline", vendor="stub")], primary_model="offline")
-    assert create_chat_model(config=cfg).invoke(["你好"]).content == "echo: 你好"
+    reply = create_chat_model(config=cfg).invoke(["你好"])
+    assert isinstance(reply, AIMessage)
+    assert reply.content == "echo: 你好"
 
 
 def test_stub_vendor_bad_use():

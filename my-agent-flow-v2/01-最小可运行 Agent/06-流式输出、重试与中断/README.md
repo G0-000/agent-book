@@ -11,7 +11,7 @@
 
 ### 功能
 
-一轮聊天对用户表现为「先出字、可中断、有终态」：
+目标体验是一轮聊天「先出字、可中断、有终态」。本章空目录练习目前只实现事件对象和 SSE 序列化；下列其他行为是接入设计，尚未由本章代码实现：
 
 1. **流式**：`graph.astream_events(version="v2")` → `on_chat_model_stream` 转 `token` 事件，`on_tool_end` 转 `tool` 事件。
 2. **收敛**：成功发 `done`，异常发 `error`，取消发 `cancelled`；每个事件带递增 `seq`。
@@ -27,10 +27,10 @@
 | 事件类型固定 | token/tool/done/error/cancelled | 网关按流阶段调用 `EventStream.emit` |
 | 取消是信号不是强杀 | `cancel()` 只 set 标志，收尾由执行方做 | 集成设计；本节不含可运行实现 |
 | 取消检查在事件边界 | 每处理一个 raw 事件前查一次 | 集成设计；本节不含可运行实现 |
-| 取消过的 run 不许报成功 | `finish(status="finished")` 自动改 `cancelled` | `lifecycle.finish` |
+| 取消过的 run 不许报成功 | `finish(status="finished")` 应自动改 `cancelled` | 设计要求，练习未实现 |
 | 客户端断开也要终态 | 生成器 `finally` 里 `finish(cancelled)` | `chat.py` 的 `gen()` |
 
-**最小验收**：假模型逐字输出，SSE 里能拼回完整文本，末帧 `done`；调用 cancel 后出现 `cancelled` 且 run 终态不是 finished。
+**本章验收**：事件序号递增，SSE 的 `id` 与 JSON `seq` 一致。假模型流、取消和 run 终态不在当前练习中实现或验收。
 
 ## 2. 最小调用链
 
@@ -161,7 +161,7 @@ except Exception as exc:
 
 ### 3.3 上游对照
 
-EvoFlow 的流层还有：断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、逐 token 重试、心跳帧。本章只做「单次连接 + 取消 + 终态」，续传与心跳未实现。
+当前练习只做事件对象与 SSE 序列化。断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、模型流、取消和心跳均未实现。
 
 ## 4. 本章实现边界
 
@@ -176,7 +176,7 @@ EvoFlow 的流层还有：断线重连（`Last-Event-ID` 续传）、事件缓�
 5. **取消即时性**：现在下一个事件才生效；工具执行中要能中断，需要工具层配合（03.4）。
 6. **错误分级**：`error` 事件只有 message，前端无法区分「模型失败」「落库失败」「工具失败」。
 
-每项都要有独立测试；当前只完成单次流 + 取消。
+每项都要有独立测试；当前只完成事件格式与序号测试。
 
 ## 6. 边界与验收
 

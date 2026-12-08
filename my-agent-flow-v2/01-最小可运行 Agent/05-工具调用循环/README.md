@@ -267,8 +267,6 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 ## 审计补充：历史工具回执配对 {#audit-receipt-pairs}
 
-上游 `my-agent-flow/backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py::sanitize_tool_call_pairs(messages)` 在模型调用前检查历史 tool-call 与 ToolMessage ID，返回修正后的消息列表或 `None`（无需改动），用于处理孤立调用、缺少回执或错位回执。仿写 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py::call_tools` 只在正常执行时保留原 ID；消息表回填不含工具消息，故没有等价的历史修复中间件。用 call-a、call-b 两条请求和缺失/错位回执观察清理前后模型输入。本轮只读核实符号，未运行此分支。详见[覆盖矩阵 01.5/04.2](../../重编排框架与覆盖矩阵.md)。
-
-源码锚点：[sanitize_tool_call_pairs](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/dangling_tool_call_middleware.py#L54)。
+当前工具循环会保留本轮 `tool_call_id`，但不会修复从历史载入的孤立或错位回执。该历史清理步骤和对应验证见[04.2 恢复前的工具回执配对](../../04-运行状态与持久化/02-Checkpoint 与恢复/README.md#audit-receipt-pairs)。
 
 跨章阅读：[ 04.2 恢复前的工具回执配对 ](../../04-运行状态与持久化/02-Checkpoint 与恢复/README.md#audit-receipt-pairs)。

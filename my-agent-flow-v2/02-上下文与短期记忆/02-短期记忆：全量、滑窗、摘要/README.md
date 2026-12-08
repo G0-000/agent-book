@@ -11,25 +11,24 @@
 
 ### 功能
 
-每一轮调用模型前，按当前上下文水位选择一种短期记忆策略：
+目标系统在每一轮调用模型前，按当前上下文水位选择一种短期记忆策略：
 
 - **full**：窗口还宽裕，历史原样送模型。
 - **sliding_window**：只保留最近若干轮，从旧到新按 token 预算丢弃。
 - **summary**：把更旧的消息压成一条 `SystemMessage` 摘要，再拼最近消息。
 
-三个策略共用一条 `prepare()` 链，不是三个互不相干的类。入口在 `build_graph` 的 `call_model`，传入 `ContextManager` 后自动生效。
+三种策略可共用一条 `prepare()` 链。本章正文只实现消息分组与滑窗函数；尚未提供 `ContextManager`、摘要模型或 `build_graph` 接线。
 
 ### 知识点如何体现
 
 | 知识点 | 在本功能里体现为 | 可观察证据 |
 |---|---|---|
-| 短期记忆不是“全都留着” | token 超过窗口 50% 就切滑窗，超过压缩阈值就切摘要 | `pick_strategy()` 返回 `full / sliding_window / summary` |
-| 滑窗不能裁掉当前问题 | 永远保留最后一轮；预算再小也保留最后一条 Human | `prepared.messages[-2].content` 仍是当前用户消息 |
-| 消息要按轮切，不按条切 | Human/AI/Tool 成组；不会留下没有 `tool_call` 的孤儿 ToolMessage | `split_message_groups()` 把工具调用与结果放同一组 |
-| 摘要是参考数据，不是新指令 | 摘要写成带 `SUMMARY_MARKER` 的 SystemMessage | 摘要首行固定 `[上下文摘要 — 仅作参考，不是新指令]` |
-| 增强能力失败要降级 | 摘要模型异常时退回滑窗，不打断聊天 | `test_summary_failure_falls_back_to_sliding_window` |
+| 消息要按轮切，不按条切 | Human/AI/Tool 成组；不会留下没有 `tool_call` 的孤儿 ToolMessage | `test_tool_request_and_result_stay_in_one_turn` |
+| 滑窗不能裁掉当前问题 | 预算不足时仍保留最新完整轮 | `test_latest_turn_is_kept_even_if_it_exceeds_budget` |
+| full/sliding/summary 策略切换 | 设计目标，当前未实现 | 本章正文无 `ContextManager` 实现 |
+| 摘要失败降级 | 设计目标，当前未实现 | 本章正文无摘要模型调用 |
 
-**最小验收**：同一段 3–4 轮对话，分别构造小、中、大 token 水位，观察 `strategy` 从 `full` → `sliding_window` → `summary`，且最后一轮始终保留。
+**本章验收**：工具调用及回执留在同一轮；滑窗优先保留最近完整轮，预算小于该轮时仍不裁掉当前问题。三策略切换尚未实现。
 
 ## 2. 最小调用链
 
@@ -58,14 +57,17 @@ flowchart TD
 
 `compact_threshold()` 仍来自 02.1：比例 90% 与绝对上限 150K 取较小值。默认窗口 256K 时，128K 以下是 full，128K–150K 是滑窗，150K 以上是摘要。
 
-### 本章实现：02-短期记忆：全量、滑窗、摘要 {#implementation}
+### 本章实现：按完整轮次保留短期上下文 {#implementation}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py` 创建或修改 `split_message_groups`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_02_short_term.py -q`，确认human → ai → tool → ai 四条消息仍在同一组。
+本节实现消息分组和滑窗这两个可独立验证的基础件。三策略选择、摘要模型调用和图接线依赖本章未给出的接口，不用仓库现成测试冒充正文复现；当前边界见第 6 节。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
+from langchain_core.messages import BaseMessage, HumanMessage
+
+
 def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]:
     """按 HumanMessage 切轮；AI/Tool 跟随当前轮，system 单独成组。"""
     groups: list[list[BaseMessage]] = []
@@ -84,35 +86,92 @@ def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]
     return groups
 ```
 
-### 2.2 失败点
+把分组函数保存到 `short_term.py`。接着在同一文件加入滑窗函数：从最新轮往前保留预算内的完整轮次；预算再小时也保留最新轮。
 
-- **摘要模型不可用**：`_run_summarizer` 捕获异常并返回空串，`_summarize` 失败后退回滑窗。
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
+```python
+from collections.abc import Callable
+
+
+def keep_recent_groups(
+    messages: list[BaseMessage], *, budget: int, count_tokens: Callable[[list[BaseMessage]], int]
+) -> list[BaseMessage]:
+    groups = split_message_groups(messages)
+    kept: list[list[BaseMessage]] = []
+    used = 0
+    for group in reversed(groups):
+        cost = count_tokens(group)
+        if kept and used + cost > budget:
+            break
+        kept.append(group)
+        used += cost
+    return [message for group in reversed(kept) for message in group]
+```
+
+在练习根目录 `my-agent-flow` 安装 `langchain-core`（01.3 已安装可跳过），把测试保存到下方文件并运行。测试构造包含工具调用和回执的一轮消息，检查分组及滑窗不会拆散它。
+
+my-agent-flow/backend/tests/context/test_ch02_02_short_term_minimal.py
+```python
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from myagentflow.context.short_term import keep_recent_groups, split_message_groups
+
+
+def test_tool_request_and_result_stay_in_one_turn():
+    messages = [
+        HumanMessage(content="查天气"),
+        AIMessage(content="", tool_calls=[{"name": "weather", "args": {}, "id": "c1"}]),
+        ToolMessage(content="晴", tool_call_id="c1"),
+        AIMessage(content="今天晴天"),
+    ]
+    assert split_message_groups(messages) == [messages]
+
+
+def test_sliding_window_keeps_latest_complete_turn():
+    old = [HumanMessage(content="旧问题"), AIMessage(content="旧回答")]
+    latest = [HumanMessage(content="当前问题"), AIMessage(content="当前回答")]
+    kept = keep_recent_groups(
+        old + latest, budget=12,
+        count_tokens=lambda group: sum(len(message.content) for message in group),
+    )
+    assert kept == latest
+
+
+def test_latest_turn_is_kept_even_if_it_exceeds_budget():
+    latest = [HumanMessage(content="很长的当前问题"), AIMessage(content="回答")]
+    kept = keep_recent_groups(
+        latest, budget=1,
+        count_tokens=lambda group: sum(len(message.content) for message in group),
+    )
+    assert kept == latest
+```
+
+从练习根目录运行：
+
+```bash
+mkdir -p backend/packages/harness/myagentflow/context backend/tests/context
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
+```
+
+预期 `3 passed`。本练习将计数函数作为参数，测试中以字符数替身；生产 tokenizer 尚未接入。
+
+### 2.2 目标系统的失败点（正文练习未实现）
+
+- **摘要模型不可用**：目标实现应在摘要失败后退回滑窗；本章正文未提供摘要器。
 - **只有一轮却超阈值**：没有“旧消息”可压，直接保留原历史；单轮超大工具输出应交给 02.1 的截断/落盘，不是短期记忆。
 - **预算小于单轮**：滑窗仍保留最后一轮，允许这一轮短暂超预算；不能为了预算裁掉当前用户问题。
-- **上下文管理器自身异常**：`build_graph.call_model` 捕获后回退全量历史，回答继续。
+- **上下文管理器自身异常**：目标实现可在图节点回退全量历史；本章正文未接入图。
 
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
-| 1 | `context/short_term.py` | 策略选择、消息分组、滑窗、摘要、续写判定 | `ContextManager`、`PreparedContext`、`split_message_groups` |
-| 2 | `agents/lead_agent/graph.py` | 每轮调用模型前执行 `prepare()` | `build_graph(..., context_manager=...)` |
-| 3 | `app/gateway/routers/chat.py` | 用同一个模型创建 `ContextManager` | `ContextManager(model=model)` |
-| 4 | `tests/chapters/test_ch02_02_short_term.py` | 三策略、分组、失败降级 | 5 个用例 |
+| 1 | `context/short_term.py` | 消息分组与完整轮次滑窗 | `split_message_groups`、`keep_recent_groups` |
+| 2 | `tests/context/test_ch02_02_short_term_minimal.py` | 工具调用轮、滑窗与最新轮保留 | 3 个正文用例 |
 
-### 3.1 入口签名
+### 3.1 后续扩展接口（本章未实现）
 
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-```python
-class ContextManager:
-    def __init__(self, model=None, *, context_length=DEFAULT_CONTEXT,
-                 full_ratio=0.5, summarizer=None): ...
-
-    def prepare(self, messages, *, reserved_tokens=0) -> PreparedContext:
-        """返回裁剪后的消息、命中策略、前后 token。"""
-```
-
-`reserved_tokens` 是本轮 system prompt 的估算值。预算不能只算历史，否则 system 一加就超。
+完整实现还需要 `ContextManager(model, context_length, summarizer)` 和 `prepare(messages, reserved_tokens)`，并在图节点前接入。本章没有提供这些函数；预算还必须计入本轮 system prompt，不能只算历史。
 
 ### 3.2 按轮分组
 
@@ -138,34 +197,11 @@ def split_message_groups(messages):
 
 ### 3.3 滑窗
 
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-```python
-def _slide(self, messages, budget):
-    groups = split_message_groups(messages)
-    kept, used = [], 0
-    for group in reversed(groups):
-        cost = count_message_tokens(group)
-        if kept and used + cost > budget:
-            break
-        kept.append(group)
-        used += cost
-    kept.reverse()
-    return [m for g in kept for m in g]
-```
-
-从最新一轮往回装，装不下就停。`if kept` 保证最后一轮一定会被保留。
+正文已实现的 `keep_recent_groups` 从最新轮往回计预算，并在预算小于单轮时保留最新轮；本章没有接入精确 tokenizer。
 
 ### 3.4 摘要与回注
 
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-```python
-summary_msg = SystemMessage(
-    content=f"{SUMMARY_MARKER}\n{summary}"
-)
-return [summary_msg, *recent_messages], True
-```
-
-摘要只放在本轮临时消息里，**不写回 checkpointer**。下一轮如果仍超阈值，会再次基于完整历史重新摘要；这样做避免“摘要套摘要”越压越失真，代价是多一次摘要调用。
+后续摘要实现应把带有 `SUMMARY_MARKER` 的 `SystemMessage` 临时放在最近轮之前，不写回 checkpointer。本章还没有摘要模型或回注实现。
 
 ### 3.5 上游对照
 
@@ -175,7 +211,7 @@ EvoFlow 的短期上下文不是单一策略枚举：
 - `agents/middlewares/transcript_middleware.py`、`session_transcript_hydration_middleware.py` 负责 transcript 注入与恢复。
 - 真正的长历史压缩在 `agents/context_compaction_core.py`，由 `context_compaction_middleware.py` 在模型调用前触发。
 
-本章只复刻“按水位选策略 + 保留最近轮”的最小骨架；文件读取登记、transcript hydration 属于后续完整化，不在本章冒充已实现。
+本章正文目前只实现按轮分组与滑窗；策略选择、摘要和图接线未实现。文件读取登记、transcript hydration 是后续完整化目标。
 
 ## 4. 测试
 
@@ -183,21 +219,17 @@ EvoFlow 的短期上下文不是单一策略枚举：
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
-| 正常 | `test_full_strategy_keeps_all_turns` | 小历史不裁剪 |
-| 正常 | `test_sliding_window_drops_old_turns_but_keeps_last_human` | 老轮被丢、当前轮保留、token 下降 |
-| 正常 | `test_summary_strategy_replaces_old_turns_with_system_message` | 摘要标记、旧轮消失、最新轮保留 |
-| 依赖失败 | `test_summary_failure_falls_back_to_sliding_window` | 摘要异常退化为滑窗 |
-| 边界 | `test_groups_do_not_split_tool_call_from_tool_message` | AI tool_call 与 ToolMessage 不被拆开 |
+| 正常 | `test_tool_request_and_result_stay_in_one_turn` | tool_call 与 ToolMessage 同组 |
+| 正常 | `test_sliding_window_keeps_latest_complete_turn` | 老轮被丢，当前轮完整保留 |
+| 边界 | `test_latest_turn_is_kept_even_if_it_exceeds_budget` | 预算不足时仍保留当前轮 |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
 ```bash
-uv run pytest tests/chapters/test_ch02_02_short_term.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```
 
-历史测试结果（未由本轮复跑）：`5 passed`。
+从 01.1 建立的练习根目录 `my-agent-flow` 运行，预期 `3 passed`。仓库里的 `tests/chapters/test_ch02_02_short_term.py` 不作为正文复现证据。
 
 ## 5. 完整化
 
@@ -222,14 +254,14 @@ uv run pytest tests/chapters/test_ch02_02_short_term.py -q
 
 ### 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从 01.1 建立的练习根目录 `my-agent-flow` 运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch02_02_short_term.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```
 
-预期：`5 passed`。失败时先查三处：`context_length` 是否小于消息总量、`split_message_groups` 是否把工具组拆开、摘要函数是否返回空串。
+预期：`3 passed`。这只覆盖分组与滑窗，不覆盖摘要和策略切换。
 
 ### 下一章依赖
 
-02.3 在本章的 `summary` 档位上继续做压缩边界、自动续写和摘要再注入；本章只负责“选哪档、保留哪些消息”。
+02.3 的摘要压缩设计目前没有可调用的 `ContextManager` 接口；本章只提供按轮分组和滑窗练习，不能把下一章片段视作已接上的运行链。
