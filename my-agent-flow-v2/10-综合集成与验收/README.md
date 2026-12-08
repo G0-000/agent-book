@@ -1,18 +1,10 @@
 # 第 10 篇　综合集成与验收
 
-[上一篇](../09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)
+[上一篇](../09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86/README.md) · [学习路线](../README.md#学习路线)
 
 学习阶段为「接成产品」。以固定的发布时间运行同一个助手，用用户偏好生成带出处的摘要，保存结果并从断点回读。
 
 **本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
-
-## 读 EvoFlow 源码
-
-- **用户任务全链路**。[`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/langgraph_proxy.py) → [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021) → [`h:eval/scenarios/cross_module_saga.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/scenarios/cross_module_saga.py)
-- **复刻对照与差异台账**。[`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/contribute/repo-map.md) → [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md) → [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
-- **发布、回归与运维**。[`RELEASE.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/RELEASE.md) → [`.github/workflows`](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/.github/workflows) → [EvoFlow 实现说明](https://github.com/EvovexAI/EvoFlow/tree/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packaging)
-
-按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 
@@ -24,7 +16,7 @@
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
 ```
 
-这个实验验证教学闭环的五种路径。完整 EvoFlow 产品的真实服务、故障补偿、桌面构建与渠道投递留给原仓实践。
+这个实验验证教学闭环的五种路径；真实服务、故障补偿、桌面构建与渠道投递不在本课程的本地验收范围内。
 
 ## 章节
 

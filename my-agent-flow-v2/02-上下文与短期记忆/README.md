@@ -1,18 +1,10 @@
 # 第 02 篇　上下文与短期记忆
 
-[上一篇](../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md)
+[上一篇](../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md)
 
 学习阶段为「逐个加功能」。长对话里优先保留系统规则、本轮问题和最近完整一轮。
 
 **本篇从哪里开始：** 打开 [02.1 Context Window 与预算](01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
-
-## 读 EvoFlow 源码
-
-- **Context Window 与预算**。[`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/model_request_token_estimate.py) → [`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/capability_token_estimate.py) → [`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/tool_tokens.py)
-- **短期记忆：全量、滑窗、摘要**。[`h:context/working_memory.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/working_memory.py) → [`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L77) → [`h:config/working_memory_config.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/working_memory_config.py)
-- **压缩、自动续写与再注入**。[`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/compaction_trigger.py) → [`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/context_compaction_core.py) → [`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)
-
-按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 

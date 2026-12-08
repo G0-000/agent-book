@@ -55,23 +55,7 @@ system prompt 不写成一整段字符串，而是四个片段按优先级拼装
 
 **最小验收**：不传记忆时四段齐全；传记忆时出现「只是参考数据」；低优先级片段超预算被丢而高优先级仍在。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:agents/lead_agent/prompt.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/prompt.py) → [`h:agents/lead_agent/dynamic_prompt_run.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/dynamic_prompt_run.py) → [`h:agents/middlewares/dynamic_system_prompt_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/dynamic_system_prompt_middleware.py)
-
-先修知识与实验：[agent_learning · Prompt 与上下文来源](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_llm/02_prompt_engineering.md) · [篇级代码](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的 prompt 层还有：按场景替换人格、工具输出作为独立 `tool` 数据段、用户消息与 system 冲突的回归测试。本章只做「四段 + 记忆段 + 预算」，工具输出数据段在 03.2 的审计链上补。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -86,7 +70,7 @@ flowchart TD
     I --> J[model.invoke]
 ```
 
-### 3.1 拼装
+### 2.1 拼装
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py
 ```python
@@ -151,7 +135,7 @@ def build_system_prompt(memory_block: str | None = None, max_chars: int = 2000) 
 
 `compose()` 按 priority 从高到低装，超预算就跳过整段。顺序是「最重要的先占位」，不是「按章节顺序排」。
 
-### 3.2 记忆片段的边界
+### 2.2 记忆片段的边界
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py
 ```python
@@ -172,7 +156,7 @@ def memory_fragment(text: str | None) -> Fragment | None:
 
 记忆本身可能是用户历史输入，等价于不可信内容；它必须带这段声明，不能裸拼进 system。
 
-### 3.3 临时注入
+### 2.3 临时注入
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
@@ -298,20 +282,20 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 | 3 | `agents/lead_agent/graph.py` | 每轮临时插入 system | `build_graph`、`call_model` |
 | 4 | `tests/agents/test_ch01_03_prompt_minimal.py` | 分层、记忆边界、分隔符预算和 thread 注入 | 5 个用例 |
 
-### 3.4 为什么不用模板引擎
+### 2.4 为什么不用模板引擎
 
 Jinja 这类模板能拼，但「超预算丢整段」需要运行时感知每段长度；模板渲染完就只剩一段文本，丢谁不可控。片段对象把「文本 + 优先级 + 名字」一起带着，预算判断才做得了。
 
-### 3.5 取舍：整段丢 vs 截断
+### 2.5 取舍：整段丢 vs 截断
 
 - 整段丢：语义完整，代价是某段彻底消失。
 - 截断：保住了开头，代价是可能丢掉「不要编造工具结果」这类关键句。
 
 当前选整段丢，并要求把最关键的话放在高优先级段里，而不是靠截断保命。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -320,7 +304,7 @@ Jinja 这类模板能拼，但「超预算丢整段」需要运行时感知每�
 | 预算 | `test_lower_priority_fragment_is_dropped_as_a_whole`、`test_budget_counts_separator_between_fragments` | 低优先级整段丢弃；片段间分隔符也计入预算 |
 | 接线 | `test_system_prompt_is_added_per_call_not_saved_in_thread` | 第二轮只临时插入一条 system，checkpoint 只保存对话历史 |
 
-### 4.2 运行
+### 3.2 运行
 
 沿用 01.1 的练习根目录运行；测试模块已在 2.3 给出：
 
@@ -330,26 +314,26 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 预期 `5 passed`；不依赖现成仓库测试。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/agents/test_ch01_03_prompt_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/agents/test_ch01_03_prompt_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 沿用01.1的练习根目录运行第4.2节命令。正文最小测试预期 `5 passed`；不依赖早期仓库测试编号。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **工具输出数据段**：工具结果现在作为 `ToolMessage` 进历史，没有统一的数据边界；应在回灌前包一层「以下是工具输出」。
 2. **冲突回归**：构造「用户要求忽略 system」的用例，验证模型仍遵守 system。
@@ -360,13 +344,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 每项都要有独立测试；当前只完成最小分层。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做工具输出的数据边界包装；只声明了记忆不可信。
 - 不做注入检测（关键词、指令模式扫描），那在 02.4。
 - 不做按 token 的预算，`max_chars` 只是近似。
 - 不做提示词版本管理，改动只能靠 git diff 追溯。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 01.4 的单轮图要接收 `system_prompt`；如果它把 system 写进状态，01.3 的「临时注入」就被破坏，第二轮会出现两条 system。

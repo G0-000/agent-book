@@ -4,15 +4,15 @@
 
 **知识点**　按调用轨迹列出已实证的步骤和缺口，下次实现时才能针对未覆盖行为写回归用例。
 
-**动手观察**　用相同查询为三种实现各记一行：教学练习、仿写仓、EvoFlow。标记各自证据属于组件，还是一次真实入口任务。
+**动手观察**　用相同输入分别记录教学练习、仿写工程与真实服务的结果，并注明证据来自组件测试还是入口任务。
 
-[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
+[本篇导航](../README.md)
 
 ## 0. 前置与目录结构
 
 **前置**：读本章前，你应当已经按第 02.2 章建好 `backend/app/gateway/routers/compat.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -29,7 +29,7 @@
             └── test_demos.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -38,29 +38,11 @@
 - 目录映射证明可定位代码，行为覆盖由用例证明。
 - 应分别记录源码基线、对照入口、实现边界和验收结果。
 
-## 2. EvoFlow 对照
+## 2. 最小实现 {#implementation}
 
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+先按能力定位章节，再检查对应项目模块和测试，最后逐条记录验证输入、输出与证据范围。
 
-[`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/contribute/repo-map.md) → [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md) → [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
-
-先修知识与实验：[agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md) · [篇级代码](../../10-%E7%BB%BC%E5%90%88%E9%9B%86%E6%88%90%E4%B8%8E%E9%AA%8C%E6%94%B6/README.md#章节)
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
-
-先用功能索引按能力查章节，再对照 EvoFlow repo map 和产品总览，最后沿评测 case_spec 对齐每条验证记录的输入与输出。
-
-**EvoFlow 阅读顺序**
-
-1. [`docs/contribute/repo-map.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/contribute/repo-map.md)
-2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md)
-3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
-
-### 3.1 本章实现步骤
+### 2.1 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 创建或修改 `run`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，确认通过率按用例算；模型异常记 error 而不是整体崩。
 
@@ -83,11 +65,11 @@ def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
             "rate": round(passed / max(1, len(results)), 3), "results": results}
 ```
 
-例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
+例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，记录项目文件、对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
 
 仿写代码对照见 [`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -97,9 +79,9 @@ uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 
 三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。
 
-### 4.1 完整测试文件（可直接保存后运行）
+### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch13_01_e2e.py`
+`my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py`
 
 ```python
 """一、文件说明
@@ -166,7 +148,7 @@ def test_full_chain(monkeypatch, tmp_path):
     assert sse.startswith("id: 1")
 ```
 
-`backend/tests/chapters/test_demos.py`
+`my-agent-flow/backend/tests/chapters/test_demos.py`
 
 ```python
 """一、文件说明
@@ -242,20 +224,20 @@ def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None
     assert first_line.startswith(prefix), f"首行={first_line!r} 期望前缀={prefix!r}"
 ```
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch13_01_e2e.py backend/tests/chapters/test_demos.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 全项目功能索引按产品面和源码目录盘点。单个能力完成度随入口、授权、持久化和失败用例分别记录。
 

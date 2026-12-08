@@ -28,7 +28,7 @@
             └── test_ch02_01_checkpointer.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@
 
 **最小验收**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:agents/checkpointer/provider.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/provider.py) → [`h:agents/checkpointer/omit_transcript.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/omit_transcript.py) → [`h:agents/checkpointer/thread_state_reader.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/checkpointer/thread_state_reader.py)
-
-先修知识与实验：[agent_learning · Checkpoint 与继续执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [篇级代码](../../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 resume）、检查点清理策略、迁移工具。本章只做「同进程同 thread 恢复」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -88,7 +72,7 @@ flowchart TD
     I --> J[第二轮 get_tuple 读回]
 ```
 
-### 3.1 构建
+### 2.1 构建
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py
 ```python
@@ -102,7 +86,7 @@ if backend == "sqlite":
 
 `check_same_thread=False` 是因为 FastAPI 线程池与图执行可能不同线程；WAL + 5s busy_timeout 是「短写高频读」场景的默认最佳组合。
 
-### 3.2 剥对话的边界
+### 2.2 剥对话的边界
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 ```python
@@ -113,7 +97,7 @@ return omit_transcript_channels(checkpoint)
 
 剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。
 
-### 3.3 本章实现步骤
+### 2.3 本章实现步骤
 
 在 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 依次加入 typing import、`has_unresolved_tool_calls` 与 `omit_transcript_channels`。将本节最小断言保存为 `backend/tests/test_omit_transcript_minimal.py`，从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/test_omit_transcript_minimal.py -q`；检查配对消息会清空对话通道而保留其他状态，未配对工具调用会原样保留检查点。
 
@@ -186,7 +170,7 @@ def test_unpaired_tool_call_is_kept():
     assert omit_transcript_channels(checkpoint) is checkpoint
 ```
 
-### 3.4 失败点
+### 2.4 失败点
 
 - sqlite 路径目录不存在：`os.makedirs(dirname or ".", exist_ok=True)` 兜底；路径为纯文件名时 `dirname` 为空串，写成 `"."`。
 - postgres 缺包：报「安装：uv add langgraph-checkpoint-postgres…」，不是裸 ImportError。
@@ -201,20 +185,20 @@ def test_unpaired_tool_call_is_kept():
 | 5 | `tests/chapters/test_ch02_01_checkpointer.py` | 单例/建表/剥离 | 5 个用例 |
 | 6 | `tests/chapters/test_ch01_02_r0_e2e.py` | 同 thread 历史 | 1 个用例 |
 
-### 3.5 为什么单例
+### 2.5 为什么单例
 
 `setup()` 会建表；每次请求 new 一个 saver 等于每次重跑 DDL，还会在 sqlite 上抢锁。单例是正确性要求，不只是性能优化。
 
-### 3.6 取舍：剥对话 vs 保留
+### 2.6 取舍：剥对话 vs 保留
 
 - 剥：检查点小，但消息表必须可靠（现在聊天不回读，剥了第二轮就失忆）。
 - 保留：恢复简单，但检查点随对话增长。
 
 当前默认不剥，用环境变量显式开启；等 04.1 的回读接完再切默认。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -225,7 +209,7 @@ def test_unpaired_tool_call_is_kept():
 | 开关 | `test_omit_switch_off` | 关闭时原样写入 |
 | 端到端 | `test_http_chat_streams_and_second_turn_sees_history` | 第二轮带历史 + 消息表四条 |
 
-### 4.2 运行
+### 3.2 运行
 
 从仓库根目录运行：
 
@@ -235,9 +219,9 @@ uv run pytest tests/test_omit_transcript_minimal.py -q
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch01_02_r0_e2e.py`
+`my-agent-flow/backend/tests/chapters/test_ch01_02_r0_e2e.py`
 
 ```python
 """R0 端到端：HTTP /api/chat → 流式模型 → checkpointer → 消息归档。"""
@@ -339,7 +323,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
     reset_checkpointer()
 ```
 
-`backend/tests/chapters/test_ch02_01_checkpointer.py`
+`my-agent-flow/backend/tests/chapters/test_ch02_01_checkpointer.py`
 
 ```python
 """一、文件说明
@@ -511,9 +495,9 @@ def test_omit_wrapper_accepted_by_langgraph(monkeypatch):
     provider.reset_checkpointer()
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -523,16 +507,16 @@ uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
 
 预期：`5 passed`。失败时先查：`provider.reset_checkpointer()` 是否调用、`MYAF_CHECKPOINTER` 与路径是否成对设置、`setup()` 是否真的执行。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_02_r0_e2e.py backend/tests/chapters/test_ch02_01_checkpointer.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **跨进程恢复**：同一 sqlite 文件被两个 worker 打开时的锁竞争与版本冲突。
 2. **断点续跑**：`interrupt` 后从检查点 resume；现在审批走异常，没有挂起点。
@@ -543,14 +527,14 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；当前只完成同进程恢复。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做跨进程/多 worker 恢复验证。
 - 不做 `interrupt` 挂起与 resume。
 - 不做检查点清理与迁移。
 - 不做消息表与检查点自动对账。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 04.3 的 run 生命周期不存检查点，它只记「这次执行到哪」；两者不能混为一份状态。
 

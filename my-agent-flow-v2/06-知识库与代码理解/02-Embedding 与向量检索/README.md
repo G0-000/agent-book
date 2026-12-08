@@ -6,13 +6,13 @@
 
 **动手观察**　在 06 篇比较 tests 与 publishing 是否命中同段，再用仿写向量测试核对召回排序、缓存和维度校验的断言。
 
-[本篇导航](../README.md) · [EvoFlow 功能索引](../../EvoFlow-%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8A%9F%E8%83%BD%E7%B4%A2%E5%BC%95.md)
+[本篇导航](../README.md)
 
 ## 0. 前置与目录结构
 
 **前置**：读本章前，你应当已经按第 02.2 章建好 `backend/packages/harness/myagentflow/memory/injection.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -29,7 +29,7 @@
             └── test_ch05_02_vector.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -39,30 +39,11 @@
 - 维度相同仍需用同一模型。
 - top-k 是返回窗口，recall@k 以已标注的相关项计算。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`process_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/processor.py#L40) → [`h:knowledge/embedding/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/embedding/registry.py) → [`VectorStore`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/vector/sqlite_vec.py#L83) → [`search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/service.py#L534)
-
-先修知识与实验：[agent_learning · Embedding 和相似度](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/03_embeddings_vectordb.md) · [篇级代码](../../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md#章节)
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 原仓的 process_file 取数据集模型和维度，写 chunk，再写向量，最后标 ready。查询从知识库 service.search 沿向量存储读取命中。
 
-**EvoFlow 阅读顺序**
-
-1. [`process_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/processor.py#L40)
-2. [`h:knowledge/embedding/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/embedding/registry.py)
-3. [`VectorStore`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/vector/sqlite_vec.py#L83)
-4. [`search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/service.py#L534)
-
-### 3.1 本章实现步骤
+### 2.1 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py` 创建或修改 `embed_sync`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_02_vector.py -q`，确认同文本两次向量化结果一致，且 L2 范数为 1。
 
@@ -87,7 +68,7 @@ my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_pro
 
 仿写代码对照见 [`h:knowledge/embedding/local_provider.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py)、[`h:knowledge/vector/sqlite_vec.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/vector/sqlite_vec.py)、[`t:test_ch05_02_vector.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch05_02_vector.py)。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -97,9 +78,9 @@ uv run pytest tests/chapters/test_ch05_02_vector.py -q
 
 手工可预测的向量排第一，错维失败。准备三个有标准答案的查询，对每个记录期望片段，计算 recall@1 和 recall@3。
 
-### 4.1 完整测试文件（可直接保存后运行）
+### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch05_02_vector.py`
+`my-agent-flow/backend/tests/chapters/test_ch05_02_vector.py`
 
 ```python
 """一、文件说明
@@ -190,20 +171,20 @@ def test_vector_store_rejects_dimension_mismatch(data_dir):
         store.recall([1.0, 0.0])
 ```
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch05_02_vector.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 离线 provider 验证接口和确定性。真实 embedding 模型的语义召回、批量限流、重建与检索质量需要独立验证。
 

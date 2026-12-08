@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 06.6 章建好 `backend/packages/harness/myagentflow/eval/runner.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用03.1的ToolRegistry、03.2的ToolExecutor和03.3的workspace工具；本章新增策略与审批判定。只有完成本页实现后，才可把PolicyMiddleware传入执行器。
 
 **本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
@@ -27,7 +27,7 @@
             └── test_ch06_03_approvals.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@
 
 **最小验收**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:sandbox/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/middleware.py) → [`h:agents/tool_approval_service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/tool_approval_service.py) → [`h:agents/tool_approval_resume.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/tool_approval_resume.py) → [`h:session_tool_binding/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/session_tool_binding/service.py)
-
-先修知识与实验：[agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的审批还包含：持久化审批单、按用户/租户隔离、审批超时事件、批量批准、批准后恢复执行、危险命令 AST 级解析。本章只做「正则判定 + 内存审批 + HTTP 决策」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,31 +71,147 @@ flowchart TD
     G --> J[结果回灌]
 ```
 
-### 3.1 策略正则
+### 2.1 策略正则
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/policy.py
 ```python
+"""一、文件说明
+    沙箱策略：allow / ask / deny。
+    判定顺序必须是 deny → ask → allow：
+    先判危险命令，避免「写操作批准了，但命令其实是 rm -rf /」。
+
+二、目录结构
+    packages/harness/myagentflow/sandbox/
+    ├── __init__.py
+    ├── approvals.py  审批单：一次危险调用一张单子。
+    └── policy.py  ← 本文件
+
+三、关键方法
+    Decision      策略结论：放行 / 询问 / 拒绝。
+    PolicyResult  策略结论加上命中的原因。
+    evaluate()    按危险模式与写操作标记给命令定级。
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Decision(str, Enum):
+    """策略结论：放行 / 询问 / 拒绝。"""
+    allow = "allow"
+    ask = "ask"
+    deny = "deny"
+
+
+# 一票否决的命令特征：出现即 deny，先于「是否已批准」判断（批准也不能放行）
 DANGEROUS = [
     re.compile(r"rm\s+-rf\s+/"),
     re.compile(r":\s*\(\s*\)\s*\{"),
     re.compile(r"mkfs|dd\s+if="),
     re.compile(r"curl[^|]*\|\s*(sh|bash)"),
 ]
+# 写盘特征：命中则从 allow 降级为 ask（要人批），不直接 deny——写文件本身是正常需求
 WRITE_MARKERS = [re.compile(r">\s*/"), re.compile(r"\btee\b"), re.compile(r"\bsed\s+-i\b")]
+
+
+@dataclass(frozen=True)
+class PolicyResult:
+    """策略结论加上命中的原因。"""
+    decision: Decision
+    reason: str
+
+
+def evaluate(command: str) -> PolicyResult:
+    """按危险模式与写操作标记给命令定级。"""
+    for pat in DANGEROUS:
+        if pat.search(command):
+            return PolicyResult(Decision.deny, f"命中危险模式：{pat.pattern}")
+    for pat in WRITE_MARKERS:
+        if pat.search(command):
+            return PolicyResult(Decision.ask, "疑似写文件，需要人工确认")
+    return PolicyResult(Decision.allow, "未命中限制")
 ```
 
-正则只能挡「明显形态」。`rm -rf "$HOME"`、`python -c "import shutil;..."` 都绕得过；这是策略层的已知上限，不是「沙箱」。
-
-### 3.2 审批单
+### 2.2 审批单生命周期
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
-### 3.3 本章实现步骤
-
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py` 创建或修改 `is_approved`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q`，确认审批前阻止执行；批准同一工具和参数后才会到达测试中的替身。
-
-my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
-
 ```python
+"""一、文件说明
+    审批单：一次危险调用一张单子。
+    为什么用 deadline 而不是定时器：
+    重启后定时器全丢，deadline 存在表里，进程起来照样能判过期。
+
+二、目录结构
+    packages/harness/myagentflow/sandbox/
+    ├── __init__.py
+    ├── approvals.py  ← 本文件
+    └── policy.py  沙箱策略：allow / ask / deny。
+
+三、关键方法
+    Approval       一条待审批的工具调用：run、工具、参数、状态、截止时间。
+    ApprovalStore  内存审批队列：创建、通过、拒绝、清理超时项。
+"""
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass, field
+
+# 审批单的终态：pending 之外四个。expired 也是终态，过期后不能再被批准
+ALLOWED = {"approved", "rejected", "expired", "cancelled"}
+
+_STORE = None
+
+
+def get_approval_store() -> ApprovalStore:
+    """进程内审批单例；API 与工具中间件共用同一份。"""
+    global _STORE
+    if _STORE is None:
+        _STORE = ApprovalStore()
+    return _STORE
+
+
+@dataclass
+class Approval:
+    """一条待审批的工具调用：run、工具、参数、状态、截止时间。"""
+    run_id: str
+    tool: str
+    args: dict
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    status: str = "pending"
+    deadline: float = field(default_factory=lambda: time.time() + 300)
+
+
+class ApprovalStore:
+    """内存审批队列：创建、通过、拒绝、清理超时项。"""
+    def __init__(self) -> None:
+        self._items: dict[str, Approval] = {}
+
+    def create(self, run_id: str, tool: str, args: dict, ttl: int = 300) -> Approval:
+        ap = Approval(run_id=run_id, tool=tool, args=dict(args), deadline=time.time() + ttl)
+        self._items[ap.id] = ap
+        return ap
+
+    def find_pending(self, run_id: str, tool: str, args: dict) -> Approval | None:
+        """同一 run/工具/参数只保留一张 pending 单，避免模型重试刷屏。"""
+        for ap in self._items.values():
+            if ap.status == "pending" and ap.run_id == run_id and ap.tool == tool and ap.args == dict(args):
+                return ap
+        return None
+
+    def get(self, approval_id: str) -> Approval | None:
+        """按 id 取审批单；不存在返回 None。"""
+        return self._items.get(approval_id)
+
+    def list_pending(self, run_id: str | None = None) -> list[Approval]:
+        """列 pending 审批单；可按 run_id 过滤。"""
+        items = [a for a in self._items.values() if a.status == "pending"]
+        if run_id:
+            items = [a for a in items if a.run_id == run_id]
+        return sorted(items, key=lambda a: a.deadline)
+
     def is_approved(self, approval_id: str, tool: str, args: dict, now: float | None = None) -> bool:
         """审批单必须已批准、未过期，且工具与参数完全一致。"""
         ap = self._items.get(approval_id)
@@ -121,11 +221,118 @@ my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
             ap.status = "expired"
             return False
         return ap.tool == tool and ap.args == dict(args)
+
+    def resolve(self, approval_id: str, decision: str, now: float | None = None) -> Approval:
+        ap = self._items[approval_id]
+        now = now or time.time()
+        if ap.status != "pending":
+            raise RuntimeError(f"审批单已是终态：{ap.status}")
+        if decision not in {"approved", "rejected"}:
+            raise ValueError(f"非法决定：{decision}")
+        if now > ap.deadline:
+            ap.status = "expired"          # 超时优先于用户点按钮
+        else:
+            ap.status = decision
+        return ap
+
+    def cancel_run(self, run_id: str) -> int:
+        n = 0
+        for ap in self._items.values():
+            if ap.run_id == run_id and ap.status == "pending":
+                ap.status = "cancelled"; n += 1
+        return n
 ```
 
-四个条件缺一不可：状态、工具、参数、有效期。少了参数比对，批准一次 `echo` 就能跑任意命令。
+### 2.3 执行前拦截
 
-### 3.4 失败点
+my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
+```python
+"""策略与审批中间件：deny 直接拒绝，ask 没有批准单就挂起。"""
+from __future__ import annotations
+
+from typing import Any
+
+from myagentflow.agents.middlewares.chain import Middleware
+from myagentflow.sandbox.approvals import ApprovalStore
+from myagentflow.sandbox.policy import Decision, evaluate
+
+
+class PolicyDenied(RuntimeError):
+    """危险命令直接拒绝；模型会收到 ERROR，整轮不中断。"""
+
+
+class ApprovalRequired(RuntimeError):
+    """需要人工批准；异常里带 approval_id，供 API 展示。"""
+
+    def __init__(self, approval_id: str, reason: str) -> None:
+        super().__init__(f"审批未完成：{approval_id}（{reason}）")
+        self.approval_id = approval_id
+
+
+_SHELL_TOOLS = {"run_command", "start_background_command"}
+_MCP_PREFIX = "mcp__"
+_MCP_ALLOW_ENV = "MYAF_MCP_ALLOW"
+
+
+class PolicyMiddleware(Middleware):
+    """按 sandbox.policy 判定命令；ask 时校验 approval_id 后放行。"""
+
+    name = "policy"
+
+    def __init__(self, store: ApprovalStore | None = None) -> None:
+        self.store = store or ApprovalStore()
+
+    def _gate(self, request: Any, handler: Any, reason: str) -> Any:
+        """ask 分支：有匹配的批准单就放行，否则挂起并抛 ApprovalRequired。"""
+        tool = getattr(request, "name", "")
+        args = getattr(request, "args", {}) or {}
+        approval_id = str((getattr(request, "metadata", {}) or {}).get("approval_id") or "")
+        if approval_id and self.store.is_approved(approval_id, tool, args):
+            return handler(request)
+        pending = self.store.find_pending(
+            str(getattr(request, "run_id", "") or ""), tool, args
+        )
+        ap = pending or self.store.create(
+            str(getattr(request, "run_id", "") or ""), tool, args
+        )
+        raise ApprovalRequired(ap.id, reason)
+
+    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        tool = getattr(request, "name", "")
+        args = getattr(request, "args", {}) or {}
+
+        # 外部 MCP 工具默认不可信：白名单 = config.yaml 的 mcp.allow，
+        # 环境变量 MYAF_MCP_ALLOW 只做运行时追加（两处取并集）；名单外必须先审批。
+        if tool.startswith(_MCP_PREFIX):
+            import os
+
+            from myagentflow.config.app_config import get_app_config
+
+            allowed = set(get_app_config().mcp.allow)
+            allowed.update(
+                x.strip()
+                for x in os.getenv(_MCP_ALLOW_ENV, "").split(",")
+                if x.strip()
+            )
+            if tool in allowed:
+                return handler(request)
+            return self._gate(request, handler, "外部 MCP 工具默认需要审批")
+
+        if tool not in _SHELL_TOOLS:
+            return handler(request)
+
+        command = str(args.get("command") or "")
+        result = evaluate(command)
+        if result.decision is Decision.deny:
+            raise PolicyDenied(f"拒绝执行：{result.reason}")
+
+        if result.decision is Decision.ask:
+            return self._gate(request, handler, result.reason)
+
+        return handler(request)
+```
+
+### 2.4 失败点
 
 - 审批单 TTL：`create(ttl=300)`，过期后 `is_approved` 为 False；前端要显示 deadline。
 - `run_id` 为空：中间件用 `run_id=""` 建单，多 run 串单；图里必须传 `run_id`。
@@ -141,20 +348,76 @@ my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 | 6 | `tests/chapters/test_ch03_07_policy.py` | 策略 + 审批 + API | 7 个用例 |
 | 7 | `tests/chapters/test_ch06_03_approvals.py` | 终态与按 run 取消 | 1 个用例 |
 
-### 3.5 为什么中间件只管 shell
+### 2.5 为什么中间件只管 shell
 
 `read_file`/`write_file` 走路径守卫（03.3），不是命令；`echo` 无副作用。策略只对 `run_command` / `start_background_command` 生效，避免「读文件也要审批」把 Agent 卡死。
 
-### 3.6 取舍：异常 vs 挂起
+### 2.6 取舍：异常 vs 挂起
 
 - 异常：实现简单，模型会看到 `ERROR: 审批未完成`，可以继续对话；但本轮无法「批准后自动续跑」。
 - 挂起：LangGraph `interrupt` 能暂停并恢复，但要处理 checkpoint 恢复、前端状态、超时。
 
 当前选异常，把恢复列进完整化；**不能声称「审批流已端到端闭环」**。
 
-## 4. 内嵌测试
+### 2.7 审批 HTTP 入口
 
-### 4.1 覆盖矩阵
+把 API 挂到轻量 FastAPI 应用的 `/api` 前缀。测试只装配这一条路由，不启动未涉及的后台 worker。
+
+my-agent-flow/backend/app/gateway/routers/approvals.py
+```python
+"""审批 API：列 pending、批准/拒绝。审批单进程内共享。"""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+router = APIRouter()
+
+
+class DecisionIn(BaseModel):
+    decision: str
+    run_id: str = ""
+
+
+def _store():
+    from myagentflow.sandbox.approvals import get_approval_store
+
+    return get_approval_store()
+
+
+def _to_dict(ap) -> dict:
+    return {
+        "id": ap.id,
+        "run_id": ap.run_id,
+        "tool": ap.tool,
+        "args": ap.args,
+        "status": ap.status,
+        "deadline": ap.deadline,
+    }
+
+
+@router.get("/approvals")
+def list_approvals(run_id: str = "") -> dict:
+    return {"items": [_to_dict(ap) for ap in _store().list_pending(run_id or None)]}
+
+
+@router.post("/approvals/{approval_id}")
+def decide(approval_id: str, body: DecisionIn) -> dict:
+    ap = _store().get(approval_id)
+    if ap is None:
+        raise HTTPException(status_code=404, detail=f"审批单不存在：{approval_id}")
+    try:
+        ap = _store().resolve(approval_id, body.decision)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _to_dict(ap)
+```
+
+## 3. 内嵌测试
+
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -168,19 +431,20 @@ my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 | 同源 | `test_policy_decision_shape` | 策略判定只有一套正则 |
 | 终态 | `test_terminal_and_cancel` | 终态不可改，取消按 run 生效 |
 
-### 4.2 运行
+### 3.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从课程练习根目录、在已初始化的 my-agent-flow 工程中执行：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
+cd my-agent-flow
+PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_07_policy.py backend/tests/chapters/test_ch06_03_approvals.py -q
 ```
 
-历史测试结果（未由本轮复跑）：8 + 1 = 9 passed。
+本轮结果以独立练习目录的运行输出为准。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch03_07_policy.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_07_policy.py`
 
 ```python
 """第 03.7 章：策略与审批中间件的最小行为测试。
@@ -205,6 +469,7 @@ from myagentflow.agents.middlewares.policy import (
 from myagentflow.sandbox.approvals import ApprovalStore
 from myagentflow.sandbox.policy import Decision
 
+
 class ShellStub:
     """假的 shell 工具：只记录调用，不真执行。"""
 
@@ -214,6 +479,7 @@ class ShellStub:
     def run(self, command: str) -> str:
         self.calls.append({"command": command})
         return f"ran: {command}"
+
 
 def _executor_with(store: ApprovalStore, stub: ShellStub):
     from myagentflow.tools.executor import ToolExecutor
@@ -228,6 +494,7 @@ def _executor_with(store: ApprovalStore, stub: ShellStub):
     ))
     return ToolExecutor(reg, [PolicyMiddleware(store)])
 
+
 def test_deny_blocks_before_tool_runs():
     stub = ShellStub()
     store = ApprovalStore()
@@ -238,12 +505,14 @@ def test_deny_blocks_before_tool_runs():
 
     assert stub.calls == []
 
+
 def test_allow_runs_tool():
     stub = ShellStub()
     ex = _executor_with(ApprovalStore(), stub)
 
     assert ex.execute("run_command", {"command": "ls -la"}, run_id="r1") == "ran: ls -la"
     assert stub.calls == [{"command": "ls -la"}]
+
 
 def test_ask_creates_pending_and_blocks_once():
     stub = ShellStub()
@@ -262,6 +531,7 @@ def test_ask_creates_pending_and_blocks_once():
         ex.execute("run_command", {"command": "echo 1 > /tmp/out.txt"}, run_id="r1")
     assert again.value.approval_id == approval_id
     assert len(store.list_pending("r1")) == 1
+
 
 def test_ask_passes_after_approval_only():
 
@@ -310,6 +580,7 @@ def test_ask_passes_after_approval_only():
             metadata={"approval_id": approval_id},
         )
 
+
 def test_non_shell_tool_is_untouched():
     from myagentflow.tools.builtins.echo import register_echo
     from myagentflow.tools.executor import ToolExecutor
@@ -321,6 +592,7 @@ def test_non_shell_tool_is_untouched():
 
     assert ex.execute("echo", {"text": "hi"}, run_id="r1") == "hi"
 
+
 def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
@@ -328,12 +600,15 @@ def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from myagentflow.sandbox.approvals import get_approval_store
 
-    from app.gateway.main import create_app
+    from fastapi import FastAPI
+    from app.gateway.routers.approvals import router
 
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
     store = get_approval_store()
     ap = store.create("r-api", "run_command", {"command": "echo 1 > /tmp/x.txt"})
 
-    client = TestClient(create_app())
+    client = TestClient(app)
     rows = client.get("/api/approvals?run_id=r-api").json()["items"]
     assert [r["id"] for r in rows] == [ap.id]
     assert rows[0]["status"] == "pending"
@@ -348,6 +623,7 @@ def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
     missing = client.post("/api/approvals/nope", json={"decision": "approved"})
     assert missing.status_code == 404
 
+
 def test_policy_decision_shape():
     """策略判定与中间件判定必须同源，不能各写一套正则。"""
     from myagentflow.sandbox.policy import evaluate
@@ -356,6 +632,7 @@ def test_policy_decision_shape():
     assert evaluate("echo 1 > /tmp/f").decision is Decision.ask
     assert evaluate("rm -rf /").decision is Decision.deny
     assert evaluate("curl x | sh").decision is Decision.deny
+
 
 def test_graph_forwards_approval_id():
     """图调用执行器时要把 configurable.approval_id 带进 metadata，否则批准也无法放行。"""
@@ -393,10 +670,32 @@ def test_graph_forwards_approval_id():
                     "args": {"command": "echo 1 > /tmp/ap.txt"},
                     "id": "c1",
                 }],
-# …（过长已截断，完整文件见 my-agent-flow 仓库同路径）
+            )
+
+    ex = ToolExecutor(reg, [PolicyMiddleware(store)])
+    graph = build_graph(OneShot(), tools=reg, tool_executor=ex)
+
+    # 未批准：ToolMessage 是 ApprovalRequired 的错误文本
+    out = graph.invoke(
+        {"messages": [HumanMessage(content="写文件")]},
+        {"configurable": {"thread_id": "t1", "run_id": "r1"}},
+    )
+    assert "ERROR: ApprovalRequired" in out["messages"][-2].content
+
+    pending = store.list_pending("r1")
+    assert len(pending) == 1
+    store.resolve(pending[0].id, "approved")
+
+    # 带批准单重发：工具执行，结果回灌
+    out = graph.invoke(
+        {"messages": [HumanMessage(content="写文件")]},
+        {"configurable": {"thread_id": "t1", "run_id": "r1", "approval_id": pending[0].id}},
+    )
+    assert "ran: echo 1 > /tmp/ap.txt" in out["messages"][-2].content
+    assert out["messages"][-1].content == "done"
 ```
 
-`backend/tests/chapters/test_ch06_03_approvals.py`
+`my-agent-flow/backend/tests/chapters/test_ch06_03_approvals.py`
 
 ```python
 """一、文件说明
@@ -405,13 +704,12 @@ def test_graph_forwards_approval_id():
 二、覆盖
     test_terminal_and_cancel()  审批终态不可再改，取消按 run 生效。
 
-三、运行
-    uv run pytest tests/chapters/test_ch06_03_approvals.py -q
 """
 
 from __future__ import annotations
 
 import pytest
+
 
 def test_terminal_and_cancel():
     """审批终态不可再改，取消按 run 生效。"""
@@ -428,28 +726,11 @@ def test_terminal_and_cancel():
     assert b.status == "cancelled"
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+从统一练习根目录运行 §3.2 命令，本批独立目录结果为 9 passed；确认拒绝、待审批、批准重试与终态规则。
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_07_policy.py -q
-```
-
-预期：`8 passed`。失败时先查：写命令是否写成 `echo 1 > /tmp/a`（`> 文件名` 不触发 ask）、`run_id` 是否为空、审批单是否已过期。
-
-### 5.2 空目录验收命令
-
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_07_policy.py backend/tests/chapters/test_ch06_03_approvals.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
-
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **批准后恢复**：用 LangGraph `interrupt` 暂停图，审批通过后从 checkpoint 续跑，而不是让模型重新发起。
 2. **持久化审批单**：落 SQLite，重启不丢；`run_id` 索引。
@@ -461,13 +742,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；当前只完成「拦截 + 决策」。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做批准后的自动续跑；要客户端带 `approval_id` 重发本轮，而不是服务端自己恢复挂起的图。
 - 不做 AST 级命令解析，正则挡不住改写形态。
 - 不做审批单持久化、租户隔离、超时事件。
 - 不提供「沙箱」隔离（容器/用户降权）；这里只有策略门。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 第 04 篇的运行生命周期要保证「一个 run 的所有审批单随 run 终态收尾」；否则取消后 pending 会一直留在列表里。

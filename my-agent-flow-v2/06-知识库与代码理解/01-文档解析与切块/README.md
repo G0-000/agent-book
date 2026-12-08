@@ -8,7 +8,7 @@
 
 **前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/memory/facade.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -33,19 +33,7 @@
 - 相邻块保留少量重叠，降低关键词刚好落在边界时的召回损失。
 - 每块记录 `char_start`、`char_end`，便于回到原文定位。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`upload_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/knowledge.py#L184) → [`process_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/processor.py#L40) → [`parse_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/parser.py#L61) → [`chunk_text`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/chunker.py#L37)
-
-先修知识与实验：[agent_learning · 解析、切块与来源](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/02_document_loading.md) · [篇级代码](../../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md#章节)
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -58,7 +46,7 @@ flowchart TD
     F --> G[content + token_count + 字符区间]
 ```
 
-### 3.1 从空目录建立切块模块
+### 2.1 从空目录建立切块模块
 
 在练习根目录创建包和测试目录。代码只依赖 Python 标准库，token 数按每 4 个字符约 1 个 token 估算。
 
@@ -211,23 +199,23 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_c
 
 本章没有测试真实文件格式解析、索引构建或向量写入；这些步骤不属于本练习的输入闭环。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 完整测试文件（可直接保存后运行）
+### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/knowledge/test_ch06_01_chunker_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/knowledge/test_ch06_01_chunker_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界

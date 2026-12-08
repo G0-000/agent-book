@@ -27,7 +27,7 @@
             └── test_ch04_04_shares_api.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@ HTTP 创建入口冻结消息，查看接口读该快照，导出提供 Markdown
 
 **最小验收**：创建 token 能解析到 `t1`；乱码 token 为 `missing`；revoke 后变 `revoked`；ttl 到期变 `expired`。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`g:routers/share.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/share.py) → [`h:persistence/chat_share_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_share_repositories.py)
-
-先修知识与实验：[agent_learning · 分享读模型与撤销](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md) · [篇级代码](../../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-对照原仓的分享路由与仓储，分别读写入、读取和失效判定。仿写的路由、冻结策略和导出格式由下方测试验证。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -90,7 +74,7 @@ flowchart TD
     L -- 否 --> N[ok + thread_id]
 ```
 
-### 3.1 创建
+### 2.1 创建
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 ```python
@@ -103,7 +87,7 @@ self._conn.execute(
 
 用 `secrets` 不用 `random`：分享 token 等价于「读这段对话的凭证」，必须密码学随机。
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q`，确认撤销后旧 token 立即变成 revoked。
 
@@ -125,7 +109,7 @@ my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
         return ShareResult("ok", thread_id)
 ```
 
-### 3.3 解析顺序
+### 2.3 解析顺序
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 ```python
@@ -137,7 +121,7 @@ return ShareResult("ok", thread_id)
 
 先 revoked 后 expired：已撤销的链接不该因为「还没过期」而看起来可用。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 库文件可写：哈希也挡不住「删掉记录」——分享库要跟应用库分开权限。
 - `ttl_seconds=None`：直接 `time.time() + None` 抛 TypeError；调用方必须给数。
@@ -148,20 +132,20 @@ return ShareResult("ok", thread_id)
 | 1 | `collab/shares.py` | token 存储与状态 | `ShareStore`、`ShareResult`、`_hash` |
 | 2 | `tests/chapters/test_ch02_04_shares.py` | 四种状态 | 3 个用例 |
 
-### 3.5 为什么先做存储层
+### 2.5 为什么先做存储层
 
 分享的「一致性」问题比 UI 更难：token 指向的 thread 可能在分享后被继续追加消息。先把 token 生命周期写死，再决定「分享时是否冻结快照」。
 
-### 3.6 取舍：实时视图 vs 冻结快照
+### 2.6 取舍：实时视图 vs 冻结快照
 
 - 实时：分享链接永远看到最新对话，简单；但被分享者能看到后来所有内容。
 - 冻结：创建时复制一份消息，分享内容稳定；存储翻倍，且「后续更正」看不到。
 
 新建 HTTP 分享采用冻结快照；没有快照的旧记录读取实时消息。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -169,7 +153,7 @@ return ShareResult("ok", thread_id)
 | 撤销 | `test_share_revoked` | revoke 后立即 revoked |
 | 过期 | `test_share_expired` | ttl 到期 → expired，无需撤销 |
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -179,9 +163,9 @@ uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_
 
 token 与 HTTP 用例共 6 项。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch02_04_shares.py`
+`my-agent-flow/backend/tests/chapters/test_ch02_04_shares.py`
 
 ```python
 """一、文件说明
@@ -231,7 +215,7 @@ def test_share_expired(tmp_path):
     assert store.resolve(token, now=expires_at + 1).status == "expired"
 ```
 
-`backend/tests/chapters/test_ch04_04_shares_api.py`
+`my-agent-flow/backend/tests/chapters/test_ch04_04_shares_api.py`
 
 ```python
 """04.4：分享 HTTP 路由、快照隔离、导出脱敏与批量吊销。"""
@@ -349,27 +333,27 @@ def test_revoke_single_and_by_thread(monkeypatch, tmp_path):
     reset_share_store()
 ```
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_04_shares.py backend/tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 `POST /api/shares` 从消息表读取已有消息并冻结快照。有效 token 可通过 `GET /api/shares/{token}` 查看快照，也可经 `/export?format=markdown` 或 `/export?format=json` 导出。按 token 或 thread 有独立的吊销入口。
 
 普通读取返回快照消息，脱敏在导出路径应用。检查分享可见性时分别测试查看与导出；访客口令、身份授权和过期清理留作产品级验收。
 
-运行 §4 的两组测试。期望旧 token 生命周期、快照隔离、导出脱敏及两种吊销全部通过。用合成敏感字段分别比较原始快照和导出，追加消息后核对新建链接的快照仍停在创建时。
+运行 §3 的两组测试。期望旧 token 生命周期、快照隔离、导出脱敏及两种吊销全部通过。用合成敏感字段分别比较原始快照和导出，追加消息后核对新建链接的快照仍停在创建时。
 
-### 6.1 下一章依赖
+### 5.1 下一章依赖
 
 第 05 篇的长期记忆与产物可以成为分享内容的一部分；分享脱敏必须先覆盖「记忆里的用户偏好」这类个人信息。

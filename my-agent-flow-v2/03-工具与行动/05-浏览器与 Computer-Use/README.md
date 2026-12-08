@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 05.5 章建好 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1的项目环境；需要HTTP桥接时复用03.3的token校验。本章创建独立session与动作驱动器，不依赖后续章节。
 
 **本章结束后你能**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
@@ -26,7 +26,7 @@
             └── test_ch03_05_cua.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@ Computer-Use 的核心是「感知 → 行动 → 再感知」的循环，本章
 
 **最小验收**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`g:routers/browser_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_bridge.py) → [`g:routers/browser_snapshots.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_snapshots.py) → [`g:routers/cua_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/cua_bridge.py)
-
-先修知识与实验：[agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐标缩放、OCR/视觉模型定位、动作失败重试、会话级录制回放。本章只做协议与鉴权，**不能声称「浏览器自动化已完成」**。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,26 +71,77 @@ flowchart TD
     J --> K[log + 返回 frame/step/remaining]
 ```
 
-### 3.1 动作校验
+### 2.1 会话层
 
-my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
-```python
-if kind == "click":
-    x, y = action.get("x"), action.get("y")
-    if not isinstance(x, int) or not isinstance(y, int):
-        raise CuaError("click 需要整数 x/y")
-    self.driver.click(x, y)
+先安装 HTTP 测试依赖，再创建完整的动作协议与会话表。先校验动作，再执行并计步，因此非法坐标不会消耗步数。
+
+```bash
+uv add fastapi httpx
 ```
 
-`bool` 是 `int` 的子类，理论上 `True` 能过；这里不额外处理，因为模型不会产出布尔坐标，而 API 的 pydantic 已限定 `int`。
-
-### 3.2 本章实现步骤
-
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/cua/session.py` 创建或修改 `act`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_05_cua.py -q`，确认无效动作被拒后，步数仍为 0。
-
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
-
 ```python
+"""一、文件说明
+    Computer-Use 的会话层：动作协议、步数上限、动作日志。
+    为什么把驱动抽出来：截图/点击依赖具体平台（macOS、Windows、浏览器），
+    会话层只负责“动作合法性 + 状态”，换平台只换驱动，不动协议。
+
+二、目录结构
+    packages/harness/myagentflow/cua/
+    ├── __init__.py
+    └── session.py  ← 本文件
+
+三、关键方法
+    CuaDriver  驱动协议：capture/click/type_text/press_key
+    CuaSession.act()  校验动作 → 计数 → 调驱动 → 返回观察结果
+    CuaRegistry       会话注册：create/get/close，按 thread 绑定
+"""
+from __future__ import annotations
+
+import threading
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+ACTION_TYPES = {"screenshot", "click", "type", "key"}
+
+
+class CuaDriver(Protocol):
+    """平台驱动契约；实现方只关心“怎么做”，不关心协议。"""
+
+    name: str
+
+    def capture(self) -> str: ...
+
+    def click(self, x: int, y: int) -> None: ...
+
+    def type_text(self, text: str) -> None: ...
+
+    def press_key(self, key: str) -> None: ...
+
+
+class CuaError(RuntimeError):
+    """动作非法、步数超限、会话不存在，都走同一个错误类型。"""
+
+
+@dataclass
+class CuaSession:
+    """一次 Computer-Use 会话：驱动 + 步数 + 动作日志。"""
+
+    session_id: str
+    thread_id: str
+    driver: CuaDriver
+    max_steps: int = 20
+    steps: int = 0
+    closed: bool = False
+    log: list[dict[str, Any]] = field(default_factory=list)
+
+    def _check_open(self) -> None:
+        if self.closed:
+            raise CuaError("会话已关闭")
+        if self.steps >= self.max_steps:
+            raise CuaError(f"超过步数上限 {self.max_steps}")
+
     def act(self, action: dict[str, Any]) -> dict[str, Any]:
         """执行一个动作；先校验再执行，非法动作不消耗步数。"""
         self._check_open()
@@ -136,22 +171,193 @@ my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
         record = {"type": kind, "step": self.steps, "frame": frame}
         self.log.append(record)
         return {"ok": True, "step": self.steps, "remaining": self.max_steps - self.steps, "frame": frame}
+
+    def screen(self) -> dict[str, Any]:
+        self._check_open()
+        return {"session_id": self.session_id, "step": self.steps, "frame": self.driver.capture()}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class CuaRegistry:
+    """进程内会话注册；跨进程要换成持久化 + 驱动租约。"""
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, CuaSession] = {}
+        self._lock = threading.Lock()
+
+    def create(
+        self,
+        driver: CuaDriver,
+        *,
+        thread_id: str = "",
+        max_steps: int = 20,
+    ) -> CuaSession:
+        sid = f"cua-{uuid.uuid4().hex[:12]}"
+        session = CuaSession(
+            session_id=sid,
+            thread_id=thread_id,
+            driver=driver,
+            max_steps=max(1, int(max_steps)),
+        )
+        with self._lock:
+            self._sessions[sid] = session
+        return session
+
+    def get(self, session_id: str) -> CuaSession:
+        with self._lock:
+            session = self._sessions.get(session_id)
+        if session is None:
+            raise CuaError(f"会话不存在：{session_id}")
+        return session
+
+    def close(self, session_id: str) -> None:
+        session = self.get(session_id)
+        session.close()
+        with self._lock:
+            self._sessions.pop(session_id, None)
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+
+_REGISTRY = CuaRegistry()
+
+
+def get_cua_registry() -> CuaRegistry:
+    return _REGISTRY
 ```
 
-### 3.3 步数与关闭
+### 2.2 HTTP 路由与最小应用
 
-my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
+`NullDriver` 只返回占位画面，不操作真实桌面。路由的每个入口都检查 bridge token。这里的 `main.py` 是本练习的最小应用；后续章节在同一应用上增加其他路由。
+
+my-agent-flow/backend/app/gateway/routers/cua.py
 ```python
-def _check_open(self):
-    if self.closed:
-        raise CuaError("会话已关闭")
-    if self.steps >= self.max_steps:
-        raise CuaError(f"超过步数上限 {self.max_steps}")
+"""Computer-Use API：建会话、执行动作、取当前画面。
+
+鉴权：所有 CUA 路由都要 `x-bridge-token`，且环境变量 `MYAF_BRIDGE_TOKEN` 必须配置。
+当前只接 NullDriver（记录动作、返回占位画面）；真实截图/点击驱动按平台另接。
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
+
+router = APIRouter()
+
+
+class NullDriver:
+    """占位驱动：不碰真实桌面，只记录动作并返回固定画面标记。"""
+
+    name = "null"
+
+    def __init__(self) -> None:
+        self.actions: list[tuple[str, object]] = []
+
+    def capture(self) -> str:
+        return f"null-frame:{len(self.actions)}"
+
+    def click(self, x: int, y: int) -> None:
+        self.actions.append(("click", (x, y)))
+
+    def type_text(self, text: str) -> None:
+        self.actions.append(("type", text))
+
+    def press_key(self, key: str) -> None:
+        self.actions.append(("key", key))
+
+
+class SessionIn(BaseModel):
+    thread_id: str = ""
+    max_steps: int = 20
+
+
+class ActionIn(BaseModel):
+    type: str
+    x: int | None = None
+    y: int | None = None
+    text: str | None = None
+    key: str | None = None
+
+
+def _auth(token: str | None) -> None:
+    from myagentflow.tools.host_direct.bridge_auth import verify_bridge_token
+
+    if not verify_bridge_token(token):
+        raise HTTPException(status_code=401, detail="CUA 需要有效 bridge token")
+
+
+def _registry():
+    from myagentflow.cua.session import get_cua_registry
+
+    return get_cua_registry()
+
+
+@router.post("/cua/sessions")
+def create_session(body: SessionIn, x_bridge_token: str | None = Header(default=None)) -> dict:
+    _auth(x_bridge_token)
+    session = _registry().create(NullDriver(), thread_id=body.thread_id, max_steps=body.max_steps)
+    return {"session_id": session.session_id, "max_steps": session.max_steps}
+
+
+@router.post("/cua/sessions/{session_id}/act")
+def act(session_id: str, body: ActionIn, x_bridge_token: str | None = Header(default=None)) -> dict:
+    _auth(x_bridge_token)
+    from myagentflow.cua.session import CuaError
+
+    try:
+        return _registry().get(session_id).act(body.model_dump(exclude_none=True))
+    except CuaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/cua/sessions/{session_id}/screen")
+def screen(session_id: str, x_bridge_token: str | None = Header(default=None)) -> dict:
+    _auth(x_bridge_token)
+    from myagentflow.cua.session import CuaError
+
+    try:
+        return _registry().get(session_id).screen()
+    except CuaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/cua/sessions/{session_id}")
+def close(session_id: str, x_bridge_token: str | None = Header(default=None)) -> dict:
+    _auth(x_bridge_token)
+    from myagentflow.cua.session import CuaError
+
+    try:
+        _registry().close(session_id)
+    except CuaError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True}
 ```
 
-先查关闭再查步数：关闭后不该报「步数超限」，那会误导排查。
+my-agent-flow/backend/app/gateway/main.py
+```python
+from fastapi import FastAPI
+from app.gateway.routers.cua import router as cua_router
 
-### 3.4 失败点
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="my-agent-flow")
+    app.include_router(cua_router, prefix="/api")
+    return app
+```
+
+### 2.3 复现步骤
+
+把以上三个文件保存到同一 `my-agent-flow` 工程，在项目根目录运行内嵌用例。它同时走会话层和 HTTP 路由，不会访问真实桌面。
+
+```bash
+完成会话、路由与最小应用后，按 §3.2 运行四项正文测试。
+```
+
+### 2.4 失败点
 
 - `NullDriver` 不产生真实画面：前端拿到 `null-frame:N` 只能验证协议，不能验证视觉。
 - 会话表是进程内内存：服务重启后 session_id 全部失效。
@@ -161,23 +367,23 @@ def _check_open(self):
 |---|---|---|---|
 | 1 | `cua/session.py` | 协议、会话、注册表 | `CuaDriver`、`CuaSession.act`、`CuaRegistry` |
 | 2 | `app/gateway/routers/cua.py` | HTTP 接口 + 鉴权 + `NullDriver` | `create_session`、`act`、`screen` |
-| 3 | `app/gateway/main.py` | 挂载路由 | `cua_router` |
+| 3 | `app/gateway/main.py` | 本练习的最小应用 | `create_app` |
 | 4 | `tests/chapters/test_ch03_05_cua.py` | 协议与鉴权 | 4 个用例 |
 
-### 3.5 为什么先做 NullDriver
+### 2.5 为什么先做 NullDriver
 
 真实 CUA 需要平台授权（macOS 辅助功能、屏幕录制），在 CI 里不可用。先把「鉴权 → 会话 → 动作 → 观察」这条链用 NullDriver 跑通，再换驱动时只需要实现四个方法。
 
-### 3.6 取舍：白名单动作 vs 自由脚本
+### 2.6 取舍：白名单动作 vs 自由脚本
 
 - 白名单动作：可控、可审计，但表达力有限（复杂拖拽要加动作）。
 - 自由脚本：表达力强，但等于给模型执行任意代码，风险高于 shell。
 
 当前选白名单，拖拽/滚动列进完整化。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -186,19 +392,19 @@ def _check_open(self):
 | 边界 | `test_step_limit_and_close` | 超步数拒绝，关闭后不可读屏 |
 | 安全 | `test_api_requires_token_and_works` | 无 token 401，配了能建会话/执行/关闭 |
 
-### 4.2 运行
+### 3.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_05_cua.py -q
+PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_05_cua.py -q
 ```
 
-历史测试结果（未由本轮复跑）：`4 passed`。
+预期：`4 passed`。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch03_05_cua.py`
+`my-agent-flow/backend/tests/chapters/test_ch03_05_cua.py`
 
 ```python
 """第 03.5 章：Computer-Use 会话层与鉴权的最小行为测试。
@@ -305,28 +511,11 @@ def test_api_requires_token_and_works(monkeypatch):
     assert client.get("/api/cua/sessions/missing/screen", headers=headers).status_code == 400
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+从统一练习根目录运行 §3.2 命令，预期 4 passed；本章通过 NullDriver 验证动作校验、步数限制和令牌鉴权，不执行真实桌面操作。
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_05_cua.py -q
-```
-
-预期：`4 passed`。失败时先查：`MYAF_BRIDGE_TOKEN` 是否设置、header 名是否为 `x-bridge-token`、`max_steps` 是否小于 1（会被夹到 1）。
-
-### 5.2 空目录验收命令
-
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_05_cua.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
-
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **真实驱动**：Playwright（浏览器）与平台原生（桌面）各实现一份 `CuaDriver`。
 2. **视觉定位**：截图 + 模型/OCR 输出坐标，替代「模型猜坐标」。
@@ -338,13 +527,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；当前只完成协议层。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做真实截图/点击，不接 Playwright 或平台驱动。
 - 不做视觉定位、不做 OCR。
 - 不做会话持久化、不做按用户隔离。
 - 不做拖拽/滚动/组合键等动作。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 03.6 的 MCP 工具与 Skills 会成为新的工具来源；CUA 不走普通工具表（它需要会话，不是一次性调用），两者不能混在同一执行器里。

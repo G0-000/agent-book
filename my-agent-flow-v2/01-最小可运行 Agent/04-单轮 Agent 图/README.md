@@ -52,23 +52,7 @@
 
 **最小验收**：单轮调用返回新 `AIMessage`；同 thread 第二轮模型输入有 3 条（首轮 user、首轮 assistant、第二轮 user），图状态返回 4 条（再加第二轮 assistant）。随后用工厂创建的离线模型接入 Prompt 和图，验证完整调用链。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021) → [`h:agents/lead_agent/graph_cache.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/graph_cache.py)
-
-先修知识与实验：[agent_learning · 图与停止条件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/04_conditional_routing.md) · [篇级代码](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的图在 `call_model` 前后还有预算裁剪、工具路由、审批、记忆检索和事件发射。01.4只做「system + 模型调用」；01.5加入工具路由，01.6把图事件转成SSE，第02篇再加入上下文适配器。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -79,7 +63,7 @@ flowchart TD
     E --> F[END]
 ```
 
-### 3.1 节点函数
+### 2.1 节点函数
 
 01.3 已安装 `langchain-core`、`langgraph` 并创建 Prompt。接续同一练习目录，在同一个 `graph.py` 中实现本章图；工厂返回的离线模型必须使用 LangChain 的 `AIMessage`，才能被 `MessagesState` 正确合并。
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
@@ -112,7 +96,7 @@ def build_graph(model, checkpointer=None, system_prompt: str = ""):
 
 这个闭环只要求传入对象实现 `invoke(messages)`。这里没有「读文件、查数据库、写日志」等副作用；工具节点和检查点由后续小节逐步增加。
 
-### 3.2 无工具与有工具的分叉
+### 2.2 无工具与有工具的分叉
 
 下面只展示图边的变化，用于说明 01.5 会插入的位置；本章最小实现保持无工具，不要复制这段依赖 `tools`、`call_tools` 和 `route_after_model` 的片段。
 
@@ -130,7 +114,7 @@ else:
 
 单轮图不是「工具图的简化参数版」，而是编译时就不加节点：少一个节点就少一条边，路由逻辑不存在。
 
-### 3.3 失败点
+### 2.3 失败点
 
 - 模型抛异常：图不吞异常，交给 `stream_graph` 转 error 事件。
 - 空回复：`AIMessage(content="")` 照常入状态；是否算失败由路由层的 `_safe_append` 决定（空文本不写库）。
@@ -192,7 +176,6 @@ def test_factory_prompt_and_graph_work_together_offline():
 
     config = AppConfig(
         models=[ModelConfig(name="offline", model="offline", vendor="stub")],
-        primary_model="offline",
     )
     model = create_chat_model(config=config)         # vendor=stub → 得到离线替身，不花 token
     seen = []
@@ -227,11 +210,11 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 | 3 | `app/gateway/routers/chat.py` | 装配 checkpointer/system/context | `build_graph(...)` 调用处 |
 | 4 | `backend/tests/agents/test_ch01_04_graph_minimal.py` | 单轮、同线程历史及工厂到图接线 | `test_single_turn_without_checkpoint`、`test_same_thread_restores_dialogue_history`、`test_factory_prompt_and_graph_work_together_offline` |
 
-### 3.4 为什么用 `MessagesState` 而不是自定义状态
+### 2.4 为什么用 `MessagesState` 而不是自定义状态
 
 `MessagesState` 的 `messages` 通道带 `add_messages` reducer：节点返回一条 `AIMessage`，会被追加而不是覆盖。自定义状态要自己实现 reducer，容易写成「覆盖历史」。
 
-### 3.5 编译时注入 checkpointer
+### 2.5 编译时注入 checkpointer
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
@@ -241,9 +224,9 @@ return graph.compile(checkpointer=checkpointer)
 
 `checkpointer=None` 也能编译：LangGraph 允许无状态图。这个口子很重要——单元测试不该被迫建 SQLite 文件。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -251,7 +234,7 @@ return graph.compile(checkpointer=checkpointer)
 | 接线 | `test_same_thread_restores_dialogue_history` | 模型输入 3 条历史消息，图状态含 4 条消息 |
 | 工厂到图 | `test_factory_prompt_and_graph_work_together_offline` | 工厂模型接受 system/user 消息并返回可合并的 `AIMessage` |
 
-### 4.2 运行
+### 3.2 运行
 
 从与 01.1 相同的练习根目录运行：
 
@@ -261,13 +244,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 本章代码和两个用例都写在正文中；不依赖仓库内端到端测试。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/agents/test_ch01_04_graph_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/agents/test_ch01_04_graph_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出代码）。
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 从 01.1 建立的练习根目录运行；`PYTHONPATH` 和测试路径均相对于该目录：
 
@@ -277,16 +260,16 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 预期：`3 passed`。失败时先查：`checkpointer` 是否传了同一个实例、`thread_id` 是否一致、模型替身是否实现 `invoke` 并返回 `AIMessage`。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **错误/空回复策略**：空回复现在照常进状态；应区分「模型说完了」和「模型返回空」。
 2. **多节点编排**：单轮图是基线；01.5 加工具节点，04.3 加事件与取消。
@@ -297,13 +280,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 每项都要有独立测试；当前只完成最小单轮。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做工具循环（01.5 的 `tools` 节点才是）。
 - 不做错误分类与重试；异常原样抛给流层。
 - 不做图级超时、不做并行工具。
 - 不做「消息表 → 图状态」重建。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 01.5 会在 `call_model` 与 `END` 之间插 `tools` 节点；`route_after_model` 的判断必须只看最后一条 `AIMessage` 的 `tool_calls`，不能看历史里有没有工具调用。

@@ -26,7 +26,7 @@
             └── test_ch04_02_consolidate.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -53,23 +53,7 @@
 
 **最小验收**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 条目不会被删。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:memory/consolidate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/consolidate.py) → [`h:memory/episodes.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/episodes.py) → [`h:authz/runtime_identity.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/authz/runtime_identity.py)
-
-先修知识与实验：[agent_learning · 巩固和事实冲突](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md) · [篇级代码](../../05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的巩固还包含：vitality 衰减、归档阈值、GC、冲突策略配置、审计日志、异步任务化。本章只做「合并 + pin 保护」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -84,7 +68,7 @@ flowchart TD
     H --> J[stats]
 ```
 
-### 3.1 选 keep
+### 2.1 选 keep
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
@@ -95,7 +79,7 @@ for cand in live[1:]:
 
 `_keep_prefer` 的比较顺序是「pin → importance → confidence → updated_at」。pin 在第一位，因为人工固定的事实优先级高于模型评分。
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py` 创建或修改 `_keep_prefer`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_02_consolidate.py -q`，确认同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
 
@@ -119,7 +103,7 @@ def _keep_prefer(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     return a if ka >= kb else b
 ```
 
-### 3.3 相似度
+### 2.3 相似度
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
@@ -140,7 +124,7 @@ def _similarity(a, b) -> float:
 
 英文按词、中文按字符 bigram；纯词集合对中文几乎无效（没有空格分词），所以要加 bigram。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 同 subject 但层不同：当前仍合并，可能把「事件」并进「事实」。
 - 合并后内容变长：`_merge_content` 没有长度上限，可能超过单条 600 字限制。
@@ -153,17 +137,17 @@ def _similarity(a, b) -> float:
 | 3 | `memory/facade.py` | 对外入口 | `consolidate` |
 | 4 | `tests/chapters/test_ch04_02_consolidate.py` | 合并与保护 | 6 个用例 |
 
-### 3.5 为什么巩固不调模型
+### 2.5 为什么巩固不调模型
 
 模型合并会「改写语义」，而且同一输入两次结果不同，难排查。先用确定性规则清掉明显重复，把「语义冲突」留给人工或后续策略。
 
-### 3.6 取舍：supersede vs 物理删
+### 2.6 取舍：supersede vs 物理删
 
 `supersede` 只软删并记 keeper：能回答「这条为什么不见了」，也能在 keeper 被删后恢复。代价是表持续增长，需要 GC（未做）。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -174,7 +158,7 @@ def _similarity(a, b) -> float:
 | 阈值 | `test_should_enqueue_threshold` | 只判断条数，不派任务 |
 | 注入 | `test_prompt_wraps_untrusted_and_compact_filters` | 巩固后的注入声明与过滤 |
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -184,9 +168,9 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 
 历史测试结果（未由本轮复跑）：`6 passed`。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch04_02_consolidate.py`
+`my-agent-flow/backend/tests/chapters/test_ch04_02_consolidate.py`
 
 ```python
 """一、文件说明
@@ -310,9 +294,9 @@ def test_prompt_wraps_untrusted_and_compact_filters():
     assert format_memory_for_injection({}) == ""
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -322,16 +306,16 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 
 预期：`6 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否真的相同、相似度阈值是否被传成 0（会把无关条目合并）。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **vitality 衰减**：按 `last_accessed_at` 降权，长期不用的先归档。
 2. **GC**：删除 `deleted_at` 超过 N 天的行，控制表大小。
@@ -343,7 +327,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；当前只完成确定性合并。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做衰减、归档、GC；`decay_factor/archive_vitality/gc_*` 参数被显式 `del`。
 - 不做语义冲突检测，只做「同 subject 保留最优」。
@@ -351,6 +335,6 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 - 不做异步任务；阈值只返回 bool。
 - 不做跨命名空间合并。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 05.4 的队列要决定「什么时候触发巩固」；如果每条记忆写完都巩固，成本会随条数平方增长。

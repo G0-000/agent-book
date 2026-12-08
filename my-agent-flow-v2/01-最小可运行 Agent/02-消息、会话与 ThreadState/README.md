@@ -10,7 +10,7 @@
 
 **前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/(未找到相对目标路径)`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -49,23 +49,7 @@
 
 **本章验收**：同 thread 追加三条 → `seq` 为 1/2/3，`list_messages(limit=2)` 返回第 2、3 条；图历史接线不属于本章已实现验收。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`ThreadState`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L77) → [`h:persistence/chat_message_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_message_repositories.py)
-
-先修知识与实验：[agent_learning · 消息角色与状态合并](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/02_core_concepts.md) · [篇级代码](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-本章只实现消息表的追加、读取、计数和删除；会话列表与检查点重建留待对应章节接线，不将目标架构误写成本章已经完成的功能。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -79,7 +63,7 @@ flowchart TD
     H --> I[checkpoint_id / values / metadata]
 ```
 
-### 3.1 追加与读取
+### 2.1 追加与读取
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
@@ -120,7 +104,7 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
     return int(row[0]) + 1
 ```
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 接续 01.1 初始化的练习根目录，不要重新建项目。创建仓储和测试目录，再按下方代码块顺序追加到同一个仓储文件；最后保存本章测试。测试验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
 
@@ -211,7 +195,7 @@ def test_message_repository_is_scoped_by_thread():
 
 锁 + `MAX(seq)+1` 一起做：两个请求同时追加同 thread 时，第二个会等第一个提交，不会都拿到 2。
 
-### 3.3 标题只更新一次
+### 2.3 标题只更新一次
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py
 ```python
@@ -224,7 +208,7 @@ else:
 
 首条消息决定标题；后续消息只刷新 `updated_at`。否则会话列表会随最后一句乱跳。
 
-### 3.4 检查点快照刻意收窄
+### 2.4 检查点快照刻意收窄
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py
 ```python
@@ -247,7 +231,7 @@ return {
 | 5 | `app/gateway/routers/chat.py` | 生产路由的双写接线（本章未在空目录实现） | `_safe_append` |
 | 6 | `backend/tests/test_messages_minimal.py` | 仓储行为 | 1 个用例，代码见 2.1 |
 
-### 3.5 失败隔离
+### 2.5 失败隔离
 
 my-agent-flow/backend/app/gateway/routers/chat.py
 ```python
@@ -262,21 +246,21 @@ def _safe_append(thread_id: str, role: str, content: str) -> None:
 
 归档失败只记日志：回答已经生成，不能因为落库挂了就把整轮判成失败。代价是「消息表可能缺一条」，要靠审计日志补。
 
-### 3.6 两份事实源的对齐方式
+### 2.6 两份事实源的对齐方式
 
 - 目标写路径：`/api/chat` 先追加 user/assistant 消息，图运行时由 checkpointer 保存状态；本章练习没有此路由。
 - 目标读路径：前端会话列表读 `sessions` + `list_messages`；图恢复读检查点。本章练习只提供 `list_messages`。
 - 不做：以消息表为唯一事实源重建图状态；这需要「消息 → 图状态」的投影，本章没有实现。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 正常 | `test_message_repository_is_scoped_by_thread` | seq 连续、不同会话从 1 开始、limit 取最近、计数与按会话删除 |
 
-### 4.2 运行
+### 3.2 运行
 
 从与 01.1 相同的练习根目录运行：
 
@@ -286,17 +270,17 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_mi
 
 该练习只测试本节创建的消息表，不依赖尚未教学的会话仓储或图检查点。
 
-### 4.3 历史编号说明
+### 3.3 历史编号说明
 
-测试文件名沿用早期章号（`test_ch01_03_messages.py` 是「消息仓储」，不是 v2 的 01.3 Prompt）。读文档时以本章 §4 给出的完整路径为准。
+测试文件名沿用早期章号（`test_ch01_03_messages.py` 是「消息仓储」，不是 v2 的 01.3 Prompt）。读文档时以本章 §2 给出的完整路径为准。
 
-### 4.4 完整测试文件（可直接保存后运行）
+### 3.4 完整测试文件（可直接保存后运行）
 
-`backend/tests/test_messages_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/test_messages_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 从与 01.1 相同的练习根目录运行：
 
@@ -306,16 +290,16 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_mi
 
 预期：`1 passed`。失败时先查是否按顺序粘贴了同一路径下的多个代码块，以及 `limit` 是否按最新 N 条读取后再恢复正序。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **聊天回读消息表**：`/api/chat` 第二轮应从消息表拼历史，再与检查点比对；现在是「图自己记，消息表只写」。
 2. **会话列表 API**：`list_sessions_for_ui` 有仓储，没有路由；前端拿不到列表。
@@ -326,13 +310,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_mi
 
 每项都要有独立测试；当前空目录练习只完成消息仓储用例。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做消息表 → 图状态的重建；检查点仍是图恢复的唯一来源。
 - 不做会话列表路由、不做导出；04.4 才谈分享导出。
 - 不校验 `role` 合法性；由调用方保证。
 - 不做写失败补偿，缺消息只体现在审计日志。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 01.3 的 system prompt 要在本轮消息前面临时插入；它不能写进消息表，也不能写进检查点历史，否则第二轮会多出一条 system 事实。

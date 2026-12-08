@@ -8,7 +8,7 @@
 
 **前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/config/model_config.py`、`backend/packages/harness/myagentflow/config/app_config.py`、`backend/packages/harness/myagentflow/models/factory.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -37,19 +37,7 @@
 - 普通超长输出保留开头和结尾，中间插入省略标记；超过字符阈值的完整结果落盘。
 - 落盘使用内容哈希命名，同一结果重复处理会命中同一文件。目录不可写时退回截断摘要。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:context/model_request_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/model_request_token_estimate.py) → [`h:context/capability_token_estimate.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/capability_token_estimate.py) → [`h:context/tool_tokens.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/context/tool_tokens.py)
-
-先修知识与实验：[agent_learning · 输入预算与输出预留](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/02_context_window.md) · [篇级代码](../../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/README.md#章节)
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 `256_000` 窗口按 90% 得到 `230_400`，但绝对上限将压缩阈值限制为 `150_000`；`100_000` 窗口按比例得到 `90_000`。压缩完成后，跨轮回填上限是阈值除以 `1.22`，同轮则除以 `1.5`。
 
@@ -162,6 +150,20 @@ def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
             break
         prefix += char
     return prefix
+
+
+def formatted_truncate_tool_output(text: str, max_tokens: int) -> str:
+    """在 token 预算内保留截断提示和原文首尾。"""
+    raw = str(text or "")
+    if not raw or max_tokens <= 0:
+        return ""
+    if count_tool_tokens(raw) <= max_tokens:
+        return raw
+    header = (
+        f"Warning: truncated output (original token count: {count_tool_tokens(raw)})\n"
+        f"Total output lines: {len(raw.splitlines()) or 1}"
+    )
+    return truncate_text_to_token_budget(f"{header}\n\n{raw}", max_tokens)
 ```
 
 结果超过落盘阈值时，用内容哈希保存原文，并返回简短信封。目录由 `MYAF_DATA_DIR` 指定，默认写到当前目录下的 `.myagentflow/tool-results`。
@@ -176,7 +178,10 @@ import os
 from pathlib import Path
 
 from myagentflow.context.tool_tokens import count_tool_tokens
-from myagentflow.tools.tool_output_truncation import truncate_text_to_token_budget
+from myagentflow.tools.tool_output_truncation import (
+    formatted_truncate_tool_output,
+    truncate_text_to_token_budget,
+)
 
 THRESHOLD_CHARS = 10_000          # 超过 1 万字符才落盘
 SUMMARY_MAX_TOKENS = 200          # 落盘失败时的兜底摘要最多 200 token
@@ -218,15 +223,15 @@ def maybe_persist(content: str, tool_name: str, tool_call_id: str,
         return summary or f"[persist failed; {count_tool_tokens(content)} tokens omitted]"
 ```
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 完整测试文件（可直接保存后运行）
+### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/context/test_ch02_01_budget.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/context/test_ch02_01_budget.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出代码）。
 
-## 5. 验收
+## 4. 验收
 
-把以下测试保存为 `backend/tests/context/test_ch02_01_budget.py`。它验证压缩阈值与配额、200 token 头尾截断，以及完整文件落盘和重复调用稳定性；测试只调用本章刚创建的模块。
+把以下测试保存为 `backend/tests/context/test_ch02_01_budget.py`。它验证压缩阈值与配额、200 token 头尾截断、带提示截断，以及完整文件落盘和重复调用稳定性；测试只调用本章刚创建的模块。
 
 my-agent-flow/backend/tests/context/test_ch02_01_budget.py
 ```python
@@ -255,6 +260,14 @@ def test_truncation_keeps_head_tail_within_budget():
     assert "middle omitted" in result                                # 中间被替换成标记
     assert count_tool_tokens(result) <= 200                          # 且没超预算
 
+def test_formatted_output_stays_within_token_budget():
+    from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
+
+    text = "HEAD\n" + ("x" * 4_000) + "\nTAIL"
+    result = formatted_truncate_tool_output(text, 200)
+    assert "Warning: truncated output" in result
+    assert count_tool_tokens(result) <= 200
+
 def test_large_output_is_saved_once(tmp_path, monkeypatch):
     monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))   # 把落盘目录指到临时目录
     text = "tool-result-" * 2_000                         # 约 24k 字符，超过 1 万阈值
@@ -274,19 +287,19 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 预期 `3 passed`。本练习没有实现完整的对话压缩器，也不运行仿写仓库中依赖其他模块的历史测试；它验证本章的阈值、截断和落盘边界。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_01_budget.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 估算器只服务于本地预算决策，正式调用仍应记录供应商 usage。工具结果落盘目录需要受控访问；信封只包含文件路径和预览，不代表模型自动拥有读取该路径的权限。
 
-### 6.1 下一章依赖
+### 5.1 下一章依赖
 
 02.2 会在本章预算概念上比较全量、滑窗和摘要策略；本章代码不依赖下一章实现。
