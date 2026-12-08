@@ -27,7 +27,7 @@
             └── test_ch03_06_mcp_skills.py    ← 本章测试
 ```
 
-> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：11 passed，覆盖stdio请求、ToolRegistry桥接、配置装配、默认审批、manifest和插件失败隔离。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -54,11 +54,7 @@
 
 **最小验收**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 
-## 2. 设计边界
-
-本章实现本地 stdio MCP 客户端、注册表桥接、插件加载与 Skill manifest 安装。MCP 客户端与服务端是不同方向的接口；本章不实现 HTTP/SSE、OAuth 或按需发现工具。工具 schema 会占用模型上下文，装配时应使用稳定命名空间并拒绝重名。
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -75,7 +71,7 @@ flowchart TD
     M --> N[SkillRegistry.install]
 ```
 
-### 3.1 JSON-RPC 收发
+### 2.1 JSON-RPC 收发
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/client.py
 ```python
@@ -136,7 +132,7 @@ class McpClient:
 
 一次请求对应一次响应。**不做并发请求**：id 配对需要读线程，本章先保证顺序正确。
 
-### 3.2 给现有 AppConfig 增加 MCP 配置
+### 2.2 给现有 AppConfig 增加 MCP 配置
 
 不要重建01.1的项目。先在现有配置类中加一个默认空的 `mcp` 字段；配置文件缺少该节时不会启动子进程。保留01.1的 `primary_model` 与 `create_chat_model` 行为。
 
@@ -317,7 +313,7 @@ def reset_clients() -> None:
     _clients = []
 ```
 
-### 3.3 按配置装配 MCP Server
+### 2.3 按配置装配 MCP Server
 
 my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
 ```python
@@ -385,7 +381,7 @@ class SkillRegistry:
 
 版本只认三段数字：`v1.0` 或日期版本会让「谁更新」无法比较。
 
-### 3.4 manifest 校验
+### 2.4 manifest 校验
 
 先用 `tools/list` 得到 schema，再用闭包固定远端名称；本地执行时调用 `tools/call`。
 
@@ -393,7 +389,7 @@ my-agent-flow/backend/packages/harness/myagentflow/mcp/bridge.py
 ```python
 """MCP → ToolRegistry 的桥：外部 MCP server 的工具变成本地工具。
 
-对齐 EvoFlow 的「MCP 工具进注册表」这一步，只做最小面：
+先把 MCP 工具转换成统一规格，再加入本地工具注册表；本章只做最小闭环：
 `tools/list` → `ToolSpec`（name/description/inputSchema）→ `tools/call` 回灌文本。
 未做：HTTP/SSE 传输、OAuth、重连、工具名冲突策略、生命周期托管。
 """
@@ -466,7 +462,7 @@ def _make_caller(client: McpToolClient, remote_name: str):
     return call
 ```
 
-### 3.5 桥接到本地 ToolRegistry
+### 2.5 桥接到本地 ToolRegistry
 
 把 `package.module:function` 拆开导入；导入失败记日志并返回 `None`，宿主继续启动。
 
@@ -527,7 +523,7 @@ def load_all(specs: list[PluginSpec]) -> dict[str, Callable[..., Any]]:
     return loaded
 ```
 
-### 3.6 插件加载与失败隔离
+### 2.6 插件加载与失败隔离
 
 - MCP server 写了日志到 stdout：会污染 JSON 行，必须要求它只输出协议行（真实 server 通常写 stderr）。
 - 子进程卡死：`readline()` 会永久阻塞；本章没有超时。
@@ -541,21 +537,21 @@ def load_all(specs: list[PluginSpec]) -> dict[str, Callable[..., Any]]:
 | 4 | `skills/registry.py` | manifest 校验与安装 | `Manifest`、`read_manifest`、`SkillRegistry` |
 | 5 | `tests/chapters/test_ch03_06_mcp_skills.py` | 四条链路（含 MCP→ToolRegistry） | 6 个用例 |
 
-### 3.7 失败点
+### 2.7 失败点
 
 HTTP/SSE 传输要额外处理鉴权、重连、会话 id；stdio 把「协议本身」讲清楚，也最适合本地工具服务器。
 
-### 3.8 为什么 MCP 先做 stdio
+### 2.8 为什么 MCP 先做 stdio
 
 HTTP/SSE 传输还需要鉴权、重连和会话 id；本章先用 stdio 把 MCP 请求/响应协议讲清楚。
 
-### 3.9 取舍：自动注册 vs 显式桥接
+### 2.9 取舍：自动注册 vs 显式桥接
 
 MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -564,7 +560,7 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 | 失败 | `test_skill_manifest_rejects_bad_version` | `v1.0` 被拒 |
 | 容错 | `test_plugin_load_and_failure_isolation` | 好插件返回函数，坏插件返回 None |
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：练习根目录（以下命令从 `my-agent-flow` 根目录运行）
 
@@ -574,7 +570,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 组件与装配共 11 项正文测试。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_assembly.py`
 
@@ -842,7 +838,11 @@ def test_mcp_bridge_does_not_overwrite_builtin():
         register_mcp_tools(reg, _FakeMcp())
 ```
 
-## 6. 完整化与边界
+## 4. 验收
+
+从统一练习根目录运行 §3.2 命令，本批独立目录结果为 11 passed；覆盖 MCP 工具注册、桥接、插件隔离与 Skills 清单校验。
+
+## 5. 完整化与边界
 
 将 `mcp` 写入 `config.yaml` 根层，与 models、checkpointer 和 storage 同级。`mcp.servers` 每项包含 `name`、命令参数列表 `command` 和可选 `prefix`。默认前缀为 `mcp__<name>__`。`POST /api/chat` 装配服务器工具，列表为空时跳过。坏条目或单个 server 装配失败记录日志。
 
@@ -850,8 +850,8 @@ def test_mcp_bridge_does_not_overwrite_builtin():
 
 后续阅读 HTTP 传输、OAuth、超时重连、缓存及 Skills 生命周期时，对照原仓对应服务和测试入口。
 
-执行 §4 命令，核对 stdio 回环、坏条目隔离、命名注册、空配置、默认审批和白名单。现有装配测试使用替身；远端 HTTP／OAuth、超时重连和热插拔需要专项验证。
+执行 §3 命令，核对 stdio 回环、坏条目隔离、命名注册、空配置、默认审批和白名单。现有装配测试使用替身；远端 HTTP／OAuth、超时重连和热插拔需要专项验证。
 
-### 6.1 下一章依赖
+### 5.1 下一章依赖
 
 03.7 的策略要覆盖「外部工具」：MCP/插件工具默认不属于 shell，若直接放行，等于绕过审批。桥接时必须给每个工具标权限级别。

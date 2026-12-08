@@ -1,18 +1,10 @@
 # 第 05 篇　长期记忆与资产
 
-[上一篇](../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md)
+[上一篇](../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md)
 
 学习阶段为「逐个加功能」。加入工作区、用户、字段名组成的记忆键，保存偏好值和出处。
 
 **本篇从哪里开始：** 打开 [05.1 长期记忆写入：atom 与 namespace](01-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E5%86%99%E5%85%A5%EF%BC%9Aatom%20%E4%B8%8E%20namespace/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
-
-## 读 EvoFlow 源码
-
-- **长期记忆写入：atom 与 namespace**。[`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/namespaces.py) → [`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/store.py) → [`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/document_codec.py)
-- **召回、快照与注入**。[`h:memory/facade.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/facade.py) → [`h:memory/recall_snapshot.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/recall_snapshot.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
-- **异步抽取与更新队列**。[`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/queue.py) → [`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/updater.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
-
-按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 

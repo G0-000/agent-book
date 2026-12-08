@@ -26,7 +26,7 @@
         └── test_ch03_02_chain_body.py    ← 本章测试
 ```
 
-> **复现状态**：本页正文测试验证链顺序及01.5图→ToolExecutor→Audit→echo→ToolMessage集成；策略与审批尚未闭合。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -51,23 +51,7 @@
 
 **最小验收**：正文测试检查洋葱顺序及01.5图的echo工具调用经过执行器和审计后返回最终答复。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021) → [`h:persistence/audit_log.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/audit_log.py) → [`h:tools/tool_result_shaper.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_result_shaper.py)
-
-先修知识与实验：[agent_learning · 中间件的进入与退出](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langchain/08_production_patterns.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的执行器还做：参数校验、超时、结果截断/落盘、并发控制、幂等、审批恢复。本章正文闭合「链 + 执行器 + 成功/失败审计」；策略与审批需03.7定义后再接入。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 下图是工具执行与策略审计的目标链；本页实际代码接入链、执行器和Audit，不含Policy/审批。
 
@@ -85,7 +69,7 @@ flowchart TD
     J --> K[Audit 记录 ok/cost 退出]
 ```
 
-### 3.1 链组装与执行器
+### 2.1 链组装与执行器
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
@@ -284,11 +268,11 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 
 从 `my-agent-flow` 运行：`PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_02_chain_body.py -q`，预期 `2 passed`。第二项从01.5图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
 
-### 3.2 策略与审批的接点
+### 2.2 策略与审批的接点
 
 策略还依赖 `Decision`、审批存储和图/API传入的 `approval_id`，不是一段 `if` 就能接好。03.7实现判定与审批校验前，不要把策略中间件加入本章执行器，也不要把它称为已通过的闭环。
 
-### 3.3 失败点
+### 2.3 失败点
 
 - 中间件自身抛异常：会中断整次调用，图回灌 `ERROR`；中间件必须自己保证不抛非业务异常。
 - 审计与策略顺序反了：被拒绝的调用会看不到审计记录。
@@ -302,24 +286,24 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 | 4 | `agents/lead_agent/graph.py` | 接收可选执行器并传递tool_call_id | `build_graph(..., tool_executor=...)` |
 | 5 | `backend/tests/tools/test_ch03_02_chain_body.py` | 链顺序与图接入执行器/审计 | 正文提供的2个用例 |
 
-### 3.4 为什么不让图直接调用工具
+### 2.4 为什么不让图直接调用工具
 
 图的职责是编排模型回合；把治理逻辑直接写进各个图节点会造成入口不一致，因此由图调用唯一的 `ToolExecutor`。
 
-### 3.5 取舍：异常 vs 结构化结果
+### 2.5 取舍：异常 vs 结构化结果
 
 接入策略后，拒绝异常才会由图转为 `ERROR:` 文本。本章实测的是执行器和审计，未实测策略；不能据此声称已区分拒绝与执行失败。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 顺序 | `test_chain_enters_forward_and_exits_reverse` | 进入正序、退出逆序 |
 | 集成 | `test_graph_tool_call_runs_through_executor_and_audit` | 01.5图调用注册工具，审计成功并回灌 |
 
-### 4.2 运行
+### 3.2 运行
 
 从 `my-agent-flow` 运行正文链测试：
 
@@ -329,13 +313,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 正文测试：`2 passed`；仓库测试不是正文复现证据。
 
-### 4.3 测试范围
+### 3.3 测试范围
 
-本章只运行§3.1给出的正文测试文件。仓库中的 `tests/chapters/test_ch03_02_executor.py`、`test_ch03_03_middleware.py`、`test_ch03_07_policy.py` 依赖此页未完整实现的策略与审批模块，不能复制后当成本章教程的通过证据。
+本章只运行 §3.2 给出的正文测试文件。仓库中的 `tests/chapters/test_ch03_02_executor.py`、`test_ch03_03_middleware.py`、`test_ch03_07_policy.py` 依赖此页未完整实现的策略与审批模块，不能复制后当成本章教程的通过证据。
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 从 `my-agent-flow` 运行正文链测试：
 
@@ -345,11 +329,11 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 预期：`2 passed`。策略拒绝、审批恢复、审计落库没有本章实现与正文测试。
 
-### 5.2 空目录验收
+### 4.2 空目录验收
 
-从01.1创建的统一练习根目录运行§4.2命令；本章没有独立 `tests/chapters` 测试文件。
+从01.1创建的统一练习根目录运行§3.2命令；本章没有独立 `tests/chapters` 测试文件。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **结构化结果**：统一返回 `{ok, code, output}`，区分拒绝/超时/校验失败/执行失败。
 2. **参数校验中间件**：按 `input_schema` 校验，早于策略层，避免危险命令先过审批再因参数错失败。
@@ -361,13 +345,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 每项都要有独立测试；本章正文完成链、ToolExecutor与成功/失败审计的最小实现；策略执行、审批、超时、并发与审计持久化仍未完成。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做参数校验、超时、截断、并发、幂等。
 - 不接策略与审批；待03.7实现后再补图集成测试。
 - 审计只进日志文件，不入库、不提供查询。
 - 不区分「策略拒绝」与「工具失败」的错误码。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 03.3 的命令工具会带来真实副作用；它必须复用本执行器，否则策略与审计对 `run_command` 不生效。

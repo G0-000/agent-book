@@ -1,19 +1,10 @@
 # 第 07 篇　编排与多 Agent
 
-[上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [源码索引](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
+[上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
 
 学习阶段为「多功能协作」。拆成 research 与 draft 两个节点，草稿只能收到显式依赖的结果。
 
 **本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
-
-## 读 EvoFlow 源码
-
-- **Plan 解析与目标图**。[`g:routers/plans.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/plans.py) → [`load_bound_main_task_plan`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/plan_on_task.py#L15) → [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
-- **Workflow 与 App Center**。[`g:routers/apps.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/apps.py) → [`validate_app_definition`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_validator.py#L70) → [`start`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
-- **子代理、隔离与结果汇总**。[`get_subagent_config`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/registry.py#L106) → [`h:subagents/executor.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/executor.py) → [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/runtime_guard.py)
-- **失败恢复与幂等**。[`h:collab/runner_epoch.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/runner_epoch.py) → [`h:collab/workflow_reconciler.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_reconciler.py) → [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
-
-按入口、数据结构、执行和回执的顺序记录关键符号。逐章的仿写文件和测试可以从[对照表](../EvoFlow-源码与功能索引.md#按章对照源码与仿写证据)打开。
 
 ## 运行与验收
 

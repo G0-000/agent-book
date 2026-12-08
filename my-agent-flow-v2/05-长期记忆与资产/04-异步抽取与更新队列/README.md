@@ -27,7 +27,7 @@
             └── test_ch05_04_worker.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -54,23 +54,7 @@
 
 **最小验收**：同 thread 两次入队 → 一条 item、`due_at` 顺延；到期后 `flush_queue` 抽 2 条、只写 1 条（一条空内容被丢），且可用关键词召回。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:agents/memory/queue.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/queue.py) → [`h:agents/memory/updater.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/memory/updater.py) → [`h:agents/middlewares/memory_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/memory_middleware.py)
-
-先修知识与实验：[agent_learning · 异步队列和重试](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) · [篇级代码](../../05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的 MemoryUpdater 链还包含：会话结束触发、抽取去重、冲突写回、任务状态表、多 worker 租约、失败告警。本章只做「防抖 + 抽取 + 写回 + 退避」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -88,7 +72,7 @@ flowchart TD
     K --> L[ack]
 ```
 
-### 3.1 防抖合并
+### 2.1 防抖合并
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 ```python
@@ -104,7 +88,7 @@ item.due_at = now + self.debounce_seconds
 
 每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py` 创建或修改 `tick`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，确认单次 tick 处理 1 项、写入 1 项，待处理数归零。
 
@@ -123,7 +107,7 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
         return stats
 ```
 
-### 3.3 抽取协议
+### 2.3 抽取协议
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
 ```python
@@ -136,7 +120,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 `_parse_json_array` 先找 ```json 围栏，再退化到首个 `[...]`；两次都失败返回空列表，不抛异常——抽取失败不等于系统失败。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 队列在进程内：重启丢未处理项；要做持久化得落表。
 - `debounce_seconds=0`：每次入队立即可取，测试方便，线上会造成每轮一次抽取。
@@ -149,17 +133,17 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 | 3 | `memory/facade.py` | 落库与噪声过滤 | `remember` |
 | 4 | `tests/chapters/test_ch05_04_updater.py` | 队列与抽取 | 5 个用例 |
 
-### 3.5 为什么队列不直接写库
+### 2.5 为什么队列不直接写库
 
 写库是「模型产出 → 代码校验 → 存储」三级；队列只负责调度。把写库放进队列会让「抽取失败」和「写库失败」混在一起，退避策略也没法分开。
 
-### 3.6 取舍：内存队列 vs 持久化队列
+### 2.6 取舍：内存队列 vs 持久化队列
 
 内存队列零依赖、延迟低；重启丢任务，也无法多 worker 消费。当前选内存，持久化列进完整化。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -169,7 +153,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 | 容错 | `test_extract_empty_and_bad_json` | `[]` 与非 JSON 都返回空 |
 | 失败 | `test_flush_failure_keeps_item` | 模型抛错时任务保留并计数 |
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -179,9 +163,9 @@ uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04
 
 抽取、更新与 worker 测试合计 10 项。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch05_04_updater.py`
+`my-agent-flow/backend/tests/chapters/test_ch05_04_updater.py`
 
 ```python
 """第 05.4 章：记忆异步抽取与更新队列的最小行为测试。
@@ -291,7 +275,7 @@ def test_flush_failure_keeps_item():
     assert q.due(now=100)[0].attempts == 1
 ```
 
-`backend/tests/chapters/test_ch05_04_worker.py`
+`my-agent-flow/backend/tests/chapters/test_ch05_04_worker.py`
 
 ```python
 """05.4：抽取队列接上聊天入口与后台 worker。
@@ -455,27 +439,27 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
         reset_app_config()
 ```
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch05_04_updater.py backend/tests/chapters/test_ch05_04_worker.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 `/api/chat` 成功收尾时将用户消息和回答交给 `enqueue_exchange`。应用 lifespan 启停 `MemoryWorker`，按配置 `memory.worker_interval` 轮询，默认 5 秒。队列在进程内合并同一 subject 的上下文，worker 提取到期项、写入 atom 并确认处理。
 
 持久化与跨进程认领、模型额度隔离和队列指标可以沿相同链路扩展。当前跨轮偏好的课堂用例使用替身和临时目录。
 
-运行 §4 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。进程重启后仍保留未处理队列的能力需要额外的持久化方案和测试。
+运行 §3 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。进程重启后仍保留未处理队列的能力需要额外的持久化方案和测试。
 
-### 6.1 下一章依赖
+### 5.1 下一章依赖
 
 05.5 的产物与事项会被抽取成记忆；如果抽取把「事项 ID」当事实写进 atom，巩固时会被合并掉。

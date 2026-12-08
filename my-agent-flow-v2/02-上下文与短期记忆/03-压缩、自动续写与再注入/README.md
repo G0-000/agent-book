@@ -10,7 +10,7 @@
 
 **前置**：读本章前，你应当已经按第 03.3 章建好 `backend/packages/harness/myagentflow/agents/persona.py`、`backend/packages/harness/myagentflow/agents/lead_agent/prompt.py`、`backend/packages/harness/myagentflow/agents/lead_agent/graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -51,23 +51,7 @@
 
 **本章验收**：假模型连续截断两次时第二次输入仍含原问题和此前完整回答；完成的回答进入图状态，下一轮同 thread 能收到这条回答。摘要选择和失败回退由02.2提供，本章测试通过图调用检查最终回答写回 thread。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:agents/compaction_trigger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/compaction_trigger.py) → [`h:agents/context_compaction_core.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/context_compaction_core.py) → [`h:agents/middlewares/context_compaction_middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py)
-
-先修知识与实验：[agent_learning · 压缩与再注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_context_engineering/03_long_horizon.md) · [篇级代码](../../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-本章接入02.2的阈值判断、旧轮摘要回调、最近轮回填和01.4图调用。摘要只用于当前模型请求，不写入历史；工具结果分级裁剪、摘要失败冷却、压缩事件和人工编辑摘要仍未实现。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -86,7 +70,7 @@ flowchart TD
     K --> L[下一轮重新 prepare / 再注入]
 ```
 
-### 3.1 压缩与回填
+### 2.1 压缩与回填
 
 - 触发：`tokens >= compact_threshold(context_length)`。
 - 保留：从最新轮往回装，直到不超过 `refill_target(threshold)`。
@@ -94,11 +78,11 @@ flowchart TD
 - 回注：`prepare_context()` 返回带 `SUMMARY_MARKER` 的临时 `SystemMessage`，放在最近轮之前；`ContextAwareModel` 不把裁剪或摘要后的列表写进 checkpointer。
 - 实际摘要服务（如何调用真实模型、摘要质量怎么评估）仍需由调用方提供；本章的集成用替身函数，避免调用在线服务。
 
-### 3.2 续写判定
+### 2.2 续写判定
 
 `needs_continuation()` 只认 provider 的 `finish_reason` 或 `stop_reason`；不用回答长度猜测截断，因为短回答也可能是正常结论。
 
-### 3.3 本章实现步骤
+### 2.3 本章实现步骤
 
 在 02.2 建立的同一练习根目录中，把下方代码保存为 `context/continuation.py`。它只对没有工具调用且结束原因属于长度截断的回答续写，并限制追加调用次数。
 
@@ -350,7 +334,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 预期 `7 passed`。测试从新练习目录创建fake model、上下文策略、续写适配器和01.4图；第二轮调用能从同 thread 读到完整续写结果，摘要测试则检查旧轮压缩与临时 system 回注。
 
-### 3.4 续写目标的失败点
+### 2.4 续写目标的失败点
 
 - 摘要调用异常或摘要超预算 → 02.2的 `prepare_context()` 退回滑窗，并由02.2正文测试覆盖。
 - 续写第二次仍 `length` → 继续到 `max_continuations`，到上限停止。
@@ -362,15 +346,15 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 | 1 | `context/continuation.py` | 截断判定、累计续写与上下文模型适配器 | `needs_continuation`、`continue_truncated_answer`、`ContextAwareModel` |
 | 2 | `tests/context/test_ch02_03_continuation_minimal.py` | 多次续写上下文、工具边界、次数上限和跨轮图状态 | 正文提供的 6 个用例 |
 
-### 3.5 摘要函数的边界
+### 2.5 摘要函数的边界
 
 摘要函数只接收将被移出的旧轮，返回的文本还要重新计入预算。真实模型摘要失败或超预算时，02.2保留最近完整轮；提示中标记摘要为参考数据。
 
-### 3.6 接到01.4的图
+### 2.6 接到01.4的图
 
 先把基础模型包装为 `ContextAwareModel`，再把包装后的对象传给01.5的 `build_graph`。适配器准备上下文、执行必要的有限续写，最后只返回一条合并后的 `AIMessage`，由 `MessagesState` 追加到 thread。
 
-### 3.7 下一轮再注入
+### 2.7 下一轮再注入
 
 练习测试在同一 `thread_id` 发起第二轮，确认模型输入含上一轮完整回答。摘要和裁剪消息只影响当前调用，checkpoint 仍保存用户和最终 assistant 消息，因此下一轮重新基于完整 thread 选择策略。
 
@@ -381,9 +365,9 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 本练习验证了“不写回”：摘要只进入当轮模型输入，下一轮基于 checkpoint 中的对话重新选择上下文。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -396,7 +380,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 | 摘要接线 | `test_graph_summarizes_old_turn_and_reinjects_summary` | 压缩旧轮后，摘要与当前请求进入模型输入 |
 | 预算接线 | `test_tool_schema_reserve_survives_graph_binding_and_reaches_model` | schema 预留经适配器传到裁剪，再进入图模型调用 |
 
-### 4.2 运行
+### 3.2 运行
 
 ```bash
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
@@ -404,13 +388,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 从 01.1 建立的练习根目录 `my-agent-flow` 运行，预期 `8 passed`。连续续写时，每次模型输入都包含原始上下文、已生成的全部回答和继续提示；图测试检查摘要回注与最终回答写入同一 thread。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/context/test_ch02_03_continuation_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+`backend/tests/context/test_ch02_03_continuation_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出代码）。
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 ```bash
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
@@ -418,16 +402,16 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 预期：`8 passed`。失败时先查 `response_metadata`、第二次调用是否保留前文、schema 预留是否进入 `prepare_context`、摘要是否进入模型输入，以及 thread 是否复用了同一个 `thread_id`。替身摘要器不代表真实摘要模型的质量。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **工具结果分级裁剪**：旧工具结果先清空或保留头尾，再决定是否摘要。
 2. **摘要失败冷却**：同一 thread 摘要连续失败后暂停一段时间，避免每轮都多打一次失败请求。
@@ -438,7 +422,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 这些扩展项需要各自测试；当前图集成覆盖短期上下文选择、有限续写和同 thread 的最终回答，不覆盖真实摘要模型、摘要质量评估或长期压缩持久化。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不把摘要写回 checkpointer，因此不能声称“永久压缩历史”。
 - 不做工具结果分级 prune；旧工具输出可能仍占预算。
@@ -446,6 +430,6 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 - 不做压缩事件与前端提示。
 - 续写只处理“无 tool_calls 的截断回答”；工具循环中的截断不在本章范围。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 02.4将记忆片段通过01.3的 prompt 构造器注入同一张图；它是短期上下文之外的另一类 system 数据片段。

@@ -26,7 +26,7 @@
             └── test_ch03_05_cua.py    ← 本章测试
 ```
 
-> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：4 passed。练习接的是NullDriver占位画面，不执行真实桌面动作。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@ Computer-Use 的核心是「感知 → 行动 → 再感知」的循环，本章
 
 **最小验收**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`g:routers/browser_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_bridge.py) → [`g:routers/browser_snapshots.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_snapshots.py) → [`g:routers/cua_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/cua_bridge.py)
-
-先修知识与实验：[agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐标缩放、OCR/视觉模型定位、动作失败重试、会话级录制回放。本章只做协议与鉴权，**不能声称「浏览器自动化已完成」**。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,7 +71,7 @@ flowchart TD
     J --> K[log + 返回 frame/step/remaining]
 ```
 
-### 3.1 会话层
+### 2.1 会话层
 
 先安装 HTTP 测试依赖，再创建完整的动作协议与会话表。先校验动作，再执行并计步，因此非法坐标不会消耗步数。
 
@@ -246,7 +230,7 @@ def get_cua_registry() -> CuaRegistry:
     return _REGISTRY
 ```
 
-### 3.2 HTTP 路由与最小应用
+### 2.2 HTTP 路由与最小应用
 
 `NullDriver` 只返回占位画面，不操作真实桌面。路由的每个入口都检查 bridge token。这里的 `main.py` 是本练习的最小应用；后续章节在同一应用上增加其他路由。
 
@@ -365,15 +349,15 @@ def create_app() -> FastAPI:
     return app
 ```
 
-### 3.3 复现步骤
+### 2.3 复现步骤
 
 把以上三个文件保存到同一 `my-agent-flow` 工程，在项目根目录运行内嵌用例。它同时走会话层和 HTTP 路由，不会访问真实桌面。
 
 ```bash
-完成会话、路由与最小应用后，按 §4.2 运行四项正文测试。
+完成会话、路由与最小应用后，按 §3.2 运行四项正文测试。
 ```
 
-### 3.4 失败点
+### 2.4 失败点
 
 - `NullDriver` 不产生真实画面：前端拿到 `null-frame:N` 只能验证协议，不能验证视觉。
 - 会话表是进程内内存：服务重启后 session_id 全部失效。
@@ -386,20 +370,20 @@ def create_app() -> FastAPI:
 | 3 | `app/gateway/main.py` | 本练习的最小应用 | `create_app` |
 | 4 | `tests/chapters/test_ch03_05_cua.py` | 协议与鉴权 | 4 个用例 |
 
-### 3.5 为什么先做 NullDriver
+### 2.5 为什么先做 NullDriver
 
 真实 CUA 需要平台授权（macOS 辅助功能、屏幕录制），在 CI 里不可用。先把「鉴权 → 会话 → 动作 → 观察」这条链用 NullDriver 跑通，再换驱动时只需要实现四个方法。
 
-### 3.6 取舍：白名单动作 vs 自由脚本
+### 2.6 取舍：白名单动作 vs 自由脚本
 
 - 白名单动作：可控、可审计，但表达力有限（复杂拖拽要加动作）。
 - 自由脚本：表达力强，但等于给模型执行任意代码，风险高于 shell。
 
 当前选白名单，拖拽/滚动列进完整化。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -408,7 +392,7 @@ def create_app() -> FastAPI:
 | 边界 | `test_step_limit_and_close` | 超步数拒绝，关闭后不可读屏 |
 | 安全 | `test_api_requires_token_and_works` | 无 token 401，配了能建会话/执行/关闭 |
 
-### 4.2 运行
+### 3.2 运行
 
 从 `my-agent-flow` 项目根目录运行：
 
@@ -418,7 +402,7 @@ PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters
 
 预期：`4 passed`。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/chapters/test_ch03_05_cua.py`
 
@@ -527,7 +511,11 @@ def test_api_requires_token_and_works(monkeypatch):
     assert client.get("/api/cua/sessions/missing/screen", headers=headers).status_code == 400
 ```
 
-## 6. 完整化与边界
+## 4. 验收
+
+从统一练习根目录运行 §3.2 命令，预期 4 passed；本章通过 NullDriver 验证动作校验、步数限制和令牌鉴权，不执行真实桌面操作。
+
+## 5. 完整化与边界
 
 1. **真实驱动**：Playwright（浏览器）与平台原生（桌面）各实现一份 `CuaDriver`。
 2. **视觉定位**：截图 + 模型/OCR 输出坐标，替代「模型猜坐标」。
@@ -539,13 +527,13 @@ def test_api_requires_token_and_works(monkeypatch):
 
 每项都要有独立测试；当前只完成协议层。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做真实截图/点击，不接 Playwright 或平台驱动。
 - 不做视觉定位、不做 OCR。
 - 不做会话持久化、不做按用户隔离。
 - 不做拖拽/滚动/组合键等动作。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 03.6 的 MCP 工具与 Skills 会成为新的工具来源；CUA 不走普通工具表（它需要会话，不是一次性调用），两者不能混在同一执行器里。

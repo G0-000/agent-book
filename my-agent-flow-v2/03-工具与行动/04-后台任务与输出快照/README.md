@@ -27,7 +27,7 @@
             └── test_ch03_02_host_direct.py    ← 本章测试
 ```
 
-> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：6 passed，覆盖后台启动、输出快照与停止；HTTP远程控制和持久化仍未实现。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -56,23 +56,7 @@
 
 **最小验收**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`g:routers/background_bash.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/background_bash.py) → [`h:tools/large_result_store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/large_result_store.py) → [`h:tools/tool_output_truncation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_output_truncation.py)
-
-先修知识与实验：[agent_learning · 后台状态与输出引用](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输出增量游标、退出码事件推送。本章只做「启动 + 尾部快照 + 停止」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -90,7 +74,7 @@ flowchart TD
     K --> L[kill + cancelled]
 ```
 
-### 3.1 任务表、输出快照与停止
+### 2.1 任务表、输出快照与停止
 
 在03.3已经创建的目录中，将任务生命周期完整放入 `background_bash.py`。它保存 task_id、进程和日志路径；读取时只返回日志尾部，并刷新已结束进程的状态。
 
@@ -265,7 +249,7 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
     }
 ```
 
-### 3.2 接到 shell 工具
+### 2.2 接到 shell 工具
 
 把下面的三个入口追加到03.3的 `shell.py`。启动时在 workspace 建日志文件并立即返回任务 id；停止后可用同一个 id 查询最终状态。
 
@@ -412,11 +396,11 @@ def register_shell(registry: ToolRegistry) -> None:
     ))
 ```
 
-### 3.3 本章实现步骤
+### 2.3 本章实现步骤
 
 在已有练习工程中保存上述模块和入口，再运行本章任务表与停止测试；03.3的同步命令、文件测试已在前一章运行，不重复拷贝。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 输出路径所在目录不可写：`mkdir` 或 `open` 抛错，任务根本没起来。
 - 进程启动即失败：日志里通常有 `command not found`，状态在下次读时变 `failed`。
@@ -428,17 +412,17 @@ def register_shell(registry: ToolRegistry) -> None:
 | 2 | `tools/builtins/shell.py` | 工具层启动/读取/停止 | `start_background_command`、`get_background_output` |
 | 3 | `tests/chapters/test_ch03_02_host_direct.py` | 任务表及工具层生命周期 | 6 个用例 |
 
-### 3.5 为什么状态要懒刷新
+### 2.5 为什么状态要懒刷新
 
 没有后台线程轮询：只有人读的时候才 `poll()`。省一个线程，代价是「不读就不知道已结束」。对 Agent 足够——它读输出时状态自然更新。
 
-### 3.6 取舍：进程内表 vs 持久化
+### 2.6 取舍：进程内表 vs 持久化
 
 进程内表简单，重启丢失；持久化要处理「进程已死但状态是 running」的孤儿。本章先接受丢失，孤儿检测列进完整化。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -449,17 +433,17 @@ def register_shell(registry: ToolRegistry) -> None:
 | 接线 | `test_background_lifecycle` | 启动 → 读 → 状态离开 running |
 | 接线 | `test_background_stop` | 停止活动任务后状态为 cancelled |
 
-### 4.2 运行
+### 3.2 运行
 
 从 `my-agent-flow` 项目根目录运行：
 
 ```bash
-按 §4.2 的正文命令运行本章六项测试。
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_02_host_direct.py -q
 ```
 
 预期：`6 passed`。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/chapters/test_ch03_02_host_direct.py`
 
@@ -602,8 +586,11 @@ def test_background_stop(monkeypatch, tmp_path):
 ```
 
 
+## 4. 验收
 
-## 6. 完整化与边界
+从统一练习根目录运行 §3.2 命令，预期 6 passed；确认启动、快照读取、停止与超时状态按测试断言结束。
+
+## 5. 完整化与边界
 
 1. **孤儿回收**：服务启动时扫描「状态 running 但 pid 不存在」的任务，置 `unknown`。
 2. **启动事件**：任务一启动就发事件，前端不必轮询。
@@ -614,13 +601,13 @@ def test_background_stop(monkeypatch, tmp_path):
 
 每项都要有独立测试；当前只完成最小生命周期。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做孤儿回收、不做持久化任务表。
 - 不做增量输出、不做输出滚动上限。
 - 不做启动事件推送；只能轮询 `get_background_output`。
 - 不做线程/进程配额。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 03.5 的 CUA 会话同样是「长生命周期对象」；它不能复用本任务表，因为它还需要保存「当前画面」和动作历史。

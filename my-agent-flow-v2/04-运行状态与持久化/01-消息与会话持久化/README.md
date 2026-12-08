@@ -27,7 +27,7 @@
             └── test_ch04_01_readback.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -56,23 +56,7 @@
 
 **最小验收**：同会话追加 3 条 → `seq` 1/2/3、`count=3`、`limit=2` 取到第 2/3 条；删会话返回 3，重复删返回 0。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`g:routers/chat_sessions.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/chat_sessions.py) → [`h:persistence/chat_session_service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_session_service.py) → [`h:persistence/session_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/session_repositories.py) → [`h:persistence/chat_message_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/chat_message_repositories.py)
-
-先修知识与实验：[agent_learning · 会话读写契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/02_api_service.md) · [篇级代码](../../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 还有：软删、按用户隔离、导出任务；会话列表与分页本章已补（`app/gateway/routers/sessions.py`）。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,7 +71,7 @@ flowchart TD
 
 回读结果交给 `_initial_state`：检查点非空以检查点为准；检查点为空才用消息表回填本轮起点。先读后写，否则刚写入的 user 消息会被当成「上一轮」重复送给模型。
 
-### 3.1 入库
+### 2.1 入库
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
@@ -100,7 +84,7 @@ with db_connection_lock():
 
 SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞吐有限，收益是「不会出现两个 seq=2」。
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/app/gateway/routers/chat.py` 创建或修改 `_initial_state`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q`，确认检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
 
@@ -129,7 +113,7 @@ def _initial_state(graph, config, thread_id: str, text: str, table_history: list
     return {"messages": [*table_history, HumanMessage(content=text)]}
 ```
 
-### 3.3 读取语义
+### 2.3 读取语义
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
@@ -138,7 +122,7 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 
 先倒序取最近 N 条，再翻正序。直接 `ORDER BY seq ASC LIMIT N` 拿到的是最老的 N 条，前端会以为「对话没更新」。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 内容为空：`_safe_append` 直接 return，不写空行。
 - 读历史失败：`_history_from_table` 抛错时按空历史继续，回答不被阻断（只记日志）。
@@ -154,20 +138,20 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 | 5 | `tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
 | 6 | `tests/chapters/test_ch04_01_readback.py` | 聊天回读 + 会话/消息只读接口 | 4 个用例 |
 
-### 3.5 为什么 `seq` 不交给应用计数器
+### 2.5 为什么 `seq` 不交给应用计数器
 
 应用内计数器在「多 worker / 多线程」下必然重号；数据库 `MAX(seq)+1` 加上锁是唯一便宜的强一致来源。
 
-### 3.6 取舍：消息表做主 vs 检查点做主
+### 2.6 取舍：消息表做主 vs 检查点做主
 
 - 消息表做主：人读的事实源稳定，但要让图「重建状态」需要投影逻辑。
 - 检查点做主：图恢复开箱即用，但消息表可能缺行，导出/审计不完整。
 
 当前双写：检查点非空以检查点为准；检查点为空时从消息表回填；两源不一致由 `_log_consistency` 只告警、不自动修复（修复策略留给 04.2）。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -181,7 +165,7 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 
 仓储 3 例在 `tests/chapters/test_ch01_03_messages.py`；回读 4 例在 `tests/chapters/test_ch04_01_readback.py`（文件自述覆盖 04.1 / 01.2）。
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -191,9 +175,9 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_0
 
 预期：`7 passed`（仓储 3 + 回读 4）。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch01_03_messages.py`
+`my-agent-flow/backend/tests/chapters/test_ch01_03_messages.py`
 
 ```python
 """一、文件说明
@@ -269,7 +253,7 @@ def test_session_row_lifecycle(monkeypatch, tmp_path):
     assert get_session_row_for_ui("s1") is None
 ```
 
-`backend/tests/chapters/test_ch04_01_readback.py`
+`my-agent-flow/backend/tests/chapters/test_ch04_01_readback.py`
 
 ```python
 """04.1 / 01.2：聊天回读消息表 + 会话/消息只读接口。
@@ -472,9 +456,9 @@ def test_history_limit_from_config(monkeypatch, tmp_path):
     reset_checkpointer()
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -484,16 +468,16 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_0
 
 预期：`7 passed`（仓储 3 + 回读 4）。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_03_messages.py backend/tests/chapters/test_ch04_01_readback.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. ~~聊天回读~~：已实现——`_history_from_table` 读表，`_initial_state` 检查点优先/空时回填，`_log_consistency` 只告警。
 2. ~~会话列表 API~~：已实现——`GET /api/sessions` 走 `list_sessions_for_ui`（`app/gateway/routers/sessions.py`）。
@@ -504,13 +488,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；聊天回读、会话列表、分页已带测试完成，写补偿、并发、导出未做。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 回读只还原 user/assistant 正文，不还原 tool 消息；两源不一致只告警、不自动修复。
 - 不做写失败补偿，缺行只能查日志。
 - 不做按用户隔离；`thread_id` 由客户端提供。
 - 不做软删、不做导出任务（04.4 接分享）。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 04.2 的检查点恢复要能回答「消息表与检查点谁缺了」；本章只做不一致告警，自动修复仍归 04.2，否则恢复后仍会出现「图记得、表里没有」的对话。

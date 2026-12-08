@@ -27,7 +27,7 @@ pnpm docs:dev
 | [AI Coding](./vibe_coding/) | Vibe Coding 零基础实战（Claude Code / Skills / Codex） | [README](./vibe_coding/README.md) |
 | [evo-flow](./evo-flow/) | EvoFlow 工程知识库（六阶段源码研究 + 架构图谱） | [文档入口](./evo-flow/index.md) |
 | [my-agent-flow](./my-agent-flow/) | EvoFlow 0→1 复刻施工文档（13 部分 / 76 篇，逐章对照源码） | [文档入口](./my-agent-flow/index.md) |
-| [my-agent-flow-v2](./my-agent-flow-v2/README.md) | EvoFlow 源码实战（4 阶段、11 篇、53 章） | [学习路线](./my-agent-flow-v2/README.md) · [源码、功能与知识索引](./my-agent-flow-v2/EvoFlow-源码与功能索引.md) |
+| [my-agent-flow-v2](./my-agent-flow-v2/README.md) | Agent 开发实作（01–10 共 10 篇、50 章） | [学习路线](./my-agent-flow-v2/README.md) |
 
 ## 仓库结构
 

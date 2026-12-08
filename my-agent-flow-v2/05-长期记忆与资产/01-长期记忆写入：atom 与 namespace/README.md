@@ -26,7 +26,7 @@
             └── test_ch04_01_memory.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -54,23 +54,7 @@
 
 **最小验收**：写一条 `subject_key=response_style` 的偏好 → 再写同键新值 → 只留一行、`revision=2`、召回得到新值；低置信度噪声 `remember` 返回 `None`。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:memory/namespaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/namespaces.py) → [`h:memory/store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/store.py) → [`h:memory/document_codec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/memory/document_codec.py)
-
-先修知识与实验：[agent_learning · 长期条目与命名空间](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/03_long_term_memory.md) · [篇级代码](../../05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的写入还包含：LLM 抽取、防抖队列、向量写入、冲突检测、审计日志。本章只做「手工/程序化写入 + 替换 + 噪声过滤」，抽取在 05.4。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -85,7 +69,7 @@ flowchart TD
     H --> I
 ```
 
-### 3.1 噪声过滤
+### 2.1 噪声过滤
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 ```python
@@ -96,7 +80,7 @@ if (conf < 0.55 and not pin and not subject_key
 
 四个豁免条件是「有理由相信它重要」：人工 pin、有主题键、明确来自用户/迁移。否则低置信度的模型抽取会不断污染记忆。
 
-### 3.2 同主题替换
+### 2.2 同主题替换
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
 ```text
@@ -108,13 +92,13 @@ if subject_key:
 
 不插第二行：两行互相矛盾的偏好同时存在，召回时只能靠「谁更新」猜，模型会随机选一条。
 
-### 3.3 失败点
+### 2.3 失败点
 
 - 空 namespace：`remember` 里没有拦，`upsert_atom` 会 `ensure_namespace("")`，等于写进一个「空命名空间」；调用方必须给。
 - 同 subject 但 layer 不同：当前仍合并；是否允许「语义层/情节层各存一条」需要策略。
 - 软删后同 subject 再写：新行 revision 从 1 开始，旧行仍留 `deleted_at`，历史可查但不可召回。
 
-### 3.4 本章实现步骤
+### 2.4 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py` 创建或修改 `agent_ns`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_01_memory.py -q`，确认命名空间是「类型:归属」；解析非法时按 workspace 兜底。
 
@@ -135,17 +119,17 @@ def agent_ns(agent_code: str | None) -> str:
 | 3 | `memory/facade.py` | 写入口与噪声过滤 | `remember`、`forget` |
 | 4 | `tests/chapters/test_ch04_01_memory.py` | 写入/替换/召回 | 9 个用例（跨本章与 05.2） |
 
-### 3.5 为什么 revision 不用时间戳
+### 2.5 为什么 revision 不用时间戳
 
 时间戳只能回答「谁更新」，`revision` 能回答「这是第几版」，且便于比较「哪条更新」。两者都存，各司其职。
 
-### 3.6 取舍：软删 vs 物理删
+### 2.6 取舍：软删 vs 物理删
 
 软删保留回溯能力，代价是查询必须带 `deleted_at IS NULL`，漏一处就会召回已忘内容。当前所有读路径统一过滤，新增查询要遵守同一约定。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -155,7 +139,7 @@ def agent_ns(agent_code: str | None) -> str:
 | 过滤 | `test_facade_noise_filter_and_recall` | 低置信度不写，关键词可召回 |
 | 正常 | `test_get_core_and_format_block` | 核心记忆选择与格式 |
 
-### 4.2 运行
+### 3.2 运行
 
 工作目录：现有仿写项目 `my-agent-flow/backend`。
 
@@ -167,9 +151,9 @@ uv run pytest tests/chapters/test_ch04_01_memory.py -q
 
 历史测试结果（未由本轮复跑）：`9 passed`（包含 05.2 的召回用例）。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch04_01_memory.py`
+`my-agent-flow/backend/tests/chapters/test_ch04_01_memory.py`
 
 ```python
 """一、文件说明
@@ -322,9 +306,9 @@ def test_recall_snapshot_trims_and_copies(data_dir):
     assert recall_snapshot.get_thread_recall("t1") is None
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 验收
+### 4.1 验收
 
 工作目录：现有仿写项目 `my-agent-flow/backend`。
 
@@ -336,16 +320,16 @@ uv run pytest tests/chapters/test_ch04_01_memory.py -q
 
 预期：`9 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。
 
-### 5.2 空目录验收命令
+### 4.2 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_01_memory.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 1. **聊天入口写入**：现在只有测试和手工调用；回答后按策略抽取并写库（05.4 提供队列）。
 2. **向量写入**：`embedding` 参数存在但没算；需要 embedding provider。
@@ -356,13 +340,13 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 每项都要有独立测试；当前只完成组件级写入。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不接聊天/工具入口；没有「什么值得记」的自动策略。
 - 不算 embedding，不做向量检索。
 - 不做跨用户权限；命名空间只是字符串隔离。
 - 不做写入配额与审计。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 05.2 的召回只读已写入的 atom；如果写入没带 `subject_key`，召回会拿到多条相似事实，排序只能靠 importance。

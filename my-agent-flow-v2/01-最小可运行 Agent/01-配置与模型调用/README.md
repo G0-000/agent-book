@@ -36,22 +36,9 @@
 | Provider 适配器 | 把「换供应商」收敛到一个工厂函数 | `create_chat_model()` |
 | 离线替身（Test Double） | 不连网也能验证调用链 | `StubChatModel` |
 
-## 2. EvoFlow 对照
+## 2. 最小实现 {#implementation}
 
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-- [`h:config/app_config.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/app_config.py) → [`h:config/models_yaml.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/config/models_yaml.py) → [`h:models/factory.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/models/factory.py)
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| `ModelConfig` | `ModelConfig`（app_config.py） | 字段 name/model/vendor/base_url/api_key | 砍掉 `use`、网关级默认值合并 |
-| `AppConfig` + `load_app_config` | `AppConfig` + YAML 加载 | YAML → dataclass 列表，并可选指定 `primary_model` | 砍掉环境变量路径、单例缓存 |
-| `create_chat_model` | `create_chat_model`（factory.py） | 按 vendor 分发 | 砍掉 `resolve_run_model` 路由、多供应商分支 |
-| `StubChatModel` | 无（EvoFlow 用真实 provider） | 离线替身 | — |
-
-## 3. 最小实现 {#implementation}
-
-### 3.1 建目录与配置文件
+### 2.1 建目录与配置文件
 
 ```bash
 mkdir -p backend/packages/harness/myagentflow/{config,models} backend/tests
@@ -68,7 +55,7 @@ models:
     vendor: stub
 ```
 
-### 3.2 两个配置类
+### 2.2 两个配置类
 
 `my-agent-flow/backend/packages/harness/myagentflow/config/model_config.py`
 
@@ -115,7 +102,7 @@ def load_app_config(path: str | Path) -> AppConfig:
     )
 ```
 
-### 3.3 替身与工厂
+### 2.3 替身与工厂
 
 `my-agent-flow/backend/packages/harness/myagentflow/models/factory.py`
 
@@ -157,9 +144,9 @@ def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
     raise RuntimeError(f"暂不支持 vendor={entry.vendor}")
 ```
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 场景 | 断言 |
 |---|---|
@@ -168,7 +155,7 @@ def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
 | 固定输出 | `fixed_output` 原样返回 |
 | 未知 vendor | 抛 `RuntimeError` |
 
-### 4.2 完整测试文件（可直接保存后运行）
+### 3.2 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/test_ch01_01_config.py`
 
@@ -208,9 +195,9 @@ def test_unknown_vendor(tmp_path):
         create_chat_model(config=cfg)
 ```
 
-## 5. 验收
+## 4. 验收
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
@@ -219,14 +206,14 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_ch01_01_con
 
 预期：`4 passed`。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做环境变量覆盖、不做配置单例与缓存（第 09 篇治理再补）。
 - 不做多供应商路由；`openai` 分支只是占位，需要时 `uv add langchain-openai`。
 - 不做 token 计量（02.1）。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 01.2 起只依赖本章三样东西：`ModelConfig`、`AppConfig(models=[...])`、`create_chat_model(config=...)`。

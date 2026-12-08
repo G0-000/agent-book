@@ -27,7 +27,7 @@
             └── test_ch06_03_approvals.py    ← 本章测试
 ```
 
-> **复现状态**：本章正文测试已在同一个新练习工程按顺序运行：9 passed，覆盖策略、中间件、参数绑定、API和run取消；审批存储仍为进程内，批准后由客户端重发而非图自动恢复。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@
 
 **最小验收**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:sandbox/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/middleware.py) → [`h:agents/tool_approval_service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/tool_approval_service.py) → [`h:agents/tool_approval_resume.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/tool_approval_resume.py) → [`h:session_tool_binding/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/session_tool_binding/service.py)
-
-先修知识与实验：[agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的审批还包含：持久化审批单、按用户/租户隔离、审批超时事件、批量批准、批准后恢复执行、危险命令 AST 级解析。本章只做「正则判定 + 内存审批 + HTTP 决策」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,7 +71,7 @@ flowchart TD
     G --> J[结果回灌]
 ```
 
-### 3.1 策略正则
+### 2.1 策略正则
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/policy.py
 ```python
@@ -150,7 +134,7 @@ def evaluate(command: str) -> PolicyResult:
     return PolicyResult(Decision.allow, "未命中限制")
 ```
 
-### 3.2 审批单生命周期
+### 2.2 审批单生命周期
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 ```python
@@ -259,7 +243,7 @@ class ApprovalStore:
         return n
 ```
 
-### 3.3 执行前拦截
+### 2.3 执行前拦截
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
 ```python
@@ -348,7 +332,7 @@ class PolicyMiddleware(Middleware):
         return handler(request)
 ```
 
-### 3.4 失败点
+### 2.4 失败点
 
 - 审批单 TTL：`create(ttl=300)`，过期后 `is_approved` 为 False；前端要显示 deadline。
 - `run_id` 为空：中间件用 `run_id=""` 建单，多 run 串单；图里必须传 `run_id`。
@@ -364,18 +348,18 @@ class PolicyMiddleware(Middleware):
 | 6 | `tests/chapters/test_ch03_07_policy.py` | 策略 + 审批 + API | 7 个用例 |
 | 7 | `tests/chapters/test_ch06_03_approvals.py` | 终态与按 run 取消 | 1 个用例 |
 
-### 3.5 为什么中间件只管 shell
+### 2.5 为什么中间件只管 shell
 
 `read_file`/`write_file` 走路径守卫（03.3），不是命令；`echo` 无副作用。策略只对 `run_command` / `start_background_command` 生效，避免「读文件也要审批」把 Agent 卡死。
 
-### 3.6 取舍：异常 vs 挂起
+### 2.6 取舍：异常 vs 挂起
 
 - 异常：实现简单，模型会看到 `ERROR: 审批未完成`，可以继续对话；但本轮无法「批准后自动续跑」。
 - 挂起：LangGraph `interrupt` 能暂停并恢复，但要处理 checkpoint 恢复、前端状态、超时。
 
 当前选异常，把恢复列进完整化；**不能声称「审批流已端到端闭环」**。
 
-### 3.7 审批 HTTP 入口
+### 2.7 审批 HTTP 入口
 
 把 API 挂到轻量 FastAPI 应用的 `/api` 前缀。测试只装配这一条路由，不启动未涉及的后台 worker。
 
@@ -431,9 +415,9 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
     return _to_dict(ap)
 ```
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -447,7 +431,7 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
 | 同源 | `test_policy_decision_shape` | 策略判定只有一套正则 |
 | 终态 | `test_terminal_and_cancel` | 终态不可改，取消按 run 生效 |
 
-### 4.2 运行
+### 3.2 运行
 
 从课程练习根目录、在已初始化的 my-agent-flow 工程中执行：
 
@@ -458,7 +442,7 @@ PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters
 
 本轮结果以独立练习目录的运行输出为准。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/chapters/test_ch03_07_policy.py`
 
@@ -742,7 +726,11 @@ def test_terminal_and_cancel():
     assert b.status == "cancelled"
 ```
 
-## 6. 完整化与边界
+## 4. 验收
+
+从统一练习根目录运行 §3.2 命令，本批独立目录结果为 9 passed；确认拒绝、待审批、批准重试与终态规则。
+
+## 5. 完整化与边界
 
 1. **批准后恢复**：用 LangGraph `interrupt` 暂停图，审批通过后从 checkpoint 续跑，而不是让模型重新发起。
 2. **持久化审批单**：落 SQLite，重启不丢；`run_id` 索引。
@@ -754,13 +742,13 @@ def test_terminal_and_cancel():
 
 每项都要有独立测试；当前只完成「拦截 + 决策」。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做批准后的自动续跑；要客户端带 `approval_id` 重发本轮，而不是服务端自己恢复挂起的图。
 - 不做 AST 级命令解析，正则挡不住改写形态。
 - 不做审批单持久化、租户隔离、超时事件。
 - 不提供「沙箱」隔离（容器/用户降权）；这里只有策略门。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 第 04 篇的运行生命周期要保证「一个 run 的所有审批单随 run 终态收尾」；否则取消后 pending 会一直留在列表里。

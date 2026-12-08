@@ -27,7 +27,7 @@
             └── test_ch05_05_artifacts.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -54,23 +54,7 @@ Agent 干完活要留下「能接着用的东西」，本章有三类资产：
 
 **最小验收**：同一路径的产物两次归一得到同一 id；事项创建/查询/更新/删除走通；非法状态抛 `ValidationError`；`resolve_class` 对不匹配基类抛错。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:artifacts/chat_artifact.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/artifacts/chat_artifact.py) → [`merge_artifacts`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/thread_state.py#L36) → [`h:items/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/items/service.py) → [`h:reflection/resolvers.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/reflection/resolvers.py)
-
-先修知识与实验：[agent_learning · 产物、待办和反思记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_planning/04_reflection.md) · [篇级代码](../../05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的资产层还包含：产物上传与预览、事项派发到子 Agent、结果回写、反思结果自动应用、基于 principal 的可见性。本章做「归一 + CRUD + 解析 + scope 级可见性」；principal 体系尚未接入。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,7 +71,7 @@ flowchart TD
     L -- 是 --> N[类对象]
 ```
 
-### 3.1 稳定 id
+### 2.1 稳定 id
 
 my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 ```python
@@ -101,7 +85,7 @@ elif content:
 
 同一路径不因展示名变化而变 id：前端追加产物时能「更新」而不是「插一条重复」。
 
-### 3.2 本章实现步骤
+### 2.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py` 创建或修改 `artifact_state_key`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q`，确认ThreadState 字符串键：path > url > id。
 
@@ -119,7 +103,7 @@ def artifact_state_key(item: dict[str, Any]) -> str:
     return str(item.get("id") or "").strip()
 ```
 
-### 3.3 事项过滤
+### 2.3 事项过滤
 
 my-agent-flow/backend/packages/harness/myagentflow/items/service.py
 ```python
@@ -131,7 +115,7 @@ if query and query not in blob.lower(): continue
 
 过滤在内存里做：事项量小（个人待办级），先用 JSON 存储，量大了再换 SQL。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - `size` 非数字：归一成 `None`，不抛。
 - 内容超 200k：直接截断，不报错；调用方不知道被截。
@@ -146,17 +130,17 @@ if query and query not in blob.lower(): continue
 | 5 | `reflection/resolvers.py` | 反射解析 | `resolve_variable`、`resolve_class` |
 | 6 | `tests/chapters/test_ch04_03_assets.py` | 三类资产 | 6 个用例 |
 
-### 3.5 为什么产物不是「文件路径」
+### 2.5 为什么产物不是「文件路径」
 
 模型可能产出 URL、HTML、图片；统一成 `{id,type,name,path/url/content}` 后，前端只需一套渲染逻辑。
 
-### 3.6 取舍：JSON 文件 vs SQLite
+### 2.6 取舍：JSON 文件 vs SQLite
 
 事项是低频写、单人读；JSON 文件 + 文件锁足够，也方便用户直接看。代价是并发写要小心，且没有事务。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
@@ -167,7 +151,7 @@ if query and query not in blob.lower(): continue
 | 权限 | `test_items_visibility_scope_filter` | scope 白名单、admin 放行、无 scope fail-closed |
 | 正常 | `test_resolve_variable_and_class` | 变量/类解析 + 基类校验 |
 
-### 4.2 运行
+### 3.2 运行
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -177,9 +161,9 @@ uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_
 
 资产组件和产物图节点测试合计 8 项。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
-`backend/tests/chapters/test_ch04_03_assets.py`
+`my-agent-flow/backend/tests/chapters/test_ch04_03_assets.py`
 
 ```python
 """一、文件说明
@@ -289,7 +273,7 @@ def test_items_visibility_scope_filter(data_dir):
     assert {i["id"] for i in res["items"]} == {a["item"]["id"], b["item"]["id"], o["item"]["id"]}
 ```
 
-`backend/tests/chapters/test_ch05_05_artifacts.py`
+`my-agent-flow/backend/tests/chapters/test_ch05_05_artifacts.py`
 
 ```python
 """05.5：工具产物登记到图状态，并能从检查点读回。
@@ -365,27 +349,27 @@ def test_graph_registers_artifacts(monkeypatch, tmp_path):
     assert "notes/out.md" in snapshot["values"]["artifacts"]
 ```
 
-## 5. 验收
+## 4. 验收
 
-按 §4 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 5.1 空目录验收命令
+### 4.1 空目录验收命令
 
 ```bash
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_03_assets.py backend/tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
-## 6. 完整化与边界
+## 5. 完整化与边界
 
 工具节点在得到结果后调用 `artifacts/collect.py`，按契约收集写文件与结构化 URL 产物并合入 ThreadState。`GET /api/sessions/{id}/artifacts` 可从线程状态读出登记项。先验证一条真实工具结果，再检查图状态和会话读取。
 
 事项 CRUD 用显式传入的作用域过滤。真实账号身份、组织派发、事务写入与结果回写等能力，分别沿 07.2 与 09.4 的入口验收。反思解析的输出可以用来设计后续应用测试。
 
-运行 §4 命令，确认同一产物按约定 ID 合并、工具产物进入图状态、无关 scope 看不到事项。失败时先查数据目录隔离、工具结果形状和事项状态枚举。产物预览、反思自动应用以及身份集成需各自单独验证。
+运行 §2 命令，确认同一产物按约定 ID 合并、工具产物进入图状态、无关 scope 看不到事项。失败时先查数据目录隔离、工具结果形状和事项状态枚举。产物预览、反思自动应用以及身份集成需各自单独验证。
 
-### 6.1 下一章依赖
+### 5.1 下一章依赖
 
 第 06 篇的代码索引与知识库会产出新的 artifact 类型；`normalize_artifact_type` 的别名表要跟着扩，而不是另起一套。

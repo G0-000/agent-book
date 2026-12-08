@@ -28,7 +28,7 @@
             └── test_ch03_03_host_tools.py    ← 本章测试
 ```
 
-> **复现状态**：本章正文测试已在同一个新练习工程按01→02→03顺序运行：7 passed，覆盖路径守卫和直接命令/文件工具。该结果不代表跨平台真实沙箱。
+> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
 
 ## 1. 功能与知识点
 
@@ -55,23 +55,7 @@
 
 **最小验收**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
 
-## 2. EvoFlow 对照
-
-先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
-
-[`h:sandbox/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/tools.py) → [`h:sandbox/security.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/security.py) → [`h:tools/arg_coerce.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/arg_coerce.py)
-
-先修知识与实验：[agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
-
-**与 EvoFlow 的差异**：
-
-EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱敏、跨平台命令映射。本章只做「confine + 超时 + 截断/落盘」。
-
-| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
-|---|---|---|---|
-| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
-
-## 3. 最小实现 {#implementation}
+## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -87,7 +71,7 @@ flowchart TD
     I -- 是 --> K[文件操作]
 ```
 
-### 3.1 路径解析与桥接鉴权
+### 2.1 路径解析与桥接鉴权
 
 在同一工程创建两个完整模块。`resolve()` 先以 workspace 为基准解析相对路径，再折平软链和 `..`；桥接 token 未配置时一律拒绝。
 
@@ -184,7 +168,7 @@ def verify_bridge_token(provided: str | None) -> bool:
     return hmac.compare_digest(provided, expected)
 ```
 
-### 3.2 同步执行与文件工具
+### 2.2 同步执行与文件工具
 
 在 `shell.py` 中粘贴完整同步执行入口；它复用02.1的输出截断和大结果存储。再创建 `workspace_files.py`，所有读写列目录都先走上面的路径守卫。
 
@@ -324,7 +308,7 @@ def register_workspace_files(registry: ToolRegistry) -> None:
     ))
 ```
 
-### 3.3 本章实现步骤
+### 2.3 本章实现步骤
 
 从 `my-agent-flow` 项目根目录运行内嵌测试：
 
@@ -334,7 +318,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 路径守卫 4 项、同步命令与文件操作 3 项，共 7 项；后台任务测试在下一章实现并运行。
 
-### 3.4 失败点
+### 2.4 失败点
 
 - `shell=True`：命令字符串里的 `|`、`&&`、重定向都生效；安全靠策略层（03.7）而非解析。
 - 超时只杀 `subprocess.run` 的子进程，它自己再 fork 的孙进程可能残留（后台任务见 03.4）。
@@ -349,32 +333,32 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 | 5 | `tests/chapters/test_ch03_01_guard.py` | 守卫四类 | 4 个用例 |
 | 6 | `tests/chapters/test_ch03_03_host_tools.py` | 命令与文件 | 3 个用例 |
 
-### 3.5 为什么 `confine` 不是默认
+### 2.5 为什么 `confine` 不是默认
 
 `Policy.disabled` 是默认：老代码/测试调 `resolve()` 时不期望被限制。只有工具入口显式传 `confine`。默认值保守会让隐式调用悄悄越界，这里选择「默认不管、入口必管」。
 
-### 3.6 取舍：shell 字符串 vs argv 列表
+### 2.6 取舍：shell 字符串 vs argv 列表
 
 - 字符串 + `shell=True`：管道、重定向、环境变量都能用，贴近「给 Agent 一台终端」。
 - argv 列表：不能被注入 `; rm -rf`，但丢掉了 shell 能力。
 
 当前选字符串，安全靠「策略 + 审批」，不是靠禁止 shell 语法。
 
-## 4. 内嵌测试
+## 3. 内嵌测试
 
-### 4.1 覆盖矩阵
+### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 正常 | `test_confine_policy` | 区内 resolved，`..` 越界 escaped |
 | 边界 | `test_relative_path_uses_workspace` | 相对路径按 workspace 拼，不看 cwd |
 | 安全 | `test_symlink_escape` | 软链指向区外判 escaped |
-| 兼容 | `test_disabled_follows_evoflow` | disabled 不限制绝对路径 |
+| 兼容 | `test_disabled_path_policy` | disabled 不限制绝对路径 |
 | 正常 | `test_run_command_returns_exit_code` | `echo hi` 返回 `exit=0` |
 | 边界 | `test_run_command_timeout` | 超时返回 `timeout after 1s` |
 | 安全 | `test_file_tools_confine_to_workspace` | `../` 与 `/etc/passwd` 被拒 |
 
-### 4.2 运行
+### 3.2 运行
 
 从 `my-agent-flow` 项目根目录运行：
 
@@ -384,7 +368,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 本轮同一新练习工程复现：7 passed。
 
-### 4.3 完整测试文件（可直接保存后运行）
+### 3.3 完整测试文件（可直接保存后运行）
 
 `my-agent-flow/backend/tests/chapters/test_ch03_01_guard.py`
 
@@ -396,7 +380,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
     test_confine_policy()           confine 下区内文件 resolved，`..` 越界判 escaped。
     test_relative_path_uses_workspace() 相对路径拼到 workspace，不受进程 cwd 影响。
     test_symlink_escape()           软链指向区外时必须判 escaped。
-    test_disabled_follows_evoflow()  disabled 不限制路径，绝对路径照常放行。
+    test_disabled_path_policy()  disabled 不限制路径，绝对路径照常放行。
 
 三、运行
     uv run pytest tests/chapters/test_ch03_01_guard.py -q
@@ -441,7 +425,7 @@ def test_symlink_escape(tmp_path):
     assert result.inside is False
     assert result.decision == "escaped"
 
-def test_disabled_follows_evoflow(tmp_path):
+def test_disabled_path_policy(tmp_path):
     """disabled 不限制路径，绝对路径照常放行。"""
     from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
 
@@ -497,7 +481,11 @@ def test_file_tools_confine_to_workspace(tmp_path):
 
 ```
 
-## 6. 完整化与边界
+## 4. 验收
+
+从统一练习根目录运行 §3.2 命令。本批独立目录结果为 7 passed；覆盖路径约束、同步命令、文件工具和桥接令牌。
+
+## 5. 完整化与边界
 
 1. **环境白名单**：`env=` 只透传 `PATH/HOME/LANG`，不继承 API key。
 2. **输出脱敏**：命中 `sk-`、`token=` 等模式时打码，避免密钥进模型上下文。
@@ -508,13 +496,13 @@ def test_file_tools_confine_to_workspace(tmp_path):
 
 每项都要有独立测试；当前只完成边界与同步执行。
 
-### 6.1 本章不做什么
+### 5.1 本章不做什么
 
 - 不做 env 白名单、不做输出脱敏、不做磁盘配额。
 - 不做跨平台命令兼容；默认 POSIX shell。
 - 不做「命令静态分析」；危险判定交给 03.7 的正则策略。
 - 不做孙进程回收；后台任务另做。
 
-### 6.2 下一章依赖
+### 5.2 下一章依赖
 
 03.4 的后台任务复用同一套 cwd 与守卫；它额外要解决「进程活着的状态」与「输出文件增长」。
