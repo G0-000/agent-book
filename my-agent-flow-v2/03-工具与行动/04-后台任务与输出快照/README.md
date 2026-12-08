@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 04.4 章建好 `backend/packages/harness/myagentflow/memory/facade.py`、`backend/packages/harness/myagentflow/复用01.3 `prompt.py` / 01.4 `graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用03.3的workspace与同步命令边界；本章增加后台任务ID、状态和输出快照，不依赖长期记忆。
 
 **本章结束后你能**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
 
@@ -28,7 +28,7 @@
             └── test_ch03_03_host_tools.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：本章完整闭环尚未在独立目录复现；本页仍有依赖或接线缺口，见[逐章复现缺口审计](../../00-%E6%80%BB%E8%A7%88/%E8%BF%87%E7%A8%8B%E8%AE%B0%E5%BD%95/%E9%80%90%E7%AB%A0%E5%A4%8D%E7%8E%B0%E7%BC%BA%E5%8F%A3%E5%AE%A1%E8%AE%A1-20261208.md)。本章后续测试命令引用仓库用例时，不代表正文代码已闭环。
 
 ## 1. 功能与知识点
 
@@ -41,6 +41,8 @@
 3. **停止**：`proc.kill()` + 置 `cancelled`、`exit_code=-1`；已结束的任务再停是 no-op。
 
 任务表是进程内 `dict`，`list_tasks(running_only, thread_id)` 供面板查询。
+
+**与01.6取消的边界**：01.6在图事件边界检查run取消标志并发 `cancelled`；本章 `stop_task(task_id)` 终止后台子进程并把任务状态改为 `cancelled`。正文目前没有把一个run绑定到它启动的task_id，也没有把 `/api/chat/cancel` 接到 `stop_task`；不能把取消图流说成已停止后台进程。
 
 ### 知识点如何体现
 

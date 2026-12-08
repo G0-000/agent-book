@@ -10,7 +10,7 @@
 
 **前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/context/budget.py`、`backend/packages/harness/myagentflow/context/tool_tokens.py`、`backend/packages/harness/myagentflow/tools/tool_output_truncation.py`、`backend/packages/harness/myagentflow/tools/large_result_store.py`。本章在这些文件旁新增或修改，不会从零重写它们。
 
-**本章结束后你能**：注册 `echo` → `schemas()[0].function.name == "echo"`、`required == ["text"]`、`call("echo", {"text":"hi"}) == "hi"`；调未知工具抛 `KeyError`。
+**本章结束后你能**：注册 `echo`，把 registry 传给01.5的工具图；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
 
 **本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
 
@@ -23,10 +23,10 @@
     │               └── registry.py    ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch01_04_tools.py    ← 本章测试
+            └── test_ch03_01_registry_body.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
+> **复现状态**：正文注册表与echo测试2项通过；本页再加入一项01.5图集成测试。测试都在第01篇已创建的同一练习项目中运行。
 
 ## 1. 功能与知识点
 
@@ -126,8 +126,8 @@ class ToolRegistry:
 按 2.1 在 `tools/registry.py` 新建 `ToolSpec` 与 `ToolRegistry`，包含注册、schema 转换和调用。再创建 echo 模块目录和 `tools/builtins/echo.py`，让 `register_echo` 把 schema 与执行函数注册到 registry：
 
 ```bash
-mkdir -p my-agent-flow/backend/packages/harness/myagentflow/tools/builtins
-touch my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/__init__.py
+mkdir -p backend/packages/harness/myagentflow/tools/builtins backend/tests/tools
+touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/harness/myagentflow/tools/builtins/__init__.py backend/tests/tools/__init__.py
 ```
 
 保存下面两段代码后，在练习根目录运行正文测试。测试直接验证 schema、echo 调用、未知名称和重复注册，不依赖仓库内的测试文件。
@@ -148,7 +148,7 @@ def register_echo(registry: ToolRegistry) -> None:
     ))
 ```
 
-把验证写入本章测试文件：
+把下方代码放入本章测试文件。除schema和调用边界外，再用01.5的 `build_graph` 验证模型工具请求确实经过registry并回到模型：
 
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
@@ -164,6 +164,11 @@ def test_echo_schema_and_call():
     assert schema["parameters"]["required"] == ["text"]
     assert registry.call("echo", {"text": "hi"}) == "hi"
 
+class ScriptedModel:
+    def __init__(self, responses): self.responses, self.calls = list(responses), []
+    def bind_tools(self, schemas): self.schemas = schemas; return self
+    def invoke(self, messages): self.calls.append(list(messages)); return self.responses.pop(0)
+
 def test_unknown_and_duplicate_tools_fail():
     registry = ToolRegistry()
     register_echo(registry)
@@ -171,9 +176,29 @@ def test_unknown_and_duplicate_tools_fail():
         registry.call("missing", {})
     with pytest.raises(ValueError):
         register_echo(registry)
+
+def test_echo_runs_through_the_01_5_graph():
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from myagentflow.agents.lead_agent.graph import build_graph
+
+    registry = ToolRegistry()
+    register_echo(registry)
+    model = ScriptedModel([
+        AIMessage(content="", tool_calls=[{
+            "name": "echo", "args": {"text": "hello"}, "id": "call-1", "type": "tool_call",
+        }]),
+        AIMessage(content="hello"),
+    ])
+    result = build_graph(model, tools=registry).invoke(
+        {"messages": [HumanMessage(content="复述 hello")]}
+    )
+    assert any(isinstance(m, ToolMessage) and m.content == "hello" for m in result["messages"])
+    assert result["messages"][-1].content == "hello"
 ```
 
-从 `my-agent-flow` 运行：`PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q`，预期 `2 passed`。
+`ScriptedModel` 是本测试文件中的离线替身，不需要API密钥。
+
+从 `my-agent-flow` 运行：`PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q`，预期 `3 passed`。
 
 ### 3.4 失败点
 
@@ -185,12 +210,12 @@ def test_unknown_and_duplicate_tools_fail():
 |---|---|---|---|
 | 1 | `tools/registry.py` | 声明 + 注册 + 调用 | `ToolSpec`、`ToolRegistry` |
 | 2 | `tools/builtins/echo.py` | 最小工具样例 | `echo`、`register_echo` |
-| 3 | `agents/lead_agent/graph.py` | 把 schema 绑给模型 | `model.bind_tools(tools.schemas())` |
-| 4 | `tests/chapters/test_ch01_04_tools.py` | schema 与调用 | 2 个用例 |
+| 3 | `agents/lead_agent/graph.py` | 复用01.5工具请求与ToolMessage回灌 | `build_graph(model, tools=registry)` |
+| 4 | `backend/tests/tools/test_ch03_01_registry_body.py` | registry单测与图集成 | 正文提供的3个用例 |
 
 ### 3.5 echo 为什么值得留着
 
-它不是占位符：ToolRegistry → bind_tools → tool_calls → 回灌 的整条链都能用它验证，不引入文件、网络、权限。所有工具循环测试都从它开始。
+第三项正文测试实际跑通 ToolRegistry → `bind_tools` → tool_call → registry.call → ToolMessage → 下一轮模型回复。该例只测echo，不包含执行器中间件；中间件在03.2加入。
 
 ### 3.6 取舍：一张全局表 vs 每会话一张
 
@@ -204,6 +229,7 @@ def test_unknown_and_duplicate_tools_fail():
 |---|---|---|
 | 正常 | `test_echo_schema_and_call` | function schema 形状、required、调用返回 |
 | 失败 | `test_unknown_and_duplicate_tools_fail` | 未注册与重复注册均失败 |
+| 集成 | `test_echo_runs_through_the_01_5_graph` | tool_call经registry执行并回灌，模型返回最终答复 |
 
 ### 4.2 运行
 
@@ -213,48 +239,7 @@ def test_unknown_and_duplicate_tools_fail():
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q
 ```
 
-正文复现：`2 passed`。
-
-### 4.3 完整测试文件（可直接保存后运行）
-
-`backend/tests/chapters/test_ch01_04_tools.py`
-
-```python
-"""一、文件说明
-    第 4 章工具协议：schema 生成、调用与未知工具报错。
-
-二、覆盖
-    test_schema_and_call()  echo 生成 function schema，required 正确，调用返回输入。
-    test_unknown_tool()     调不存在的工具抛 KeyError。
-
-三、运行
-    uv run pytest tests/chapters/test_ch01_04_tools.py -q
-"""
-
-from __future__ import annotations
-
-import pytest
-
-def test_schema_and_call():
-    """echo 生成 function schema，required 正确，调用返回输入。"""
-    from myagentflow.tools.builtins.echo import register_echo
-    from myagentflow.tools.registry import ToolRegistry
-
-    r = ToolRegistry()
-    register_echo(r)
-    schema = r.schemas()[0]
-    assert schema["type"] == "function"
-    assert schema["function"]["name"] == "echo"
-    assert schema["function"]["parameters"]["required"] == ["text"]
-    assert r.call("echo", {"text": "hi"}) == "hi"
-
-def test_unknown_tool():
-    """调不存在的工具抛 KeyError。"""
-    from myagentflow.tools.registry import ToolRegistry
-
-    with pytest.raises(KeyError):
-        ToolRegistry().call("nope", {})
-```
+正文复现：`3 passed`。
 
 ## 5. 验收
 
@@ -266,16 +251,11 @@ def test_unknown_tool():
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q
 ```
 
-预期：`2 passed`。失败时先查：`input_schema.required` 是否写成 `["text"]`，以及是否已按正文运行 `register_echo`。
+预期：`3 passed`。失败时先查schema的required字段、是否注册了echo，以及图调用后是否按相同tool_call_id回灌ToolMessage。
 
 ### 5.2 空目录验收命令
 
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_04_tools.py -q
-```
-
-预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+空目录复现仍从01.1创建的统一练习根目录执行上述命令；不要改用仓库内 `tests/chapters` 的旧用例代替正文测试。
 
 ## 6. 完整化与边界
 
