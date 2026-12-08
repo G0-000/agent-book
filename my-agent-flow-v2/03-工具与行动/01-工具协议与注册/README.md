@@ -50,42 +50,67 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 ```python
-def schemas(self):
-    return [{"type": "function",
-             "function": {"name": s.name, "description": s.description,
-                          "parameters": s.input_schema}}
-            for s in self._tools.values()]
+from dataclasses import dataclass
+from typing import Any, Callable
+
+@dataclass
+class ToolSpec:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    fn: Callable[..., Any]
+
+class ToolRegistry:
+    def __init__(self) -> None:
+        self._tools: dict[str, ToolSpec] = {}
+
+    def register(self, spec: ToolSpec) -> None:
+        if spec.name in self._tools:
+            raise ValueError(f"工具重名：{spec.name}")
+        self._tools[spec.name] = spec
+
+    def schemas(self) -> list[dict[str, Any]]:
+        return [{"type": "function", "function": {
+            "name": s.name, "description": s.description, "parameters": s.input_schema
+        }} for s in self._tools.values()]
+
+    def call(self, name: str, args: dict[str, Any]) -> Any:
+        spec = self._tools.get(name)
+        if spec is None:
+            raise KeyError(f"未注册的工具：{name}")
+        return spec.fn(**args)
+
 ```
 
 不做「从函数签名自动推断 schema」：推断出来的 `required`、枚举、范围往往不准，宁可手写。
 
 ### 本章实现：01-工具协议与注册 {#implementation}
 
-在 `backend/packages/harness/myagentflow/tools/registry.py` 新建本章模块，并将下方 `call` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_04_tools.py -q`，核对：调不存在的工具抛 KeyError。
+按 2.1 在 `tools/registry.py` 新建 `ToolSpec` 与 `ToolRegistry`，包含注册、schema 转换和调用。再创建 echo 模块目录和 `tools/builtins/echo.py`，让 `register_echo` 把 schema 与执行函数注册到 registry：
 
-
-my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
-
-```python
-    def call(self, name: str, args: dict[str, Any]) -> Any:
-        spec = self._tools.get(name)
-        if spec is None:
-            raise KeyError(f"未注册的工具：{name}")
-        return spec.fn(**args)
+```bash
+mkdir -p my-agent-flow/backend/packages/harness/myagentflow/tools/builtins
+touch my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/__init__.py
 ```
+
+保存下面两段代码后，从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_04_tools.py -q`；测试验证 schema、echo 调用与未知工具的 `KeyError`。
+
 
 ### 2.2 调用
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
-```python
-def call(self, name: str, args: dict[str, Any]) -> Any:
-    spec = self._tools.get(name)
-    if spec is None:
-        raise KeyError(f"未注册的工具：{name}")
-    return spec.fn(**args)
-```
-
 `**args` 直接展开：参数名必须和 schema 一致，多一个少一个都由 Python 抛 `TypeError`，不静默忽略。
+
+my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
+```python
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+def register_echo(registry: ToolRegistry) -> None:
+    registry.register(ToolSpec(
+        name="echo", description="原样返回文本",
+        input_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        fn=lambda text: text,
+    ))
+```
 
 ### 2.3 失败点
 

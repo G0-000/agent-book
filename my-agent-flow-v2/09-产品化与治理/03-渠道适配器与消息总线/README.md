@@ -65,12 +65,21 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 ### 本章实现：03-渠道适配器与消息总线 {#implementation}
 
-在 `backend/app/channels/feishu.py` 新建本章模块，并将下方 `parse_message_event` 实现放入该文件。 完成后核对：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
+按顺序完成：在 `my-agent-flow/backend/app/channels/feishu.py` 创建或修改 `parse_message_event`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch09_03_channels.py -q`，确认输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
 
 
 my-agent-flow/backend/app/channels/feishu.py
 
 ```python
+import json
+import re
+from typing import Any
+
+from app.channels.message_bus import InboundMessage, InboundMessageType
+
+_MENTION = re.compile(r"@_user_\w+")
+
+
 def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
     """解析 `im.message.receive_v1`；非文本/缺 chat_id 返回 None，不抛异常。"""
     event = payload.get("event") or {}
@@ -91,7 +100,7 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
         return None
     sender = (event.get("sender") or {}).get("sender_id") or {}
     return InboundMessage(
-        channel_name=FeishuChannel.name,
+        channel_name="feishu",
         chat_id=chat_id,
         text=text,
         user_id=str(sender.get("open_id") or ""),
@@ -104,11 +113,28 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
 
 my-agent-flow/backend/app/channels/message_bus.py
 ```python
-@property
-def thread_id(self) -> str:
-    base = f"{self.channel_name}:{self.chat_id}"
-    topic = self.metadata.get("topic_id")
-    return f"{base}#{topic}" if topic else base
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+class InboundMessageType(StrEnum):
+    CHAT = "chat"
+    COMMAND = "command"
+
+@dataclass
+class InboundMessage:
+    channel_name: str
+    chat_id: str
+    text: str
+    user_id: str = ""
+    msg_type: InboundMessageType = InboundMessageType.CHAT
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def thread_id(self) -> str:
+        base = f"{self.channel_name}:{self.chat_id}"
+        topic = str(self.metadata.get("topic_id") or "").strip()
+        return f"{base}#{topic}" if topic else base
 ```
 
 同一群聊共用一个 thread，checkpointer 才有连续上下文。若按 `message_id` 建 thread，每句话都是新会话，Agent 永远「第一次见你」。
@@ -150,15 +176,47 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 my-agent-flow/backend/app/channels/message_bus.py
 ```python
-async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
-    if self._handler is None:
-        raise RuntimeError("MessageBus 没有设置 handler")
-    result = self._handler(msg)
-    if inspect.isawaitable(result):     # 兼容同步假函数与异步 Agent
-        result = await result
-    reply = OutboundMessage(msg.channel_name, msg.chat_id, str(result or ""))
-    self.channel(msg.channel_name).send(msg.thread_id, reply.text)
-    return reply
+import inspect
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+class Channel(Protocol):
+    name: str
+    def send(self, thread_id: str, text: str) -> None: ...
+
+@dataclass
+class OutboundMessage:
+    channel_name: str
+    chat_id: str
+    text: str
+    is_final: bool = True
+
+ReplyHandler = Callable[[InboundMessage], str | Awaitable[str]]
+
+class MessageBus:
+    def __init__(self) -> None:
+        self._channels: dict[str, Channel] = {}
+        self._handler: ReplyHandler | None = None
+
+    def register(self, channel: Channel) -> None:
+        self._channels[channel.name] = channel
+
+    def set_handler(self, handler: ReplyHandler) -> None:
+        self._handler = handler
+
+    def channel(self, name: str) -> Channel:
+        return self._channels[name]
+
+    async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
+        if self._handler is None:
+            raise RuntimeError("MessageBus 没有设置 handler")
+        result = self._handler(msg)
+        if inspect.isawaitable(result):
+            result = await result
+        reply = OutboundMessage(msg.channel_name, msg.chat_id, str(result or ""))
+        self.channel(msg.channel_name).send(msg.thread_id, reply.text)
+        return reply
 ```
 
 handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就不必起模型。

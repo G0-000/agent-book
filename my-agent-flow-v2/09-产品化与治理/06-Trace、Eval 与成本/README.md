@@ -31,15 +31,42 @@
 
 ### 本章实现：06-Trace、Eval 与成本 {#implementation}
 
-在 `backend/packages/harness/myagentflow/eval/runner.py` 新建本章模块，并将下方 `score` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch11_05_eval.py -q`，核对：同一判分规则要求两个片段：全有才为真，漏一个即为假。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 依次定义 `Case`、`score` 与 `run`；`run` 捕获单条用例异常并继续汇总。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch11_05_eval.py -q`，检查必需片段全有才通过、缺一个就失败。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 
 ```python
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    prompt: str
+    must_contain: tuple[str, ...] = ()
+
+
 def score(case: Case, answer: str) -> bool:
     """回答是否包含用例要求的全部片段。"""
     return all(k in answer for k in case.must_contain)
+
+
+def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
+    results = []
+    for case in cases:
+        try:
+            ok = score(case, answer_fn(case.prompt))
+        except Exception as exc:
+            results.append({"name": case.name, "ok": False, "error": str(exc)})
+            continue
+        results.append({"name": case.name, "ok": ok})
+    passed = sum(1 for result in results if result["ok"])
+    return {"total": len(results), "passed": passed,
+            "rate": round(passed / max(1, len(results)), 3), "results": results}
 ```
 
 ## 3. 仿写与练习

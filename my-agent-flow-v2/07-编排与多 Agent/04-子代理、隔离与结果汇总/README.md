@@ -31,12 +31,33 @@
 
 ### 本章实现：04-子代理、隔离与结果汇总 {#implementation}
 
-在 `backend/packages/harness/myagentflow/subagents/registry.py` 新建本章模块，并将下方 `pick` 实现放入该文件。 完成后核对：标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py` 创建或修改 `pick`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py
 
 ```python
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+@dataclass
+class SubagentSpec:
+    name: str
+    description: str
+    tags: tuple[str, ...]
+    run: Callable[[], str]
+
+class SubagentRegistry:
+    def __init__(self) -> None:
+        self._agents: dict[str, SubagentSpec] = {}
+
+    def register(self, spec: SubagentSpec) -> None:
+        if spec.name in self._agents:
+            raise ValueError(f"子代理重名：{spec.name}")
+        self._agents[spec.name] = spec
+
     def pick(self, wanted_tags: list[str]) -> SubagentSpec | None:
         """标签命中越多越优先；同分取注册更早的（稳定）。"""
         scored = [

@@ -48,9 +48,34 @@ flowchart TD
 ### 2.1 追加与读取
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+```python
+import sqlite3
+import threading
+import time
+
+_db = sqlite3.connect(":memory:", check_same_thread=False)
+_db.execute("CREATE TABLE chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
+_db.commit()
+_lock = threading.RLock()
+
+def create_message_table(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
+    db.commit()
+
+def get_db() -> sqlite3.Connection:
+    return _db
+
+def db_connection_lock():
+    return _lock
+
+def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
+    row = db.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
+    return int(row[0]) + 1
+```
+
 ### 本章实现：02-消息、会话与 ThreadState {#implementation}
 
-在 `backend/packages/harness/myagentflow/persistence/chat_message_repositories.py` 新建本章模块，并将下方 `append_message` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q`，核对：seq 连续、不同会话各自从 1 开始、limit 取最近 N 条、计数正确。
+接续 01.1 初始化的项目。在本节给出的顺序创建 SQLite 表、`get_db`/锁、`_next_seq` 和 `append_message`，然后补上读取、计数、删除三个仓储函数；它们都接收同一个 `thread_id`。将下方最小测试保存为 `backend/tests/test_messages_minimal.py`。在仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/test_messages_minimal.py -q`；它验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
@@ -73,6 +98,55 @@ def append_message(
         )
         db.commit()
         return seq
+```
+
+读取、计数和删除也放在同一模块：
+
+my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+```python
+def list_messages(thread_id: str, limit: int | None = None, *, conn: sqlite3.Connection | None = None) -> list[dict]:
+    db = conn or get_db()
+    sql = "SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq"
+    params: tuple = (thread_id,)
+    if limit is not None:
+        sql = "SELECT seq, role, content, created_at FROM (SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq"
+        params = (thread_id, limit)
+    rows = db.execute(sql, params).fetchall()
+    return [dict(zip(("seq", "role", "content", "created_at"), row)) for row in rows]
+
+def count_messages(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
+    db = conn or get_db()
+    row = db.execute("SELECT COUNT(*) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
+    return int(row[0])
+
+def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
+    db = conn or get_db()
+    with db_connection_lock():
+        cur = db.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
+        db.commit()
+        return cur.rowcount
+```
+
+my-agent-flow/backend/tests/test_messages_minimal.py
+```python
+import sqlite3
+
+from myagentflow.persistence.chat_message_repositories import (
+    append_message, count_messages, create_message_table,
+    delete_messages_for_session, list_messages,
+)
+
+def test_message_repository_is_scoped_by_thread():
+    db = sqlite3.connect(":memory:")
+    create_message_table(db)
+    assert append_message("a", "user", "one", conn=db) == 1
+    assert append_message("a", "assistant", "two", conn=db) == 2
+    assert append_message("b", "user", "other", conn=db) == 1
+    assert [m["content"] for m in list_messages("a", conn=db)] == ["one", "two"]
+    assert [m["content"] for m in list_messages("a", limit=1, conn=db)] == ["two"]
+    assert count_messages("a", conn=db) == 2
+    assert delete_messages_for_session("a", conn=db) == 2
+    assert list_messages("b", conn=db)[0]["content"] == "other"
 ```
 
 锁 + `MAX(seq)+1` 一起做：两个请求同时追加同 thread 时，第二个会等第一个提交，不会都拿到 2。
@@ -107,7 +181,7 @@ return {
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
 | 1 | `persistence/db.py` | 单连接 + 事务锁 | `get_db`、`db_connection_lock` |
-| 2 | `persistence/chat_message_repositories.py` | 追加/读取/计数/清理 | `append_message`、`list_messages` |
+| 2 | `persistence/chat_message_repositories.py` | 建表、追加/读取/计数/清理 | `create_message_table`、`append_message`、`list_messages`、`count_messages`、`delete_messages_for_session` |
 | 3 | `persistence/session_repositories.py` | 会话列表与标题 | `upsert_session_row`、`list_sessions_for_ui` |
 | 4 | `agents/checkpointer/thread_state_reader.py` | 只读线程快照 | `read_thread_state` |
 | 5 | `app/gateway/routers/chat.py` | 写 user/assistant、upsert 会话 | `_safe_append` |
@@ -143,20 +217,17 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
-| 正常 | `test_append_and_list` | seq 连续、不同会话各自从 1 开始、limit 取最近、计数正确 |
-| 边界 | `test_delete_messages_for_session` | 删除返回条数，重复删返回 0 |
-| 接线 | `test_session_row_lifecycle` | upsert 不覆盖标题、列表倒序、删除后查不到 |
-| 正常 | `test_same_thread_keeps_history` | 同 thread 第二轮带上前一轮消息，共 4 条 |
+| 正常 | `test_message_repository_is_scoped_by_thread` | seq 连续、不同会话从 1 开始、limit 取最近、计数与按会话删除 |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从仓库根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
+uv --directory my-agent-flow/backend run pytest tests/test_messages_minimal.py -q
 ```
 
-历史测试结果（未由本轮复跑）：仓储 3 个用例、图历史 2 个用例，全部通过。
+该练习只测试本节创建的消息表，不依赖尚未教学的会话仓储或图检查点。
 
 ### 4.3 历史编号说明
 
@@ -190,7 +261,7 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_0
 uv run pytest tests/chapters/test_ch01_03_messages.py -q
 ```
 
-预期：`3 passed`。失败时先查：`MYAF_DB_PATH` 是否指到旧库、`db.reset_db()` 是否在用例里调用、`limit` 语义是否被当成「前 N 条」。
+预期：`1 passed`。失败时先查是否按顺序粘贴了同一路径下的多个代码块，以及 `limit` 是否按最新 N 条读取后再恢复正序。
 
 ### 下一章依赖
 

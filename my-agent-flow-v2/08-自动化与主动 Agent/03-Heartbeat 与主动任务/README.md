@@ -30,7 +30,7 @@
 
 ### 本章实现：03-Heartbeat 与主动任务 {#implementation}
 
-在 `backend/packages/harness/myagentflow/automation/heartbeat.py` 新建本章模块，并将下方 `should_run` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q`，核对：状态没变不重复跑，总次数不超过每小时上限。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py` 创建或修改 `should_run`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch08_03_heartbeat.py -q`，确认状态没变不重复跑，总次数不超过每小时上限。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py

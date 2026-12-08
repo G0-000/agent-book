@@ -88,7 +88,7 @@ export default withMermaid(defineConfig({
   themeConfig: {
     siteTitle: 'Agent-Book',
 
-    logo: '/agent-book/logo.svg',
+    logo: '/logo.svg',
 
     nav: [
       { text: '首页', link: '/' },

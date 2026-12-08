@@ -31,12 +31,31 @@
 
 ### 本章实现：05-多 Agent 通信与 A2A {#implementation}
 
-在 `backend/packages/harness/myagentflow/subagents/adapter.py` 新建本章模块，并将下方 `to_summary` 实现放入该文件。 完成后核对：成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py` 创建或修改 `to_summary`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py
 
 ```python
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from typing import Any
+
+@dataclass
+class ExternalAgent:
+    name: str
+    endpoint: str
+
+def to_request(task: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"task": task, "context": context or {}}
+
+def summarize(name: str, text: str, *, ok: bool, evidence: list[str] | None = None) -> str:
+    state = "完成" if ok else "失败"
+    suffix = f"；证据：{', '.join(evidence)}" if evidence else ""
+    return f"{name}{state}：{text}{suffix}"
+
 def to_summary(agent: ExternalAgent, raw: dict[str, Any]) -> str:
     """把外部代理的原始响应收敛成统一摘要。"""
     if "error" in raw:

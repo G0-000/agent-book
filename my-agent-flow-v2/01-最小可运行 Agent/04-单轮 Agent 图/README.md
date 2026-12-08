@@ -16,7 +16,7 @@
 1. **无工具也能跑**：不传 `tools` 时不建 `tools` 节点，图只有一段。
 2. **有记忆**：传 `checkpointer` 时同 `thread_id` 的第二轮能看到第一轮消息。
 3. **有 system**：传 `system_prompt` 时每轮临时插在最前面。
-4. **有上下文策略**：传 `context_manager` 时先裁剪历史再调模型。
+4. **上下文策略**：本章不提前接入；02.1 再把预算管理器接到模型节点前。
 
 `/api/chat` 用的就是这个图：`build_graph(model, get_checkpointer(), tools=..., ...)`。
 
@@ -24,11 +24,11 @@
 
 | 知识点 | 在本功能里体现为 | 可观察证据 |
 |---|---|---|
-| 图只负责编排 | 节点里只做「裁历史 → 拼 system → 调模型」 | `call_model` 的全部逻辑 |
+| 图只负责编排 | 节点里只做「拼 system → 调模型」 | `call_model` 的全部逻辑 |
 | 状态是消息列表 | `MessagesState` 的 `messages` 通道 | 节点返回 `{"messages": [reply]}` |
 | 历史由 checkpointer 管 | 不传则无状态单轮 | `test_single_turn` 的消息只有 2 条 |
 | system 不落历史 | 拼在局部变量 `messages`，不回写状态 | 第二轮 messages 里没有 system 累积 |
-| 上下文策略可失败降级 | `except Exception` 后回退全量历史 | 裁失败不打断回答 |
+| 先建立最小闭环 | 本章先不做预算裁剪 | 上下文策略在 02.1 实现后再接入 |
 
 **最小验收**：`graph.invoke({"messages":[HumanMessage("你好")]})` 返回新 `AIMessage`；同 thread 再 invoke 一次，模型看到 4 条消息。
 
@@ -37,14 +37,10 @@
 ```mermaid
 flowchart TD
     A[START] --> B[call_model]
-    B --> C{context_manager?}
-    C -- 有 --> D[prepare 裁剪历史]
-    C -- 无 --> E[用全量 history]
-    D --> F[system + history]
-    E --> F
-    F --> G[model.invoke]
-    G --> H[返回 messages: AIMessage]
-    H --> I[END]
+    B --> C[可选 SystemMessage + history]
+    C --> D[model.invoke]
+    D --> E[返回 messages: AIMessage]
+    E --> F[END]
 ```
 
 ### 2.1 节点函数
@@ -52,57 +48,36 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ### 本章实现：04-单轮 Agent 图 {#implementation}
 
-在 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 新建本章模块，并将下方 `call_model` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：一轮 invoke 把用户消息交给模型并取回回复。
+先完成 01.1 的 Python 环境和 01.3 的 `build_system_prompt`。在本文件的 `build_graph` 代码块中，依次导入 `SystemMessage` 与 LangGraph 状态图类型、建立 `MessagesState`、添加模型节点并连接 START/END；若在空白练习环境操作，先执行 `uv add langchain-core langgraph`。从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_02_graph.py -q`，检查单轮回复和同一 thread 的历史累积。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
-    def call_model(state: AgentState):
-        """先按上下文策略裁剪历史，再交给模型；截断时按需续写。"""
-        history = list(state["messages"])
-        if context_manager is not None:
-            try:
-                tool_tokens = 0
-                if tools is not None:
-                    import json
+from langchain_core.messages import SystemMessage
+from langgraph.graph import END, START, MessagesState, StateGraph
 
-                    tool_tokens = estimate_tokens(json.dumps(tools.schemas(), ensure_ascii=False))
-                history = context_manager.prepare(
-                    history,
-                    reserved_tokens=estimate_tokens(system_prompt or ""),
-                    tool_tokens=tool_tokens,
-                ).messages
-            except Exception:
-                # 上下文策略是增强项：失败时退回全量历史，不打断回答。
-                history = list(state["messages"])
-        messages = list(history)
+def build_graph(model, checkpointer=None, system_prompt: str = ""):
+    graph = StateGraph(MessagesState)
+
+    def call_model(state: MessagesState):
+        messages = list(state["messages"])
         if system_prompt:
             messages = [SystemMessage(content=system_prompt), *messages]
-        bound = model.bind_tools(tools.schemas()) if tools is not None else model
-        reply = bound.invoke(messages)
-
-        if max_continuations > 0:
-            combined = _message_text(reply)
-            current = reply
-            for _ in range(max_continuations):
-                if not needs_continuation(current):
-                    break
-                follow = messages + [current, HumanMessage(content=CONTINUATION_PROMPT)]
-                current = bound.invoke(follow)
-                combined += _message_text(current)
-            if combined != _message_text(reply):
-                reply = AIMessage(
-                    content=combined,
-                    tool_calls=getattr(current, "tool_calls", None) or [],
-                    response_metadata=getattr(current, "response_metadata", None) or {},
-                )
+        reply = model.invoke(messages)
         return {"messages": [reply]}
+
+    graph.add_node("call_model", call_model)
+    graph.add_edge(START, "call_model")
+    graph.add_edge("call_model", END)
+    return graph.compile(checkpointer=checkpointer)
 ```
 
-这里没有「读文件、查数据库、写日志」等副作用；副作用都在中间件、工具和路由层。节点越纯，测试越好写。
+这个闭环只要求传入对象实现 `invoke(messages)`。这里没有「读文件、查数据库、写日志」等副作用；工具节点和检查点由后续小节逐步增加。
 
 ### 2.2 无工具与有工具的分叉
+
+下面只展示图边的变化，用于说明 01.5 会插入的位置；本章最小实现保持无工具，不要复制这段依赖 `tools`、`call_tools` 和 `route_after_model` 的片段。
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python

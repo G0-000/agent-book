@@ -31,12 +31,30 @@
 
 ### 本章实现：04-身份、组织、ACL 与 Workspace {#implementation}
 
-在 `backend/packages/harness/myagentflow/authz/acl.py` 新建本章模块，并将下方 `can` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch11_01_acl.py -q`，核对：属主可删；viewer 不能写；member 能写；无角色连读都不行。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py` 先定义 `ROLES` 和 `Resource`，再写 `can` 的属主短路与角色权限判断。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch11_01_acl.py -q`，检查属主可删、viewer 不能写、member 能写、无角色不能读。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py
 
 ```python
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+ROLES: dict[str, set[str]] = {
+    "owner": {"read", "write", "delete", "share"},
+    "member": {"read", "write"},
+    "viewer": {"read"},
+}
+
+
+@dataclass(frozen=True)
+class Resource:
+    kind: str
+    id: str
+    owner: str
+
+
 def can(principal: str, roles: dict[str, str], resource: Resource, action: str) -> bool:
     """判断某人能否对资源执行动作：属主直接放行，否则查角色权限表。"""
     if resource.owner == principal:

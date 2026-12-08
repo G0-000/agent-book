@@ -31,12 +31,34 @@
 
 ### 本章实现：02-兼容协议、语音与代理 {#implementation}
 
-在 `backend/app/gateway/routers/compat.py` 新建本章模块，并将下方 `completions` 实现放入该文件。 完成后核对：离线模型对「你好」返回 HTTP 200，choices[0].message.content 等于 echo: 你好。
+在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用 01.1、01.4。运行“4. 测试”的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
 
 
 my-agent-flow/backend/app/gateway/routers/compat.py
 
 ```python
+from __future__ import annotations
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+router = APIRouter()
+
+
+class CompatIn(BaseModel):
+    model: str = "myaf"
+    messages: list[dict]
+    stream: bool = False
+
+
+def _last_user(messages: list[dict]) -> str:
+    for message in reversed(messages):
+        if message.get("role") == "user":
+            return str(message.get("content", ""))
+    return ""
+
+
+@router.post("/v1/chat/completions")
 def completions(body: CompatIn) -> dict:
     from langchain_core.messages import HumanMessage
     from myagentflow.agents.lead_agent.graph import build_graph

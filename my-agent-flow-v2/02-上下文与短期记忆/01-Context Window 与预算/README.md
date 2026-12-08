@@ -53,7 +53,7 @@ flowchart TD
 
 ### 分层预算实作 {#implementation}
 
-在 `context/budget.py` 中先放入下方的阈值常量和 `compact_threshold`，再定义 `layered_quotas`；不要让历史、工具结果的配额相加超过 `usable`。从后端目录运行本章测试，并核对系统/工具/结果预算为 2000/3000/10000 时仍给历史留出正预算。
+在 `my-agent-flow/backend/packages/harness/myagentflow/context/budget.py` 依次写入下方六个常量、`compact_threshold` 和 `layered_quotas`。仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_01_layered.py -q`，核对系统/工具/结果预算为 2000/3000/10000 时历史仍有正预算，且四项总和不超过压缩阈值。
 
 my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 

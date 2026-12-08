@@ -31,12 +31,28 @@
 
 ### 本章实现：01-Plan 解析与目标图 {#implementation}
 
-在 `backend/packages/harness/myagentflow/plans/parser.py` 新建本章模块，并将下方 `parse` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch07_01_plan.py -q`，核对：depends: 被解析成前置步骤 id。
+在 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py` 新建模块，粘贴下方完整实现：先定义步骤数据类型与 Markdown 解析规则，再把标题依赖转换成步骤 ID 并检查环。之后从仓库根目录运行章节测试，确认依赖解析与环拒绝。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
 
 ```python
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+_STEP = re.compile(r"^\s*-\s*\[[ xX]\]\s*(.+)$")
+_DEP = re.compile(r"depends:\s*([\w\-, ]+)")
+
+
+@dataclass
+class Step:
+    id: str
+    title: str
+    depends: list[str] = field(default_factory=list)
+
+
 def parse(markdown: str) -> list[Step]:
     """把 Markdown 勾选列表解析成 Step 列表，识别 depends。"""
     steps: list[Step] = []
@@ -51,6 +67,28 @@ def parse(markdown: str) -> list[Step]:
         steps.append(Step(id=sid, title=_DEP.sub("", title).strip(), depends=deps))
     check_cycles(steps, by_title=True)
     return steps
+
+
+def check_cycles(steps: list[Step], by_title: bool = False) -> None:
+    if by_title:
+        index = {step.title: step.id for step in steps}
+        for step in steps:
+            step.depends = [index.get(dep, dep) for dep in step.depends]
+    graph = {step.id: step.depends for step in steps}
+    state: dict[str, int] = {}
+
+    def visit(node: str) -> None:
+        if state.get(node) == 1:
+            raise ValueError(f"计划存在环：{node}")
+        if state.get(node) == 2:
+            return
+        state[node] = 1
+        for dep in graph.get(node, []):
+            visit(dep)
+        state[node] = 2
+
+    for node in graph:
+        visit(node)
 ```
 
 ## 3. 仿写与练习

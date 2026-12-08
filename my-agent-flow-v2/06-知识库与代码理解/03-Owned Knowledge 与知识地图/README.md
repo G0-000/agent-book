@@ -30,7 +30,7 @@
 
 ### 本章实现：03-Owned Knowledge 与知识地图 {#implementation}
 
-在 `backend/packages/harness/myagentflow/knowledge/owned/kg.py` 新建本章模块，并将下方 `add_triples` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_03_owned.py -q`，核对：两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py` 创建或修改 `add_triples`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch05_03_owned.py -q`，确认两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py

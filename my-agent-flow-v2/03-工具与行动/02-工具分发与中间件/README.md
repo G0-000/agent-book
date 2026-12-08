@@ -49,44 +49,30 @@ flowchart TD
     J --> K[Audit 记录 ok/cost 退出]
 ```
 
-### 2.1 链组装
+### 2.1 链组装 {#implementation}
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
-handler = call
-for mw in reversed(list(middlewares)):
-    handler = _wrap_one(mw, handler)
-return handler(request)
-```
+from typing import Any, Callable, Iterable, Protocol
 
-从后往前包：最后被包的（列表第一个）在最外层。这里用 `_wrap_one` 单独函数，避免闭包共享最后一个 `handler`。
+class Middleware(Protocol):
+    def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any: ...
 
-### 本章实现：02-工具分发与中间件 {#implementation}
+def _wrap_one(middleware: Middleware, next_handler: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    def wrapped(request: Any) -> Any:
+        return middleware.wrap_tool_call(request, next_handler)
+    return wrapped
 
-在 `backend/packages/harness/myagentflow/agents/middlewares/chain.py` 新建本章模块，并将下方 `run_chain` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q`，核对：列表第一个在最外层：进正序、出逆序。
-
-
-my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
-
-```python
 def run_chain(
-    middlewares: Iterable[Middleware],
-    request: Any,
-    call: Callable[[Any], Any],
+    middlewares: Iterable[Middleware], request: Any, call: Callable[[Any], Any]
 ) -> Any:
-    """把中间件按列表顺序包成洋葱，执行最外层。
-
-    列表 [m0, m1, m2] 的执行顺序：
-        m0 进入 → m1 进入 → m2 进入 → 真正工具 → m2 退出 → m1 退出 → m0 退出
-
-    第一个中间件在最外层：它能最早改写请求、最晚看到结果（典型审计/计时）。
-    """
     handler = call
     for mw in reversed(list(middlewares)):
-        # 默认参数绑定：不绑的话闭包会共享最后一个 handler
         handler = _wrap_one(mw, handler)
     return handler(request)
 ```
+
+从后往前包：最后被包的（列表第一个）在最外层。这里用 `_wrap_one` 单独函数，避免闭包共享最后一个 `handler`。
 
 ### 2.2 策略中间件
 

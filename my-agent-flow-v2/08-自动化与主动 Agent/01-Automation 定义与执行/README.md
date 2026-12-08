@@ -29,7 +29,7 @@
 
 ### 本章实现：01-Automation 定义与执行 {#implementation}
 
-在 `backend/packages/harness/myagentflow/automation/store.py` 新建本章模块，并将下方 `begin_run` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_01_automation.py -q`，核对：运行结果落库；停用的自动化不再出现在 enabled()。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/store.py` 创建或修改 `begin_run`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch08_01_automation.py -q`，确认运行结果落库；停用的自动化不再出现在 enabled()。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/store.py

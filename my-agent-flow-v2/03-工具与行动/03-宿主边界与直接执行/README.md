@@ -64,7 +64,7 @@ inside = target == root or root in target.parents
 
 ### 本章实现：03-宿主边界与直接执行 {#implementation}
 
-在 `backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py` 新建本章模块，并将下方 `resolve` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q`，核对：相对路径拼到 workspace，不受进程 cwd 影响。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q`，确认相对路径拼到 workspace，不受进程 cwd 影响。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py

@@ -65,7 +65,7 @@ if not line:
 
 ### 本章实现：06-MCP、插件与 Skills {#implementation}
 
-在 `backend/packages/harness/myagentflow/mcp/assembly.py` 新建本章模块，并将下方 `parse_server_specs` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q`，核对：一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py` 创建或修改 `parse_server_specs`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q`，确认一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py

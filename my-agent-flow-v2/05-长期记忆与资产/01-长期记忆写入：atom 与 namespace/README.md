@@ -78,7 +78,7 @@ if subject_key:
 
 ### 本章实现：01-长期记忆写入：atom 与 namespace {#implementation}
 
-在 `backend/packages/harness/myagentflow/memory/namespaces.py` 新建本章模块，并将下方 `agent_ns` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_01_memory.py -q`，核对：命名空间是「类型:归属」；解析非法时按 workspace 兜底。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py` 创建或修改 `agent_ns`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_01_memory.py -q`，确认命名空间是「类型:归属」；解析非法时按 workspace 兜底。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py

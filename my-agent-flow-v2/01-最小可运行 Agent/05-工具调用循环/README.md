@@ -65,7 +65,7 @@ for call in getattr(last, "tool_calls", None) or []:
 
 ### 本章实现：05-工具调用循环 {#implementation}
 
-在 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 新建本章模块，并将下方 `route_after_model` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q`，核对：即使模型继续请求工具，同一轮中也只出现两条工具结果。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 创建或修改 `route_after_model`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_05_tool_loop.py -q`，确认即使模型继续请求工具，同一轮中也只出现两条工具结果。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py

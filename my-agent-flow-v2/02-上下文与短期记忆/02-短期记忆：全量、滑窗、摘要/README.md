@@ -60,7 +60,7 @@ flowchart TD
 
 ### 本章实现：02-短期记忆：全量、滑窗、摘要 {#implementation}
 
-在 `backend/packages/harness/myagentflow/context/short_term.py` 新建本章模块，并将下方 `split_message_groups` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_02_short_term.py -q`，核对：human → ai → tool → ai 四条消息仍在同一组。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py` 创建或修改 `split_message_groups`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_02_short_term.py -q`，确认human → ai → tool → ai 四条消息仍在同一组。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py

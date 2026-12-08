@@ -80,15 +80,15 @@ if require_configured and not name:
 
 这里刻意不返回 `None`：空模型一路传到图里，报错会变成 `AttributeError`，定位成本高得多。
 
-### 2.4 从配置到模型名：最小闭环 {#implementation}
+### 2.3 从配置到模型名：最小闭环 {#implementation}
 
 从空目录做本章练习时，只创建这三个模块和一个测试文件；本练习只解析模型名，不发网络请求。先在临时目录初始化环境并安装 YAML 读取依赖：
 
 ```bash
-mkdir -p backend/packages/harness/myagentflow/{config,models} backend/tests
+mkdir -p backend/packages/harness/myagentflow/{config,models} backend/tests/config
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/config/__init__.py backend/packages/harness/myagentflow/models/__init__.py
 uv init --bare
-uv add pyyaml
+uv add pyyaml pytest
 ```
 
 在 `config/model_config.py` 定义条目名与厂商模型 ID；这两个字段不能互换：
@@ -177,9 +177,9 @@ def resolve_run_model(*, cfg: Mapping[str, Any] | None = None,
     return name
 ```
 
-在临时目录新建 `config.yaml`，并验证三层行为。测试从同一空目录导入刚创建的包，不依赖既有项目：
+在临时目录新建 `config.yaml`，并把这个测试追加到 `tests/config/test_ch01_01_config.py`。测试从同一空目录导入刚创建的包，不依赖既有项目：
 
-my-agent-flow/backend/tests/test_resolver.py
+my-agent-flow/backend/tests/config/test_ch01_01_config.py
 ```python
 import os
 import tempfile
@@ -197,8 +197,11 @@ class ResolverTest(unittest.TestCase):
             config.write_text("primary_model: chat\nmodels:\n  - name: chat\n    model: vendor-id\n", encoding="utf-8")
             with patch.dict(os.environ, {"MYAGENTFLOW_CONFIG_PATH": str(config)}):
                 self.assertEqual(AppConfig.resolve_config_path("explicit.yaml"), Path("explicit.yaml"))
+                self.assertEqual(AppConfig.resolve_config_path(), config)
                 self.assertEqual(resolve_run_model(cfg={"model": "runtime"}), "runtime")
                 self.assertEqual(resolve_run_model(), "chat")
+            with patch.dict(os.environ, {}, clear=True), patch("pathlib.Path.cwd", return_value=Path(tmp)):
+                self.assertEqual(AppConfig.resolve_config_path(), Path(tmp) / "config.yaml")
             config.write_text("models:\n  - name: first\n    model: vendor-id\n", encoding="utf-8")
             with patch.dict(os.environ, {"MYAGENTFLOW_CONFIG_PATH": str(config)}):
                 self.assertEqual(resolve_run_model(), "first")
@@ -215,13 +218,14 @@ if __name__ == "__main__":
 从练习根目录运行：
 
 ```bash
-PYTHONPATH=backend/packages/harness uv run python -m unittest discover -s backend/tests -v
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/config/test_ch01_01_config.py -q
 ```
 
-### 2.3 失败点
+在临时练习根目录执行上面的命令。预期 `1 passed`；这条用例同时核对显式路径优先、环境变量路径、当前目录默认、运行时覆盖、全局 primary/首模型回退及无模型时报错。
 
-- YAML 语法错：配置加载失败，走默认值 → 最终由「没有模型」这一步报错。
-- `yaml` 未安装：`_read_config_data()` 退化为「只有默认值」，不抛 ImportError。
+### 2.4 失败点
+
+- 本节空目录练习使用 `PyYAML` 读取配置，开始前执行 `uv add pyyaml`；未安装时应先安装依赖，不会静默降级。
 - `vendor` 写了 `azure`/`anthropic`：工厂直接报「暂不支持（已实现 openai, stub）」，不猜参数。
 - `stub` 条目的 `use` 写错（不是 `package:Class` 形式）：工厂报错，不静默回退。
 

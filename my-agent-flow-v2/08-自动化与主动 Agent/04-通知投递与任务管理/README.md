@@ -30,7 +30,7 @@
 
 ### 本章实现：04-通知投递与任务管理 {#implementation}
 
-在 `backend/packages/harness/myagentflow/automation/notify.py` 新建本章模块，并将下方 `send` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch08_04_notify.py -q`，核对：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py` 创建或修改 `send`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch08_04_notify.py -q`，确认单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py

@@ -65,7 +65,7 @@ elif content:
 
 ### 本章实现：05-产物、事项与反思 {#implementation}
 
-在 `backend/packages/harness/myagentflow/artifacts/chat_artifact.py` 新建本章模块，并将下方 `artifact_state_key` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q`，核对：ThreadState 字符串键：path > url > id。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py` 创建或修改 `artifact_state_key`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q`，确认ThreadState 字符串键：path > url > id。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py

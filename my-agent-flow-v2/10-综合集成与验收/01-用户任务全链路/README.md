@@ -29,12 +29,20 @@
 
 ### 本章实现：01-用户任务全链路 {#implementation}
 
-在 `backend/tests/chapters/test_ch13_01_e2e.py` 新建本章模块，并将下方 `test_full_chain` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，核对：计划第一步的标题作为模型输入；同一回复在消息表、任务记忆与 SSE 的 text 字段都能读回。
+在 `my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py` 先定义固定回复的 `ScriptedModel`，再按顺序测试计划解析、图回复、消息与记忆落库、SSE 输出。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，检查同一回复能从消息表、任务记忆和 SSE 读回。
 
 
 my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py
 
 ```python
+class ScriptedModel:
+    """返回固定文本，避免链路测试调用真实模型。"""
+
+    def invoke(self, messages, *_args, **_kwargs):
+        from langchain_core.messages import AIMessage
+        return AIMessage(content="done")
+
+
 def test_full_chain(monkeypatch, tmp_path):
     """计划依赖、图回复、消息落库、记忆与 SSE 全链路成立。"""
     from myagentflow.agents.lead_agent.graph import build_graph

@@ -70,7 +70,7 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 ### 本章实现：03-压缩、自动续写与再注入 {#implementation}
 
-在 `backend/packages/harness/myagentflow/context/short_term.py` 新建本章模块，并将下方 `needs_continuation` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_03_compaction.py -q`，核对：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py` 创建或修改 `needs_continuation`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch02_03_compaction.py -q`，确认长度截断且没有工具调用才续写；正常停止与工具请求不续写。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py

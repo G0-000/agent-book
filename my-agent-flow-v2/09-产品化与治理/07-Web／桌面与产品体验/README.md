@@ -31,7 +31,7 @@
 
 ### 本章实现：07-Web／桌面与产品体验 {#implementation}
 
-在 `backend/packages/harness/myagentflow/webui/rpc.py` 新建本章模块，并将下方 `call` 实现放入该文件。 完成后核对：注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
+在 `my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py` 创建或修改 `call`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py

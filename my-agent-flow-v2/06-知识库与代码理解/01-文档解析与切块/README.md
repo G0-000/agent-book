@@ -31,7 +31,7 @@ EvoFlow 的知识库上传入口校验数据集和空文件，service 交给 pro
 
 ### 本章实现：01-文档解析与切块 {#implementation}
 
-在 `backend/packages/harness/myagentflow/knowledge/chunker.py` 新建本章模块，并将下方 `_make_chunk` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch05_01_chunker.py -q`，核对：每块字符区间落在原文内；超长段落切出的块保留重叠。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py` 创建或修改 `_make_chunk`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch05_01_chunker.py -q`，确认每块字符区间落在原文内；超长段落切出的块保留重叠。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py

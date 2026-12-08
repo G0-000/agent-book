@@ -76,12 +76,29 @@ return omit_transcript_channels(checkpoint)
 
 ### 本章实现：02-Checkpoint 与恢复 {#implementation}
 
-在 `backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 新建本章模块，并将下方 `omit_transcript_channels` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q`，核对：正常轮次（工具都配对）写入前把两个对话通道清空，其他通道保留。
+在 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 依次加入 typing import、`has_unresolved_tool_calls` 与 `omit_transcript_channels`。将本节最小断言保存为 `backend/tests/test_omit_transcript_minimal.py`，从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/test_omit_transcript_minimal.py -q`；检查配对消息会清空对话通道而保留其他状态，未配对工具调用会原样保留检查点。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 
 ```python
+from __future__ import annotations
+
+from typing import Any
+
+def has_unresolved_tool_calls(messages: list[Any] | None) -> bool:
+    pending: set[str] = set()
+    for message in messages or []:
+        for call in getattr(message, "tool_calls", None) or []:
+            call_id = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
+            if call_id:
+                pending.add(str(call_id))
+        result_id = getattr(message, "tool_call_id", None)
+        if result_id:
+            pending.discard(str(result_id))
+    return bool(pending)
+
+
 def omit_transcript_channels(checkpoint: dict[str, Any]) -> dict[str, Any]:
     """安全时清空 messages / ui_messages，返回浅拷贝；不安全或没东西可剥就原样返回。
 
@@ -109,6 +126,27 @@ def omit_transcript_channels(checkpoint: dict[str, Any]) -> dict[str, Any]:
     out = dict(checkpoint)
     out["channel_values"] = new_values
     return out
+```
+
+my-agent-flow/backend/tests/test_omit_transcript_minimal.py
+```python
+from types import SimpleNamespace
+
+from myagentflow.agents.checkpointer.omit_transcript import omit_transcript_channels
+
+def test_safe_checkpoint_is_copied_and_cleared():
+    original = {"channel_values": {"messages": [SimpleNamespace(tool_calls=[])], "ui_messages": ["shown"], "plan": {"step": 1}}}
+    cleaned = omit_transcript_channels(original)
+    assert cleaned is not original
+    assert cleaned["channel_values"]["messages"] == []
+    assert cleaned["channel_values"]["ui_messages"] == []
+    assert cleaned["channel_values"]["plan"] == {"step": 1}
+    assert original["channel_values"]["messages"]
+
+def test_unpaired_tool_call_is_kept():
+    message = SimpleNamespace(tool_calls=[{"id": "call-1"}])
+    checkpoint = {"channel_values": {"messages": [message]}}
+    assert omit_transcript_channels(checkpoint) is checkpoint
 ```
 
 ### 2.3 失败点
@@ -158,10 +196,10 @@ EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 r
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从仓库根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv --directory my-agent-flow/backend run pytest tests/test_omit_transcript_minimal.py -q
 ```
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。

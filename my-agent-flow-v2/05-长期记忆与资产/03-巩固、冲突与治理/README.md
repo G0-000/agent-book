@@ -61,7 +61,7 @@ for cand in live[1:]:
 
 ### 本章实现：03-巩固、冲突与治理 {#implementation}
 
-在 `backend/packages/harness/myagentflow/memory/consolidate.py` 新建本章模块，并将下方 `_keep_prefer` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_ch04_02_consolidate.py -q`，核对：同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py` 创建或修改 `_keep_prefer`，将紧接着的代码写入该模块；从仓库根目录运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_ch04_02_consolidate.py -q`，确认同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
 
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py

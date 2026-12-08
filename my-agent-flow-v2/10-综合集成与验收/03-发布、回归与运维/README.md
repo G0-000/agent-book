@@ -37,12 +37,48 @@
 
 ### 本章实现：03-发布、回归与运维 {#implementation}
 
-在 `backend/tests/chapters/test_demos.py` 新建本章模块，并将下方 `test_demo_script_runs` 实现放入该文件。 从后端目录执行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，核对：六个脚本独立启动、都以 0 退出；模型冒烟示例首行为 echo:，其他为 OK:。
+在 `my-agent-flow/backend/tests/chapters/test_demos.py` 先列出六个离线脚本与输出前缀，并写入隔离的 stub YAML；再用参数化子进程测试检查退出码和首行。运行 `uv --directory my-agent-flow/backend run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，确认模型冒烟输出以 `echo:` 开头，其余五个以 `OK:` 开头。
 
 
 my-agent-flow/backend/tests/chapters/test_demos.py
 
 ```python
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
+CASES = [
+    ("ch01_model_smoke.py", "echo:"),
+    ("ch01_agent_loop.py", "OK:"),
+    ("ch02_context_demo.py", "OK:"),
+    ("ch03_tool_demo.py", "OK:"),
+    ("ch04_checkpoint_demo.py", "OK:"),
+    ("ch05_memory_demo.py", "OK:"),
+]
+STUB_CONFIG = """\
+log_level: info
+primary_model: local
+models:
+  - name: local
+    vendor: stub
+    use: myagentflow.models.providers.stub:StubChatModel
+    model: stub
+    temperature: 0.0
+checkpointer:
+  type: memory
+storage:
+  backend: sqlite
+  sqlite_path: data/app/test.sqlite
+"""
+
+
 def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None:
     """子进程运行演示脚本：退出码 0，且首行以约定前缀开头。"""
     config_path = tmp_path / "config.yaml"
