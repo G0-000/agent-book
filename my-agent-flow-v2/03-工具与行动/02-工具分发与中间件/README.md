@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03.1的ToolRegistry；本章在同一工程加入执行器和中间件链。
+**前置**：沿用01.5的 `build_graph(..., tool_executor=...)` 接口和03.1的ToolRegistry；本章新建执行器与审计中间件，不重复修改01.5的图参数。
 
 **本章结束后你能**：按洋葱顺序包调用；让01.5图把echo工具请求交给ToolExecutor，记录成功审计并回灌ToolMessage。
 
@@ -21,7 +21,7 @@
     │       └── myagentflow/
     │           ├── agents/
     │           │   ├── lead_agent/
-    │           │   │   └── graph.py ← 本章新建/修改
+    │           │   │   └── graph.py ← 前文已建，本章复用
     │           │   └── middlewares/
     │           │       ├── audit.py ← 本章新建/修改
     │           │       └── chain.py ← 本章新建/修改
@@ -101,7 +101,7 @@ def run_chain(
 
 从后往前包：最后被包的（列表第一个）在最外层。这里用 `_wrap_one` 单独函数，避免闭包共享最后一个 `handler`。
 
-在同一模块追加请求对象和执行器。图通过这个单一入口运行registry工具：
+新建 `tools/executor.py`，不要把请求对象贴进上一段的 `chain.py`。图通过这个单一入口运行registry工具：
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py
 ```python
@@ -220,7 +220,7 @@ class AuditMiddleware:
         return result
 ```
 
-编辑 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`：在 `build_graph` 增加 `tool_executor=None` 参数；`call_tools` 中将 `tools.call(name, args)` 替换为 `tool_executor.execute(name, args, tool_call_id=call_id) if tool_executor else tools.call(name, args)`。建图时传入 `ToolExecutor(registry, [AuditMiddleware()])`。schema仍来自registry，执行则经过审计链。
+01.5 已在 `build_graph` 中提供 `tool_executor` 参数，并把 `tool_call_id`、`thread_id`、`run_id` 与 `approval_id` 传给执行器。本章不重复改图参数，也不替换01.5的调用分支。完成上面两个新模块后，在测试中用 `build_graph(..., tools=registry, tool_executor=executor)` 验证现有接点：schema仍由registry提供，执行由ToolExecutor与审计中间件处理。
 
 把洋葱顺序和图→执行器→审计验证写入正文测试，不运行仓库已有测试：
 
@@ -292,7 +292,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 | 1 | `agents/middlewares/chain.py` | 基类 + 洋葱组装 | `Middleware`、`run_chain` |
 | 2 | `tools/executor.py` | 请求对象 + 执行入口 | `ToolCallRequest`、`ToolExecutor` |
 | 3 | `agents/middlewares/audit.py` | 审计一行日志 | `AuditMiddleware`、`_brief` |
-| 4 | `agents/lead_agent/graph.py` | 接收可选执行器并传递tool_call_id | `build_graph(..., tool_executor=...)` |
+| 4 | `agents/lead_agent/graph.py` | 前文已完成；本章只用已有执行器接点 | `build_graph(..., tool_executor=...)` |
 | 5 | `backend/tests/tools/test_ch03_02_chain_body.py` | 链顺序与图接入执行器/审计 | 正文提供的2个用例 |
 
 ### 2.4 为什么不让图直接调用工具

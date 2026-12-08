@@ -80,7 +80,7 @@ flowchart TD
 
 本节依次实现消息分组、完整轮次滑窗与 `prepare_context()` 三策略选择器。摘要服务作为回调传入；摘要失败或超预算时回退到滑窗。02.3负责在真实图调用前接入这个选择器。
 
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
+`my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`
 
 ```python
 # 文件：myagentflow/context/short_term.py
@@ -105,12 +105,7 @@ def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]
     if current:
         groups.append(current)                # 最后一轮
     return groups
-```
 
-把分组函数保存到 `short_term.py`。接着在同一文件加入滑窗函数：从最新轮往前保留预算内的完整轮次；预算再小时也保留最新轮。
-
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-```python
 # 文件：myagentflow/context/short_term.py（续）
 # 作用：滑动窗口的「取最近几轮」逻辑。从最新一轮往前装，装不下就停。
 # count_tokens 由调用方传入：测试里可以用「字符数」代替真实 token，让断言可预测。
@@ -132,12 +127,7 @@ def keep_recent_groups(
         used += cost
     # kept 是倒序收集的，翻回正序再摊平
     return [message for group in reversed(kept) for message in group]
-```
 
-在同一文件继续加入策略选择。`summarize` 接收将被移出的旧轮；摘要函数失败或摘要超预算时保留滑窗结果。开头 system 消息不参与轮次裁剪，其 token 从历史预算扣除。
-
-my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
-```python
 # 文件：myagentflow/context/short_term.py（续）
 # 作用：决策入口 prepare_context() —— 根据当前总量选择 full / sliding_window / summary 三种策略之一。
 # 判断顺序（从宽到严）：
@@ -200,6 +190,8 @@ def prepare_context(
         return [*system, *recent], "sliding_window"
     return [*system, summary_message, *recent], "summary"                   # system → 摘要 → 最近几轮
 ```
+
+完整 `short_term.py` 已在上方按定义顺序给出：消息分组、整轮滑窗、三策略选择依次实现。`summarize` 接收被移出的旧轮；摘要失败或超预算时回退滑窗，system 消息与额外预留均从预算扣除。
 
 在练习根目录 `my-agent-flow` 安装 `langchain-core`（01.3 已安装可跳过），把测试保存到下方文件并运行。测试构造包含工具调用和回执的一轮消息，检查分组及滑窗不会拆散它。
 

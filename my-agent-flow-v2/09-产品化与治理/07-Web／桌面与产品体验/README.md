@@ -19,6 +19,9 @@
 ```text
 └── backend/
     ├── app/
+    │   ├── webui/
+    │   │   └── static/
+    │   │       └── index.html ← 项目已有，只读观察
     │   └── gateway/
     │       ├── routers/
     │       │   └── settings.py ← 本章新建/修改
