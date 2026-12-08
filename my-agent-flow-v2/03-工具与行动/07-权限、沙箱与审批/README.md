@@ -200,6 +200,7 @@ class ApprovalStore:
         self._items: dict[str, Approval] = {}
 
     def create(self, run_id: str, tool: str, args: dict, ttl: int = 300) -> Approval:
+        """建单：记录 run、工具、参数快照与截止时间；ttl 秒后自动失效。"""
         ap = Approval(run_id=run_id, tool=tool, args=dict(args), deadline=time.time() + ttl)
         self._items[ap.id] = ap
         return ap
@@ -233,6 +234,7 @@ class ApprovalStore:
         return ap.tool == tool and ap.args == dict(args)
 
     def resolve(self, approval_id: str, decision: str, now: float | None = None) -> Approval:
+            """人工批复：只接受 approved/rejected；已终态再改会抛，超时优先记为 expired。"""
         ap = self._items[approval_id]
         now = now or time.time()
         if ap.status != "pending":
@@ -246,6 +248,8 @@ class ApprovalStore:
         return ap
 
     def cancel_run(self, run_id: str) -> int:
+            """（下文）逐条改状态并计数，供「用户中断整轮」时清理审批列表。"""
+            """把某个 run 下所有 pending 单置 cancelled，返回取消数量。"""
         n = 0
         for ap in self._items.values():
             if ap.run_id == run_id and ap.status == "pending":
@@ -308,12 +312,18 @@ class PolicyMiddleware(Middleware):
         raise ApprovalRequired(ap.id, reason)
 
     def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+            """三道判定，顺序不能乱：
+            ① MCP 外部工具：白名单内直通，否则一律走审批
+            ② 非 shell 工具：与策略无关，直通
+            ③ shell 命令：deny 直接抛，ask 走审批，allow 直通
+            """
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
 
         # 外部 MCP 工具默认不可信：白名单 = config.yaml 的 mcp.allow，
         # 环境变量 MYAF_MCP_ALLOW 只做运行时追加（两处取并集）；名单外必须先审批。
         if tool.startswith(_MCP_PREFIX):
+                    # 白名单取「配置 ∪ 环境变量」的并集：配置文件是常态，环境变量用于临时放行
             import os
 
             from myagentflow.config.app_config import get_app_config
@@ -329,11 +339,13 @@ class PolicyMiddleware(Middleware):
             return self._gate(request, handler, "外部 MCP 工具默认需要审批")
 
         if tool not in _SHELL_TOOLS:
+                    # 读文件、echo 这类不碰系统状态的工具不需要审批，否则交互成本太高
             return handler(request)
 
         command = str(args.get("command") or "")
         result = evaluate(command)
         if result.decision is Decision.deny:
+                    # deny 在审批之前判断：批准过也不能执行真正危险的命令
             raise PolicyDenied(f"拒绝执行：{result.reason}")
 
         if result.decision is Decision.ask:
@@ -390,12 +402,14 @@ class DecisionIn(BaseModel):
 
 
 def _store():
+    """取进程内共享的单例审批队列（与策略中间件用的是同一个）。"""
     from myagentflow.sandbox.approvals import get_approval_store
 
     return get_approval_store()
 
 
 def _to_dict(ap) -> dict:
+    """审批单转 JSON：字段名与前端对齐（id/run_id/tool/args/status/deadline）。"""
     return {
         "id": ap.id,
         "run_id": ap.run_id,
@@ -408,11 +422,13 @@ def _to_dict(ap) -> dict:
 
 @router.get("/approvals")
 def list_approvals(run_id: str = "") -> dict:
+    """列待审批单；不带 run_id 就返回全部 pending。"""
     return {"items": [_to_dict(ap) for ap in _store().list_pending(run_id or None)]}
 
 
 @router.post("/approvals/{approval_id}")
 def decide(approval_id: str, body: DecisionIn) -> dict:
+    """批准或拒绝。404=单子不存在，409=已是终态，400=决定值非法。"""
     ap = _store().get(approval_id)
     if ap is None:
         raise HTTPException(status_code=404, detail=f"审批单不存在：{approval_id}")
@@ -507,6 +523,7 @@ class ShellStub:
 
 
 def _executor_with(store: ApprovalStore, stub: ShellStub):
+    """组装「只有一个 shell 工具 + 策略中间件」的执行器，测试专用。"""
     from myagentflow.tools.executor import ToolExecutor
     from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
@@ -521,6 +538,7 @@ def _executor_with(store: ApprovalStore, stub: ShellStub):
 
 
 def test_deny_blocks_before_tool_runs():
+    """deny：危险命令在中间件就被拦，工具一次都没被调用。"""
     stub = ShellStub()
     store = ApprovalStore()
     ex = _executor_with(store, stub)
@@ -532,6 +550,7 @@ def test_deny_blocks_before_tool_runs():
 
 
 def test_allow_runs_tool():
+    """allow：普通命令直通，返回值原样透出。"""
     stub = ShellStub()
     ex = _executor_with(ApprovalStore(), stub)
 
@@ -540,6 +559,7 @@ def test_allow_runs_tool():
 
 
 def test_ask_creates_pending_and_blocks_once():
+    """ask：首次调用挂起并建单；同一命令重试复用同一张单，不刷屏。"""
     stub = ShellStub()
     store = ApprovalStore()
     ex = _executor_with(store, stub)
@@ -559,6 +579,7 @@ def test_ask_creates_pending_and_blocks_once():
 
 
 def test_ask_passes_after_approval_only():
+    """只有「已批准 + run/tool/args 完全一致」才放行。"""
 
     from myagentflow.tools.executor import ToolExecutor
     from myagentflow.tools.registry import ToolRegistry, ToolSpec
@@ -607,6 +628,7 @@ def test_ask_passes_after_approval_only():
 
 
 def test_non_shell_tool_is_untouched():
+    """非 shell 工具不走策略链，行为完全不变。"""
     from myagentflow.tools.builtins.echo import register_echo
     from myagentflow.tools.executor import ToolExecutor
     from myagentflow.tools.registry import ToolRegistry
@@ -619,6 +641,7 @@ def test_non_shell_tool_is_untouched():
 
 
 def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
+    """审批 API：列表 → 批准 → 再改返回 409；未知 id 返回 404。"""
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
 

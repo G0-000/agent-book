@@ -109,7 +109,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-ACTION_TYPES = {"screenshot", "click", "type", "key"}
+ACTION_TYPES = {"screenshot", "click", "type", "key"}   # 白名单：不在集合里的动作一律拒绝
 
 
 class CuaDriver(Protocol):
@@ -117,7 +117,7 @@ class CuaDriver(Protocol):
 
     name: str
 
-    def capture(self) -> str: ...
+    def capture(self) -> str: ...          # 截一张图，返回帧标识（base64/路径/占位符都可以）
 
     def click(self, x: int, y: int) -> None: ...
 
@@ -135,14 +135,15 @@ class CuaSession:
     """一次 Computer-Use 会话：驱动 + 步数 + 动作日志。"""
 
     session_id: str
-    thread_id: str
+    thread_id: str                          # 归属会话，用于多用户隔离
     driver: CuaDriver
-    max_steps: int = 20
+    max_steps: int = 20                     # 步数上限：防止模型无限点击
     steps: int = 0
     closed: bool = False
-    log: list[dict[str, Any]] = field(default_factory=list)
+    log: list[dict[str, Any]] = field(default_factory=list)   # 每步一条：动作类型、步号、帧
 
     def _check_open(self) -> None:
+        """执行任何动作前的两道门：会话没关、步数没用完。"""
         if self.closed:
             raise CuaError("会话已关闭")
         if self.steps >= self.max_steps:
@@ -155,14 +156,15 @@ class CuaSession:
         if kind not in ACTION_TYPES:
             raise CuaError(f"未知动作：{kind}")
 
+        # 每种动作各自的参数校验：校验通过才调驱动，避免「点了一半才发现参数错」
         if kind == "click":
             x, y = action.get("x"), action.get("y")
-            if not isinstance(x, int) or not isinstance(y, int):
+            if not isinstance(x, int) or not isinstance(y, int):   # bool 也是 int 的子类，但这里影响不大
                 raise CuaError("click 需要整数 x/y")
             self.driver.click(x, y)
         elif kind == "type":
             text = action.get("text")
-            if not isinstance(text, str) or not text:
+            if not isinstance(text, str) or not text:               # 空串输入没有意义，直接拒
                 raise CuaError("type 需要非空 text")
             self.driver.type_text(text)
         elif kind == "key":
@@ -172,17 +174,20 @@ class CuaSession:
             self.driver.press_key(key)
         # screenshot 不调动作接口，统一在下面取观察结果
 
-        self.steps += 1
-        frame = self.driver.capture()
+        self.steps += 1                          # 只有真正执行了动作才计步
+        frame = self.driver.capture()            # 每步都回一张截图：模型靠它判断下一步
         record = {"type": kind, "step": self.steps, "frame": frame}
         self.log.append(record)
+        # remaining 让模型心里有数：快没步数时它会倾向于收敛而不是继续试探
         return {"ok": True, "step": self.steps, "remaining": self.max_steps - self.steps, "frame": frame}
 
     def screen(self) -> dict[str, Any]:
+        """只看不点：返回当前画面，不计步。"""
         self._check_open()
         return {"session_id": self.session_id, "step": self.steps, "frame": self.driver.capture()}
 
     def close(self) -> None:
+        """标记关闭；之后再调 act/screen 都会抛 CuaError。"""
         self.closed = True
 
 
@@ -191,7 +196,7 @@ class CuaRegistry:
 
     def __init__(self) -> None:
         self._sessions: dict[str, CuaSession] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()            # 注册表是全局单例，多线程增删必须加锁
 
     def create(
         self,
@@ -200,18 +205,20 @@ class CuaRegistry:
         thread_id: str = "",
         max_steps: int = 20,
     ) -> CuaSession:
+        """新建会话并返回。id 用 12 位十六进制，够用且短。"""
         sid = f"cua-{uuid.uuid4().hex[:12]}"
         session = CuaSession(
             session_id=sid,
             thread_id=thread_id,
             driver=driver,
-            max_steps=max(1, int(max_steps)),
+            max_steps=max(1, int(max_steps)),    # 0 或负数会让会话一开始就超限，兜到 1
         )
         with self._lock:
             self._sessions[sid] = session
         return session
 
     def get(self, session_id: str) -> CuaSession:
+        """取会话；不存在抛 CuaError（不是 KeyError，便于网关统一翻译成 400/404）。"""
         with self._lock:
             session = self._sessions.get(session_id)
         if session is None:
@@ -219,20 +226,23 @@ class CuaRegistry:
         return session
 
     def close(self, session_id: str) -> None:
+        """先标记关闭，再从注册表移除；两步顺序不能反（get 要先拿得到才能关）。"""
         session = self.get(session_id)
         session.close()
         with self._lock:
             self._sessions.pop(session_id, None)
 
     def count(self) -> int:
+        """当前活跃会话数，用于监控和测试。"""
         with self._lock:
             return len(self._sessions)
 
 
-_REGISTRY = CuaRegistry()
+_REGISTRY = CuaRegistry()      # 模块级单例：一个进程一套会话
 
 
 def get_cua_registry() -> CuaRegistry:
+    """获取全局注册表；测试里需要隔离时可以自行 new 一个 CuaRegistry。"""
     return _REGISTRY
 ```
 
@@ -261,9 +271,10 @@ class NullDriver:
     name = "null"
 
     def __init__(self) -> None:
-        self.actions: list[tuple[str, object]] = []
+        self.actions: list[tuple[str, object]] = []   # 记录所有动作，测试用来断言「点到了哪」
 
     def capture(self) -> str:
+        # 帧内容带动作数量，能反推「这是第几步之后的画面」，无需真截图
         return f"null-frame:{len(self.actions)}"
 
     def click(self, x: int, y: int) -> None:
@@ -277,11 +288,13 @@ class NullDriver:
 
 
 class SessionIn(BaseModel):
+    """建会话请求体。max_steps 不传就是 20。"""
     thread_id: str = ""
     max_steps: int = 20
 
 
 class ActionIn(BaseModel):
+    """执行动作请求体：只放四种动作可能用到的字段，多余的由 model_dump 过滤。"""
     type: str
     x: int | None = None
     y: int | None = None
@@ -290,6 +303,7 @@ class ActionIn(BaseModel):
 
 
 def _auth(token: str | None) -> None:
+    """统一鉴权：token 无效直接 401。放在每个路由的第一行，避免漏鉴权。"""
     from myagentflow.tools.host_direct.bridge_auth import verify_bridge_token
 
     if not verify_bridge_token(token):
@@ -297,6 +311,7 @@ def _auth(token: str | None) -> None:
 
 
 def _registry():
+    """延迟导入：避免 gateway 启动时就依赖 harness 全部模块。"""
     from myagentflow.cua.session import get_cua_registry
 
     return get_cua_registry()
@@ -304,6 +319,7 @@ def _registry():
 
 @router.post("/cua/sessions")
 def create_session(body: SessionIn, x_bridge_token: str | None = Header(default=None)) -> dict:
+    """建会话。Header(default=None) 把 HTTP 头 x-bridge-token 映射成函数参数。"""
     _auth(x_bridge_token)
     session = _registry().create(NullDriver(), thread_id=body.thread_id, max_steps=body.max_steps)
     return {"session_id": session.session_id, "max_steps": session.max_steps}
@@ -311,17 +327,20 @@ def create_session(body: SessionIn, x_bridge_token: str | None = Header(default=
 
 @router.post("/cua/sessions/{session_id}/act")
 def act(session_id: str, body: ActionIn, x_bridge_token: str | None = Header(default=None)) -> dict:
+    """执行动作。exclude_none=True 只传有值的字段，避免 x/y/text 全被塞进动作字典。"""
     _auth(x_bridge_token)
     from myagentflow.cua.session import CuaError
 
     try:
         return _registry().get(session_id).act(body.model_dump(exclude_none=True))
     except CuaError as exc:
+        # 会话不存在、动作非法、超步数 —— 统统 400，detail 带原因供模型自我纠正
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/cua/sessions/{session_id}/screen")
 def screen(session_id: str, x_bridge_token: str | None = Header(default=None)) -> dict:
+    """只取画面，不计步。"""
     _auth(x_bridge_token)
     from myagentflow.cua.session import CuaError
 
@@ -333,6 +352,7 @@ def screen(session_id: str, x_bridge_token: str | None = Header(default=None)) -
 
 @router.delete("/cua/sessions/{session_id}")
 def close(session_id: str, x_bridge_token: str | None = Header(default=None)) -> dict:
+    """关会话。这里用 404 而不是 400：资源不存在是语义上的「找不到」。"""
     _auth(x_bridge_token)
     from myagentflow.cua.session import CuaError
 
@@ -345,15 +365,18 @@ def close(session_id: str, x_bridge_token: str | None = Header(default=None)) ->
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
+<<<<<<< HEAD
 # 文件职责：main.py；本段实现“2.2 HTTP 路由与最小应用”涉及的输入、输出和边界处理。
+=======
+# 挂到应用上：路由统一在 /api 前缀下，例如 POST /api/cua/sessions。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="my-agent-flow")
-    app.include_router(cua_router, prefix="/api")
-    return app
+    app.include_router(cua_router, prefix="/api")   # prefix 写在这里，路由内部就不用重复 /api
 ```
 
 ### 2.3 复现步骤

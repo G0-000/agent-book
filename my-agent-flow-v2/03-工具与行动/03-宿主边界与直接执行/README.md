@@ -178,7 +178,15 @@ def verify_bridge_token(provided: str | None) -> bool:
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
+<<<<<<< HEAD
 # 文件职责：shell.py；本段实现“2.2 同步执行与文件工具”涉及的输入、输出和边界处理。
+=======
+# 文件：myagentflow/tools/builtins/shell.py（同步部分）
+# 作用：给模型一个能执行 shell 的工具，但把三件事管住：
+#   ① 工作目录被限制在 workspace 内（用 03.1 的 resolve + confine）
+#   ② 有超时，超时就杀进程并把已有输出带回来
+#   ③ 输出先截断再考虑落盘，绝不让几十万字符直接进上下文
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from __future__ import annotations
 
 import os
@@ -190,35 +198,43 @@ from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
 
-_DEFAULT_TIMEOUT = 10
-_MAX_OUTPUT_TOKENS = 4000
+_DEFAULT_TIMEOUT = 10          # 默认 10 秒；模型可通过 timeout 参数改
+_MAX_OUTPUT_TOKENS = 4000      # 进上下文前的 token 上限
 
 
 def _cwd() -> Path:
+    """命令的工作目录：$MYAF_WORKSPACE，缺省 .myaf/workspace。
+
+    目录不存在就先建，再用 confine 策略解析一次——保证返回的绝对是 workspace 内部路径。
+    """
     root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     return resolve(".", root, Policy.confine).path
 
 
 def run_command(command: str, timeout: int = _DEFAULT_TIMEOUT) -> str:
+    """同步执行命令，返回「退出码 + stdout + stderr」的文本。"""
     try:
         proc = subprocess.run(
             command, shell=True, cwd=_cwd(), capture_output=True, text=True,
-            timeout=max(1, int(timeout)), check=False,
+            # max(1, ...)：模型可能传 0 或负数，转成 1 避免 ValueError
+            timeout=max(1, int(timeout)), check=False,   # check=False：非 0 退出码不当异常，照样回灌给模型
         )
     except subprocess.TimeoutExpired as exc:
+        # 超时是常态（模型写了死循环命令），必须把已有输出带回去，让模型知道跑到哪了
         parts = []
         for chunk in (exc.stdout, exc.stderr):
             if isinstance(chunk, bytes):
-                chunk = chunk.decode("utf-8", errors="replace")
+                chunk = chunk.decode("utf-8", errors="replace")   # 超时时拿到的可能是 bytes
             parts.append(chunk or "")
-        return f"ERROR: timeout after {max(1, int(timeout))}s\n{''.join(parts)}"[:20_000]
+        return f"ERROR: timeout after {max(1, int(timeout))}s\n{''.join(parts)}"[:20_000]   # 硬上限 2 万字符
     raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)
-    return large_result_store.maybe_persist(shaped, "run_command", "")
+    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)   # 先按 token 截断
+    return large_result_store.maybe_persist(shaped, "run_command", "")  # 仍然太大就落盘，只回信封
 
 
 def register_shell(registry: ToolRegistry) -> None:
+    """注册同步命令工具。timeout 在 schema 里限定 1–120，减少模型传离谱值的概率。"""
     registry.register(ToolSpec(
         name="run_command",
         description="在 workspace 同步执行 shell 命令；有超时，输出会截断或落盘。",
@@ -243,29 +259,37 @@ from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 
 def workspace_root() -> Path:
+    """工作区根目录：$MYAF_WORKSPACE，缺省 .myaf/workspace；不存在则创建。"""
     root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     return root.resolve()
 
 
 def _safe(path: str) -> Path:
-    r = resolve(path, workspace_root(), Policy.confine)
+    """把任意输入路径解析成 workspace 内的绝对路径；越界直接抛 PermissionError。
+
+    这是三个文件工具共用的唯一入口——只要走这里，就不可能出现路径逃逸。
+    """
+    r = resolve(path, workspace_root(), Policy.confine)   # confine：必须落在工作区内
     if not r.inside:
         raise PermissionError(f"路径越出 workspace：{path}")
     return r.path
 
 
 def read_file(path: str, offset: int = 0, limit: int = 4000) -> str:
+    """按行读取文本文件。offset 行号从 0 开始，limit 是行数上限（不是字节）。"""
     p = _safe(path)
     if not p.is_file():
         raise FileNotFoundError(str(p))
+    # errors="replace"：二进制文件或编码不一致时也不崩，坏字节显示为替换符
     lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-    start = max(0, int(offset))
-    end = start + max(1, int(limit))
+    start = max(0, int(offset))                 # 负 offset 归 0
+    end = start + max(1, int(limit))            # limit 至少 1 行
     return "\n".join(lines[start:end])
 
 
 def write_file(path: str, content: str) -> str:
+    """写入文本文件；父目录不存在会自动创建（省掉模型先 mkdir 的一步）。"""
     p = _safe(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8")
@@ -273,14 +297,17 @@ def write_file(path: str, content: str) -> str:
 
 
 def list_dir(path: str = ".") -> str:
+    """列出目录的直接子项，每行一个：`d 名字` 或 `f 名字`。"""
     p = _safe(path)
     if not p.is_dir():
         raise NotADirectoryError(str(p))
+    # 目录排在文件前面，同类按名字排序，输出稳定便于模型阅读和测试断言
     entries = sorted(p.iterdir(), key=lambda x: (x.is_file(), x.name))
     return "\n".join(f"{'d' if e.is_dir() else 'f'} {e.name}" for e in entries)
 
 
 def register_workspace_files(registry: ToolRegistry) -> None:
+    """注册三个文件工具。schema 里不写死路径，让模型自己决定读哪个文件。"""
     registry.register(ToolSpec(
         name="read_file",
         description="读取 workspace 内文本文件；offset/limit 以行计。",
@@ -453,6 +480,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _workspace(monkeypatch, tmp_path):
+    """每个测试都指向独立的临时工作区，并清掉桥接 token，避免相互污染。"""
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "ws"))
     monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
 
@@ -460,14 +488,14 @@ def test_run_command_returns_exit_code():
     from myagentflow.tools.builtins.shell import run_command
 
     out = run_command("echo hi")
-    assert out.startswith("exit=0")
+    assert out.startswith("exit=0")     # 输出第一行固定是退出码，便于模型快速判断成败
     assert "hi" in out
 
 def test_run_command_timeout(monkeypatch):
     from myagentflow.tools.builtins.shell import run_command
 
     out = run_command("sleep 5", timeout=1)
-    assert "timeout after 1s" in out
+    assert "timeout after 1s" in out    # 超时不抛异常，而是回一段 ERROR 文本给模型
 
 def test_file_tools_confine_to_workspace(tmp_path):
     from myagentflow.tools.builtins.workspace_files import (
@@ -477,15 +505,14 @@ def test_file_tools_confine_to_workspace(tmp_path):
     )
 
     assert "written" in write_file("sub/a.txt", "line1\nline2\nline3")
-    assert read_file("sub/a.txt", offset=1, limit=2) == "line2\nline3"
-    assert "d sub" in list_dir(".")
+    assert read_file("sub/a.txt", offset=1, limit=2) == "line2\nline3"   # offset 是 0 起的行号
+    assert "d sub" in list_dir(".")                                       # 目录以 d 前缀标出
 
+    # 两条越界路径都必须被拦在 PermissionError：相对 ../ 和绝对路径
     with pytest.raises(PermissionError):
         write_file("../escape.txt", "x")
     with pytest.raises(PermissionError):
         read_file("/etc/passwd")
-
-
 ```
 
 ## 4. 验收

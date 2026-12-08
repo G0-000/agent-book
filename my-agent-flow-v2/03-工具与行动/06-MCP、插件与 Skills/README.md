@@ -108,34 +108,41 @@ class McpClient:
     """以子进程启动 MCP server，按 JSON-RPC 逐行收发。"""
     def __init__(self, command: list[str]) -> None:
         self._proc = subprocess.Popen(
+            # bufsize=1 + text=True：按行缓冲，readline 不会卡住等缓冲区写满
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
         )
-        self._id = 0
+        self._id = 0        # JSON-RPC 请求序号，必须单调递增，响应靠它对应
 
     def _request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """发一条请求并同步等一行响应。MCP 是「一问一答」，不支持并发。"""
         self._id += 1
         payload = {"jsonrpc": "2.0", "id": self._id, "method": method, "params": params or {}}
         assert self._proc.stdin and self._proc.stdout
         self._proc.stdin.write(json.dumps(payload) + "\n")
-        self._proc.stdin.flush()
+        self._proc.stdin.flush()          # 不 flush，子进程会一直等不到输入
         line = self._proc.stdout.readline()
         if not line:
-            raise RuntimeError(f"MCP 服务无响应：{method}")
+            raise RuntimeError(f"MCP 服务无响应：{method}")   # 子进程崩了/关闭了管道
         resp = json.loads(line)
         if "error" in resp:
+            # 协议层错误必须抛，不能当成正常结果回灌给模型——否则模型会以为调用成功了
             raise RuntimeError(f"MCP 错误 {resp['error'].get('code')}: {resp['error'].get('message')}")
         return resp.get("result", {})
 
     def initialize(self) -> dict[str, Any]:
+        """握手。协议版本写死 2024-11-05，与服务端不一致时由服务端报错。"""
         return self._request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}})
 
     def list_tools(self) -> list[dict[str, Any]]:
+        """列出远端工具；拿不到 tools 字段就返回空列表。"""
         return self._request("tools/list").get("tools", [])
 
     def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        """调用远端工具；返回原始 result，文本提取交给 bridge 层做。"""
         return self._request("tools/call", {"name": name, "arguments": args})
 
     def close(self) -> None:
+        """terminate 子进程。没走 wait()，因为本机进程很快回收，不等也不影响功能。"""
         self._proc.terminate()
 ```
 
@@ -260,19 +267,23 @@ _clients: list[McpToolClient] = []
 
 
 def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
-    """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。"""
+    """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。
+
+    config 传 None 时走全局配置，这样调用方不必关心配置从哪来。
+    """
     if config is None:
         config = get_app_config().mcp
     specs: list[dict[str, Any]] = []
     for item in config.servers:
         if not item.command:
+            # 写错配置只是「这个 server 不生效」，不能让整个进程起不来
             logger.warning("skip MCP server without command: %r", item.name)
             continue
         specs.append(
             {
                 "name": item.name,
                 "command": list(item.command),
-                "prefix": item.prefix or f"mcp__{item.name}__",
+                "prefix": item.prefix or f"mcp__{item.name}__",   # 缺省前缀带 server 名，天然防重名
             }
         )
     return specs
@@ -284,10 +295,13 @@ def register_configured_mcp_tools(
     config: McpConfig | None = None,
     client_factory: Callable[[list[str]], McpToolClient] | None = None,
 ) -> list[str]:
-    """把配置里的 MCP server 全部接进注册表；单个 server 失败不影响其它。"""
+    """把配置里的 MCP server 全部接进注册表；单个 server 失败不影响其它。
+
+    client_factory 是测试注入口：传假客户端就不用真起子进程。
+    """
     specs = parse_server_specs(config)
     if not specs:
-        return []
+        return []                       # 没配就一个字都不做，离线场景零开销
     if client_factory is None:
         from myagentflow.mcp.client import McpClient
 
@@ -300,12 +314,13 @@ def register_configured_mcp_tools(
             client = client_factory(spec["command"])
             init = getattr(client, "initialize", None)
             if callable(init):
-                init()
+                init()                  # 先握手；假的客户端可能没有这个方法，所以用 getattr 探测
             names = register_mcp_tools(registry, client, prefix=spec["prefix"])
-            _clients.append(client)
+            _clients.append(client)     # 只有注册成功才留引用，否则关不掉也占内存
             registered.extend(names)
             logger.info("mcp server %s registered %d tools", spec["name"], len(names))
         except Exception:
+            # 一个 server 起不来（npx 没装、命令写错）不能拖垮其它 server 和整个聊天
             logger.exception("mcp server %s failed to register", spec["name"])
     return registered
 
@@ -412,6 +427,7 @@ from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 
 class McpToolClient(Protocol):
+    """只要求两个方法：列工具、调工具。真客户端和假客户端都满足这个形状。"""
     def list_tools(self) -> list[dict[str, Any]]: ...
     def call_tool(self, name: str, args: dict[str, Any]) -> Any: ...
 
@@ -424,12 +440,14 @@ def _result_to_text(result: Any) -> str:
             parts = [
                 str(b.get("text") or "")
                 for b in blocks
+                # 只取 type == "text" 的块；image/resource 之类先跳过
                 if isinstance(b, dict) and b.get("type") == "text"
             ]
-            if any(parts):
+            if any(parts):          # 全是空串时就别返回 ""，落到下面走 JSON 序列化
                 return "".join(parts)
     if isinstance(result, str):
         return result
+    # default=str：结果里有不可序列化对象时不崩，转成字符串
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
@@ -448,8 +466,9 @@ def register_mcp_tools(
     for tool in client.list_tools():
         raw_name = str(tool.get("name") or "").strip()
         if not raw_name:
-            continue
+            continue                        # 无名工具没法调用，直接跳过
         local_name = f"{prefix}{raw_name}" if prefix else raw_name
+        # 兼容两种写法：MCP 规范是 inputSchema，部分实现写成 input_schema
         schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
         registry.register(
             ToolSpec(
@@ -467,6 +486,7 @@ def _make_caller(client: McpToolClient, remote_name: str):
     """闭包绑定远端名，避免循环变量晚绑定导致所有工具都调到最后一个。"""
 
     def call(**kwargs: Any) -> str:
+        # 注册表按 **kwargs 调工具，MCP 要的是 arguments 字典，正好一一对应
         return _result_to_text(client.call_tool(remote_name, kwargs))
 
     return call
@@ -593,6 +613,8 @@ from __future__ import annotations
 import pytest
 
 class FakeMcpClient:
+    """假客户端：形状与 McpClient 一致，但不起子进程，测试可以秒跑。"""
+
     def __init__(self, command: list[str]):
         self.command = command
         self.closed = False
@@ -601,6 +623,7 @@ class FakeMcpClient:
         return {}
 
     def list_tools(self) -> list[dict]:
+        # 故意用一个与内置工具同名的 read_file，验证前缀能把它隔开
         return [
             {
                 "name": "read_file",
@@ -640,9 +663,10 @@ def test_register_configured_tools():
         registry, config=config, client_factory=FakeMcpClient
     )
 
+    # 远端 read_file 变成本地 mcp__fs__read_file，与内置 read_file 并存不冲突
     assert names == ["mcp__fs__read_file"]
     assert registry.call("mcp__fs__read_file", {"path": "a.md"}) == "read_file:a.md"
-    reset_clients()
+    reset_clients()   # 清掉模块级客户端引用，避免影响下一个用例
 
 def test_mcp_tool_requires_approval_by_default():
     from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyMiddleware
@@ -656,12 +680,13 @@ def test_mcp_tool_requires_approval_by_default():
         run_id="run-1",
     )
 
+    # 第一次调用必须被拦下：外部工具默认不可信
     with pytest.raises(ApprovalRequired) as exc:
         middleware.wrap_tool_call(request, lambda r: "ok")
 
     approval_id = exc.value.approval_id
-    store.resolve(approval_id, "approved")
-    request.metadata = {"approval_id": approval_id}
+    store.resolve(approval_id, "approved")          # 人工批准
+    request.metadata = {"approval_id": approval_id}  # 带上批准号重试
     assert middleware.wrap_tool_call(request, lambda r: "ok") == "ok"
 
 def test_mcp_tool_allow_via_config_or_env(monkeypatch):
@@ -703,8 +728,8 @@ def test_parse_specs_defaults_to_app_config(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config_file))
-    monkeypatch.delenv("MYAF_MCP_SERVERS", raising=False)
-    reset_app_config()
+    monkeypatch.delenv("MYAF_MCP_SERVERS", raising=False)   # 确保只靠配置文件，不靠旧环境变量
+    reset_app_config()                                      # 清缓存，强制重新读盘
     try:
         specs = parse_server_specs()
         assert [s["name"] for s in specs] == ["fs"]

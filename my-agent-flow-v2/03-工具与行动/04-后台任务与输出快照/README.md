@@ -279,6 +279,7 @@ _MAX_OUTPUT_TOKENS = 4000
 
 
 def _cwd() -> Path:
+    """命令工作目录：$MYAF_WORKSPACE（缺省 .myaf/workspace），并强制落在工作区内。"""
     root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace").expanduser()
     root.mkdir(parents=True, exist_ok=True)
     return resolve(".", root, Policy.confine).path
@@ -293,39 +294,43 @@ def run_command(command: str, timeout: int = _DEFAULT_TIMEOUT) -> str:
             cwd=_cwd(),
             capture_output=True,
             text=True,
-            timeout=max(1, int(timeout)),
-            check=False,
+            timeout=max(1, int(timeout)),   # 模型可能传 0/负数，兜到至少 1 秒
+            check=False,                     # 非 0 退出码不算异常，照样回灌
         )
     except subprocess.TimeoutExpired as exc:
         out = (exc.stdout or "") + (exc.stderr or "")
-        return f"ERROR: timeout after {timeout}s\n{out}"[:20_000]
+        return f"ERROR: timeout after {timeout}s\n{out}"[:20_000]   # 截断到 2 万字符，防止超时同时吐出巨量输出
     raw = f"exit={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)
-    return large_result_store.maybe_persist(shaped, "run_command", "")
+    shaped = formatted_truncate_tool_output(raw, _MAX_OUTPUT_TOKENS)   # 第一道：按 token 截断
+    return large_result_store.maybe_persist(shaped, "run_command", "")  # 第二道：还太大就落盘
 
 
 def start_background_command(command: str, description: str = "", thread_id: str = "") -> str:
-    """启动后台命令，输出写文件；返回 task id 与输出路径。"""
+    """启动后台命令，输出写文件；返回 task id 与输出路径。
+
+    关键：输出重定向到文件而不是管道，这样主进程退出后子进程仍能继续写，
+    也避免管道缓冲区写满导致子进程卡死。
+    """
     task_id = bg.new_task_id()
     out_dir = _cwd() / ".myaf" / "background"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{task_id}.log"
-    fh = out_path.open("wb")
+    fh = out_path.open("wb")                     # 以二进制打开：stdout/stderr 都是字节流
     proc = subprocess.Popen(
         command,
         shell=True,
         cwd=_cwd(),
-        stdout=fh,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
+        stdout=fh,                               # 输出直接落文件
+        stderr=subprocess.STDOUT,                # stderr 合并进同一文件，顺序不乱
+        start_new_session=True,                  # 独立会话：父进程退出/收到信号不影响它
     )
-    fh.close()
+    fh.close()                                   # 子进程已持有 fd，父进程这边要及时关
     task = bg.BackgroundBashTask(
         task_id=task_id,
         command=command,
         description=description,
         output_path=out_path,
-        proc=proc,
+        proc=proc,                               # 保留句柄，停止/查询状态要用
         thread_id=thread_id,
     )
     bg.register_task(task)
@@ -333,18 +338,20 @@ def start_background_command(command: str, description: str = "", thread_id: str
 
 
 def get_background_output(task_id: str) -> str:
+    """读任务输出尾部；顺便用 poll() 刷新一次真实状态。"""
     task = bg.get_task(task_id)
     if task is None:
         raise KeyError(f"未知后台任务：{task_id}")
     if task.status == "running" and task.proc is not None:
-        rc = task.proc.poll()  # type: ignore[attr-defined]
+        rc = task.proc.poll()      # None = 还在跑；非 None = 已退出并拿到退出码
         if rc is not None:
             bg.mark(task, status="completed" if rc == 0 else "failed", exit_code=rc)
     snap = bg.read_output_snapshot(task)
-    return json.dumps(snap, ensure_ascii=False)
+    return json.dumps(snap, ensure_ascii=False)   # 结构化成 JSON，前端与模型都好吃
 
 
 def stop_background_command(task_id: str) -> str:
+    """停止后台任务。未知 id 抛 KeyError（由上层决定回灌还是中断）。"""
     task = bg.stop_task(task_id)
     if task is None:
         raise KeyError(f"未知后台任务：{task_id}")
@@ -352,6 +359,7 @@ def stop_background_command(task_id: str) -> str:
 
 
 def register_shell(registry: ToolRegistry) -> None:
+    """注册 4 个命令工具：同步跑、后台起、读输出、停任务。"""
     registry.register(ToolSpec(
         name="run_command",
         description="在 workspace 同步执行 shell 命令；有超时，输出会截断/落盘。",
@@ -372,8 +380,8 @@ def register_shell(registry: ToolRegistry) -> None:
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "description": {"type": "string"},
-                "thread_id": {"type": "string"},
+                "description": {"type": "string"},   # 给状态面板显示的人类可读标题
+                "thread_id": {"type": "string"},     # 归属会话，便于按会话过滤任务
             },
             "required": ["command"],
         },

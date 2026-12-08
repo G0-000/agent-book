@@ -79,22 +79,36 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
+<<<<<<< HEAD
 # 文件职责：chain.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
+=======
+# 文件：myagentflow/agents/middlewares/chain.py
+# 作用：把若干中间件串成一条「洋葱式」调用链。
+# 顺序规则：外层先进、最后出。middlewares=[audit, approval] 时执行顺序为
+#   audit:in → approval:in → 真正的工具 → approval:out → audit:out
+# 实现手法：从列表尾部往前包，每次把当前 handler 塞给下一个中间件，
+#   所以列表第一个元素最终变成最外层。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from typing import Any, Callable, Iterable, Protocol
 
 class Middleware(Protocol):
+    """中间件协议：实现 wrap_tool_call 即可，不必继承基类。"""
+
     def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any: ...
 
 def _wrap_one(middleware: Middleware, next_handler: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """用闭包把「一个中间件 + 内层 handler」包成一个新的 handler。"""
     def wrapped(request: Any) -> Any:
+        # 中间件必须自己决定是否调用 next_handler：不调用就等于拦截（审批拒绝就靠这个）
         return middleware.wrap_tool_call(request, next_handler)
     return wrapped
 
 def run_chain(
     middlewares: Iterable[Middleware], request: Any, call: Callable[[Any], Any]
 ) -> Any:
+    """执行整条链。call 是最内层——真正的工具调用。"""
     handler = call
-    for mw in reversed(list(middlewares)):
+    for mw in reversed(list(middlewares)):     # 倒序包：列表末尾先包，最终第一个元素在最外层
         handler = _wrap_one(mw, handler)
     return handler(request)
 ```
@@ -120,7 +134,7 @@ my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py
     ToolCallRequest  一次工具调用的事实：tool_call、thread_id、run_id。
     ToolExecutor     执行入口：按中间件顺序包住 registry.call。
 """
-from __future__ import annotations
+from __future__ import annotations      # 允许在注解里用 ToolCallRequest 自身这类前向引用
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -133,17 +147,19 @@ from myagentflow.tools.registry import ToolRegistry
 @dataclass
 class ToolCallRequest:
     """一次工具调用的事实；字段名对齐中间件读取的 tool_call 结构。"""
-    tool_call: dict[str, Any]
-    thread_id: str = ""
-    run_id: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    tool_call: dict[str, Any]                       # 模型原始请求：name / args / id
+    thread_id: str = ""                             # 归属会话，审计与权限判断要用
+    run_id: str = ""                                # 归属本次运行，用于串联日志
+    metadata: dict[str, Any] = field(default_factory=dict)   # 中间件之间传递的附加信息
 
     @property
     def name(self) -> str:
+        """工具名；模型没给 name 时返回空串，交给上层报错。"""
         return str(self.tool_call.get("name") or "")
 
     @property
     def args(self) -> dict[str, Any]:
+        """参数；模型偶尔会给出非 dict（空值/字符串），这里统一兜成 dict。"""
         raw = self.tool_call.get("args") or {}
         return raw if isinstance(raw, dict) else {}
 
@@ -157,7 +173,7 @@ class ToolExecutor:
         middlewares: Iterable[Middleware] | None = None,
     ) -> None:
         self.registry = registry
-        self.middlewares = list(middlewares or [])
+        self.middlewares = list(middlewares or [])   # 立即物化成 list：生成器只能遍历一次
 
     def schemas(self) -> list[dict[str, Any]]:
         """给模型看的工具 schema；与 registry 保持同一份事实。"""
@@ -177,8 +193,8 @@ class ToolExecutor:
         request = ToolCallRequest(
             tool_call={
                 "name": str(name or ""),
-                "args": dict(args or {}),
-                "id": tool_call_id,
+                "args": dict(args or {}),        # 复制一份，防止中间件改动影响调用方对象
+                "id": tool_call_id,              # 工具结果要原样带回这个 id，模型才对得上
             },
             thread_id=thread_id,
             run_id=run_id,
@@ -186,6 +202,8 @@ class ToolExecutor:
         )
 
         def call(req: ToolCallRequest) -> Any:
+            # 最内层：真正落到注册表。注意用的是 req 而不是外层 request——
+            # 中间件可以在链中改写参数，改写后的 req 必须生效。
             return self.registry.call(req.name, req.args)
 
         return run_chain(self.middlewares, request, call)
@@ -195,21 +213,29 @@ class ToolExecutor:
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/audit.py
 ```python
+<<<<<<< HEAD
 # 文件职责：audit.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
+=======
+# 文件：myagentflow/agents/middlewares/audit.py
+# 作用：审计中间件——记录每次工具调用的名字、参数、耗时、成败。
+# 它是一层「旁路」：只观察、不改写，也不吞异常。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import json
 import logging
 import time
 
-logger = logging.getLogger("myaf.audit")
+logger = logging.getLogger("myaf.audit")   # 独立 logger 名，方便单独调级别和过滤
 
 class AuditMiddleware:
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
+        # 参数序列化后截断到 120 字符：日志不能因为参数过大而暴涨，也不能因不可序列化而报错
         args = json.dumps(call.get("args", {}), ensure_ascii=False, default=str)[:120]
-        start = time.perf_counter()
+        start = time.perf_counter()          # 用 perf_counter 而非 time()：单调时钟，不受系统改时间影响
         try:
             result = handler(request)
         except Exception as exc:
+            # 失败也要留痕，然后原样抛出——审计层不负责兜底
             logger.info("tool=%s args=%s cost=%.3fs ok=False error=%s",
                         call.get("name", "unknown_tool"), args,
                         time.perf_counter() - start, type(exc).__name__)
@@ -226,7 +252,12 @@ class AuditMiddleware:
 
 my-agent-flow/backend/tests/tools/test_ch03_02_chain_body.py
 ```python
+<<<<<<< HEAD
 # 测试目的：验证test_chain_enters_forward_and_exits_reverse对应的行为；边界断言与本节最小验收一致。
+=======
+# 文件：backend/tests/tools/test_ch03_02_chain_body.py
+# 验证点：中间件的进出顺序是「洋葱」；工具调用经 executor 后审计日志真的落了。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import logging
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph
@@ -239,19 +270,22 @@ from myagentflow.tools.registry import ToolRegistry
 def test_chain_enters_forward_and_exits_reverse():
     events = []
     class Recorder:
+        """记录自己何时进入、何时退出。"""
         def __init__(self, name): self.name = name
         def wrap_tool_call(self, request, handler):
             events.append(self.name + ":in")
-            result = handler(request)
+            result = handler(request)          # 调用内层
             events.append(self.name + ":out")
             return result
 
     result = run_chain([Recorder("outer"), Recorder("inner")], {},
                        lambda _: events.append("call") or "ok")
     assert result == "ok"
+    # 关键断言：列表第一个是最外层，进出顺序必须是对称的洋葱结构
     assert events == ["outer:in", "inner:in", "call", "inner:out", "outer:out"]
 
 class ScriptedModel:
+    """先要求调 echo，再给出最终回复。"""
     def __init__(self):
         self.responses = [
             AIMessage(content="", tool_calls=[{
@@ -265,12 +299,13 @@ class ScriptedModel:
 def test_graph_tool_call_runs_through_executor_and_audit(caplog):
     registry = ToolRegistry()
     register_echo(registry)
-    executor = ToolExecutor(registry, [AuditMiddleware()])
-    graph = build_graph(ScriptedModel(), tools=registry, tool_executor=executor)
+    executor = ToolExecutor(registry, [AuditMiddleware()])       # 注册表 + 一层审计
+    graph = build_graph(ScriptedModel(), tools=registry, tool_executor=executor)  # 图走 executor 而非直连注册表
     with caplog.at_level(logging.INFO, logger="myaf.audit"):
         result = graph.invoke({"messages": [HumanMessage(content="复述 hello")]})
     assert any(isinstance(m, ToolMessage) and m.content == "hello" for m in result["messages"])
     assert result["messages"][-1].content == "hello"
+    # 审计中间件确实执行了：日志里有工具名和 ok=True
     assert any("tool=echo" in record.message and "ok=True" in record.message
                for record in caplog.records)
 ```

@@ -76,37 +76,52 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 ```python
+<<<<<<< HEAD
 # 文件职责：registry.py；本段实现“2.1 schema 生成”涉及的输入、输出和边界处理。
+=======
+# 文件：myagentflow/tools/registry.py
+# 作用：工具的「声明 + 注册 + 调用」三件事，全部集中在这一个类里。
+# 为什么要声明（ToolSpec）：模型只认识 JSON Schema，不认识 Python 函数；
+#   所以每个工具都要同时给出「给模型看的说明」和「真正执行用的函数」。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from dataclasses import dataclass
 from typing import Any, Callable
 
 @dataclass
 class ToolSpec:
-    name: str
-    description: str
-    input_schema: dict[str, Any]
-    fn: Callable[..., Any]
+    """一个工具的完整声明。"""
+    name: str                                  # 工具名，模型用它发起调用，全局唯一
+    description: str                           # 给模型看的描述，直接决定模型会不会选它
+    input_schema: dict[str, Any]                # JSON Schema：参数名、类型、必填项
+    fn: Callable[..., Any]                     # 真正执行的函数，参数名必须与 schema 的 properties 对上
 
 class ToolRegistry:
+    """工具注册表：注册、导出 schema、按名调用。"""
+
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
 
     def register(self, spec: ToolSpec) -> None:
+        """注册一个工具；重名直接报错，避免后注册的静默覆盖前一个。"""
         if spec.name in self._tools:
             raise ValueError(f"工具重名：{spec.name}")
         self._tools[spec.name] = spec
 
     def schemas(self) -> list[dict[str, Any]]:
+        """导出 OpenAI function-calling 格式的 schema 列表，交给 bind_tools 用。"""
         return [{"type": "function", "function": {
             "name": s.name, "description": s.description, "parameters": s.input_schema
         }} for s in self._tools.values()]
 
     def call(self, name: str, args: dict[str, Any]) -> Any:
+        """按名执行工具。未注册 → KeyError（由上层决定是回灌给模型还是中断）。
+
+        spec.fn(**args)：把模型给的 dict 直接展开成关键字参数，所以 schema 的字段名必须与函数形参同名。
+        """
         spec = self._tools.get(name)
         if spec is None:
             raise KeyError(f"未注册的工具：{name}")
         return spec.fn(**args)
-
 ```
 
 不做「从函数签名自动推断 schema」：推断出来的 `required`、枚举、范围往往不准，宁可手写。
@@ -129,14 +144,26 @@ touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/ha
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
 ```python
+<<<<<<< HEAD
 # 文件职责：echo.py；本段实现“2.3 调用”涉及的输入、输出和边界处理。
+=======
+# 文件：myagentflow/tools/builtins/echo.py
+# 作用：最小的内置工具——原样返回文本，用来验证「注册 → 模型调用 → 执行」整条链。
+# 真实工具（读文件、查库、调 HTTP）都放在这个 builtins 目录下，写法完全一样。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 def register_echo(registry: ToolRegistry) -> None:
+    """把 echo 工具注册进给定注册表。
+
+    写法约定：每个工具一个 register_xxx(registry) 函数，装配时统一调用，
+    这样新增工具不需要改注册表的实现。
+    """
     registry.register(ToolSpec(
         name="echo", description="原样返回文本",
+        # input_schema 是标准 JSON Schema：properties 声明字段，required 声明必填
         input_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
-        fn=lambda text: text,
+        fn=lambda text: text,          # 形参名 text 与 schema 的 properties 键一致，才能被 **args 展开
     ))
 ```
 
@@ -144,7 +171,12 @@ def register_echo(registry: ToolRegistry) -> None:
 
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
+<<<<<<< HEAD
 # 测试目的：验证test_echo_schema_and_call对应的行为；边界断言与本节最小验收一致。
+=======
+# 文件：backend/tests/tools/test_ch03_01_registry_body.py
+# 验证点：schema 形状与必填项；重名/未注册两条失败路径；echo 能真正走通 01.5 的工具循环图。
+>>>>>>> 54c0969 (docs(my-agent-flow-v2): 第 03 篇 7 章代码块补中文注释（宿主工具/MCP/审批）)
 import pytest
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.builtins.echo import register_echo
@@ -154,10 +186,11 @@ def test_echo_schema_and_call():
     register_echo(registry)
     schema = registry.schemas()[0]["function"]
     assert schema["name"] == "echo"
-    assert schema["parameters"]["required"] == ["text"]
-    assert registry.call("echo", {"text": "hi"}) == "hi"
+    assert schema["parameters"]["required"] == ["text"]     # 必填项如实导出
+    assert registry.call("echo", {"text": "hi"}) == "hi"    # 调用结果就是原样返回
 
 class ScriptedModel:
+    """按剧本回复的模型替身，并记录绑定到的 schema。"""
     def __init__(self, responses): self.responses, self.calls = list(responses), []
     def bind_tools(self, schemas): self.schemas = schemas; return self
     def invoke(self, messages): self.calls.append(list(messages)); return self.responses.pop(0)
@@ -166,11 +199,12 @@ def test_unknown_and_duplicate_tools_fail():
     registry = ToolRegistry()
     register_echo(registry)
     with pytest.raises(KeyError):
-        registry.call("missing", {})
+        registry.call("missing", {})        # 未注册 → KeyError
     with pytest.raises(ValueError):
-        register_echo(registry)
+        register_echo(registry)             # 同名注册第二次 → ValueError
 
 def test_echo_runs_through_the_01_5_graph():
+    # 跨章串联：本章的注册表直接作为 01.5 build_graph 的 tools 参数
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from myagentflow.agents.lead_agent.graph import build_graph
 
@@ -185,6 +219,7 @@ def test_echo_runs_through_the_01_5_graph():
     result = build_graph(model, tools=registry).invoke(
         {"messages": [HumanMessage(content="复述 hello")]}
     )
+    # 图里应出现一条 ToolMessage（工具真的被执行了），最终回复是工具结果驱动的文本
     assert any(isinstance(m, ToolMessage) and m.content == "hello" for m in result["messages"])
     assert result["messages"][-1].content == "hello"
 ```
