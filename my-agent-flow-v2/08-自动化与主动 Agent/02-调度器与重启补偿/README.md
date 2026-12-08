@@ -29,11 +29,27 @@
 3. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/automation_repositories.py)
 4. [`t:test_automation_scheduler_slot_claim.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/tests/test_automation_scheduler_slot_claim.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py`，找到 `catch_up`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：通配 cron 命中；*/5 补跑次数不超过 limit。
+在下方路径对应文件中替换 `catch_up`，其他代码保持不变。第 4 节的测试应确认：通配 cron 命中；*/5 补跑次数不超过 limit。
+
+my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py
+
+```python
+    def catch_up(self, automation_id: str, cron: str, now: float | None = None,
+                 limit: int = 3) -> int:
+        """重启后补跑：从 last_run 到 now 之间命中的分钟数（最多 limit 次）。"""
+        now = now or time.time()
+        last = self.last_run.get(automation_id, now - 3600)
+        count = 0
+        ts = last - (last % 60) + 60
+        while ts <= now and count < limit:
+            if matches(cron, ts):
+                count += 1
+            ts += 60
+        return count
+```
+
 ## 3. 仿写与练习
 
 先用固定时间跑仿写 cron 测试，再设计两名工作者认同一时段与进程停机跨过时段的用例。画出何时保留原执行键、何时允许重新执行。
@@ -42,12 +58,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_02_scheduler.py -q
+uv run pytest tests/chapters/test_ch08_02_scheduler.py -q
 ```
 
 仿写的基础 cron 匹配可通过组件测试。补偿验收需要固定时钟、跨日或夏令时例子和单时段单次执行证据。

@@ -63,6 +63,44 @@ if kind == "click":
 
 `bool` 是 `int` 的子类，理论上 `True` 能过；这里不额外处理，因为模型不会产出布尔坐标，而 API 的 pydantic 已限定 `int`。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `act`，其他代码保持不变。第 4 节的测试应确认：无效动作被拒后，步数仍为 0。
+
+my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
+
+```python
+    def act(self, action: dict[str, Any]) -> dict[str, Any]:
+        """执行一个动作；先校验再执行，非法动作不消耗步数。"""
+        self._check_open()
+        kind = str(action.get("type") or "").strip().lower()
+        if kind not in ACTION_TYPES:
+            raise CuaError(f"未知动作：{kind}")
+
+        if kind == "click":
+            x, y = action.get("x"), action.get("y")
+            if not isinstance(x, int) or not isinstance(y, int):
+                raise CuaError("click 需要整数 x/y")
+            self.driver.click(x, y)
+        elif kind == "type":
+            text = action.get("text")
+            if not isinstance(text, str) or not text:
+                raise CuaError("type 需要非空 text")
+            self.driver.type_text(text)
+        elif kind == "key":
+            key = action.get("key")
+            if not isinstance(key, str) or not key:
+                raise CuaError("key 需要非空 key")
+            self.driver.press_key(key)
+        # screenshot 不调动作接口，统一在下面取观察结果
+
+        self.steps += 1
+        frame = self.driver.capture()
+        record = {"type": kind, "step": self.steps, "frame": frame}
+        self.log.append(record)
+        return {"ok": True, "step": self.steps, "remaining": self.max_steps - self.steps, "frame": frame}
+```
+
 ### 2.2 步数与关闭
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
@@ -82,11 +120,6 @@ def _check_open(self):
 - 会话表是进程内内存：服务重启后 session_id 全部失效。
 - 多客户端共用一个 token：当前没有按 thread 隔离权限，谁拿到 token 都能操作任何 session。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/cua/session.py`，找到 `act`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：无效动作被拒后，步数仍为 0。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -124,12 +157,10 @@ EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_05_cua.py -q
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -157,12 +188,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_05_cu
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_05_cua.py -q
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
 ```
 
 预期：`4 passed`。失败时先查：`MYAF_BRIDGE_TOKEN` 是否设置、header 名是否为 `x-bridge-token`、`max_steps` 是否小于 1（会被夹到 1）。

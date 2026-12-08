@@ -4,7 +4,7 @@
 
 学习阶段为「接成产品」。给事件读取加工作区与所有者限制，再把事件编码成可从游标继续的 SSE 帧。
 
-**本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -22,7 +22,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
 ```
 
 这个实验验证授权顺序、作用域以及 SSE 格式。实际的 HTTP、JWT/OIDC、IM 和桌面连接由相应测试或产品入口验证。

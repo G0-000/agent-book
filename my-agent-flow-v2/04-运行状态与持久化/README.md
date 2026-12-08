@@ -4,7 +4,7 @@
 
 学习阶段为「逐个加功能」。将一轮 answer、done 放进 SQLite，用新对象从指定游标读出剩余事件。
 
-**本篇从哪里开始：** 打开 [04.1 消息与会话持久化](01-%E6%B6%88%E6%81%AF%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%8C%81%E4%B9%85%E5%8C%96/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [04.1 消息与会话持久化](01-%E6%B6%88%E6%81%AF%E4%B8%8E%E4%BC%9A%E8%AF%9D%E6%8C%81%E4%B9%85%E5%8C%96/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -21,7 +21,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch02_02_lifecycle.py tests/chapters/test_ch04_04_shares_api.py -q
+uv run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch02_02_lifecycle.py tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
 这个实验验证已提交事件的重开与回放。实时写入、取消和图节点恢复由相应的原仓或仿写测试覆盖。

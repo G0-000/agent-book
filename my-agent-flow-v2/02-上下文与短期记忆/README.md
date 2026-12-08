@@ -4,7 +4,7 @@
 
 学习阶段为「逐个加功能」。长对话里优先保留系统规则、本轮问题和最近完整一轮。
 
-**本篇从哪里开始：** 打开 [02.1 Context Window 与预算](01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [02.1 Context Window 与预算](01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -21,7 +21,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py tests/chapters/test_ch02_02_short_term.py tests/chapters/test_ch02_03_compaction.py -q
+uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py tests/chapters/test_ch02_02_short_term.py tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 这个实验验证预算边界与轮次结构。实际 tokenizer、工具消息预算、摘要质量和注入规则分别在对应章节对照。

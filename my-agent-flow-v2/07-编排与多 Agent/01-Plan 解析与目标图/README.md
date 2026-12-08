@@ -29,11 +29,29 @@
 3. [`make_goal_graph`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_graph.py#L205)
 4. [`evaluate_goal`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/goal/goal_controller.py#L36)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py`，找到 `parse`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：`depends:` 被解析成前置步骤 id。
+在下方路径对应文件中替换 `parse`，其他代码保持不变。第 4 节的测试应确认：`depends:` 被解析成前置步骤 id。
+
+my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
+
+```python
+def parse(markdown: str) -> list[Step]:
+    """把 Markdown 勾选列表解析成 Step 列表，识别 depends。"""
+    steps: list[Step] = []
+    for line in markdown.splitlines():
+        m = _STEP.match(line)
+        if not m:
+            continue
+        title = m.group(1).strip()
+        dep = _DEP.search(title)
+        deps = [d.strip() for d in dep.group(1).split(",")] if dep else []
+        sid = f"s{len(steps) + 1}"
+        steps.append(Step(id=sid, title=_DEP.sub("", title).strip(), depends=deps))
+    check_cycles(steps, by_title=True)
+    return steps
+```
+
 ## 3. 仿写与练习
 
 用仿写的 parse 把两条 Markdown 待办转成 Step，把依赖写成唯一标识。构造一个环复跑测试。再读原仓的 goal_controller_node，列表记录哪些状态会结束或继续。
@@ -42,12 +60,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch07_01_plan.py -q
+uv run pytest tests/chapters/test_ch07_01_plan.py -q
 ```
 
 第二步依赖第一步，环被拒绝。能在 Goal 图里解释执行节点和控制器分别承担什么职责。

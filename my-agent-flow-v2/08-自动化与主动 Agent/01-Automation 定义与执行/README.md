@@ -27,11 +27,21 @@
 2. [`h:persistence/automation_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/automation_repositories.py)
 3. [`g:automation_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/automation_runner.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/store.py`，找到 `begin_run`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：运行结果落库；停用的自动化不再出现在 enabled()。
+在下方路径对应文件中替换 `begin_run`，其他代码保持不变。第 4 节的测试应确认：运行结果落库；停用的自动化不再出现在 enabled()。
+
+my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
+
+```python
+    def begin_run(self, automation_id: str) -> str:
+        ident = uuid.uuid4().hex[:8]
+        self._conn.execute("INSERT INTO runs VALUES (?, ?, ?, ?, NULL)",
+                           (ident, automation_id, "running", time.time()))
+        self._conn.commit()
+        return ident
+```
+
 ## 3. 仿写与练习
 
 用仿写 AutomationStore 增加任务、执行一次、读取历史、禁用后重试。记录定义与运行记录各有哪些字段。
@@ -40,12 +50,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_01_automation.py -q
+uv run pytest tests/chapters/test_ch08_01_automation.py -q
 ```
 
 首次运行留下历史、禁用后不会新增执行结果。分别记录手动运行与定时命中应产生的事件。

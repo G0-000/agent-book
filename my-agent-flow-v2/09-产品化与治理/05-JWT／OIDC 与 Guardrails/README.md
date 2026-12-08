@@ -29,11 +29,36 @@
 3. [`h:guardrails/middleware.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/guardrails/middleware.py)
 4. [`g:routers/security_settings.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/security_settings.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py`，找到 `verify`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：正常 token 通过；改签名与过期 token 都抛 ValueError。
+在下方路径对应文件中替换 `verify`，其他代码保持不变。第 4 节的测试应确认：正常 token 通过；改签名与过期 token 都抛 ValueError。
+
+my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py
+
+```python
+def verify(token: str, secret: str, audience: str, issuer: str,
+           now: float | None = None) -> dict:
+    """校验 HS256 JWT 的签名、受众、签发者与过期时间，返回 payload。"""
+    try:
+        head_b64, body_b64, sig_b64 = token.split(".")
+    except ValueError as exc:
+        raise ValueError("token 结构不合法") from exc
+
+    expected = hmac.new(secret.encode(), f"{head_b64}.{body_b64}".encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(_b64d(sig_b64), expected):
+        raise ValueError("签名不匹配")
+
+    claims = json.loads(_b64d(body_b64))
+    now = now or time.time()
+    if claims.get("exp") and now > claims["exp"]:
+        raise ValueError("token 已过期")
+    if claims.get("aud") != audience:
+        raise ValueError("audience 不匹配")
+    if claims.get("iss") != issuer:
+        raise ValueError("issuer 不匹配")
+    return claims
+```
+
 ## 3. 仿写与练习
 
 复跑仿写 verify 的篡改用例，再用本地签发的固定时间样本设定过期与受众不符的期望。用普通合成输入检查护栏返回与审计日志。
@@ -42,12 +67,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch11_02_jwt.py -q
+uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 ```
 
 篡改 token 拒绝。专项验收分别包含过期、错误发行者、资源无权限与护栏触发。

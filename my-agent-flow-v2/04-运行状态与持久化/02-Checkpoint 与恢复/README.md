@@ -74,17 +74,48 @@ return omit_transcript_channels(checkpoint)
 
 剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `omit_transcript_channels`，其他代码保持不变。第 4 节的测试应确认：正常轮次（工具都配对）写入前把两个对话通道清空，其他通道保留。
+
+my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
+
+```python
+def omit_transcript_channels(checkpoint: dict[str, Any]) -> dict[str, Any]:
+    """安全时清空 messages / ui_messages，返回浅拷贝；不安全或没东西可剥就原样返回。
+
+    返回新 dict 而不是原地改：checkpoint 可能还被调用方持有，原地改会污染它的状态。
+    """
+    if not isinstance(checkpoint, dict):
+        return checkpoint
+
+    channel_values = checkpoint.get("channel_values")
+    if not isinstance(channel_values, dict):
+        return checkpoint
+
+    messages = channel_values.get("messages")
+    if has_unresolved_tool_calls(messages):
+        return checkpoint
+
+    # 没有对话也没有 UI 消息：不用白拷一份
+    if not messages and not channel_values.get("ui_messages"):
+        return checkpoint
+
+    new_values = dict(channel_values)
+    new_values["messages"] = []
+    if "ui_messages" in new_values:
+        new_values["ui_messages"] = []
+    out = dict(checkpoint)
+    out["channel_values"] = new_values
+    return out
+```
+
 ### 2.3 失败点
 
 - sqlite 路径目录不存在：`os.makedirs(dirname or ".", exist_ok=True)` 兜底；路径为纯文件名时 `dirname` 为空串，写成 `"."`。
 - postgres 缺包：报「安装：uv add langgraph-checkpoint-postgres…」，不是裸 ImportError。
 - 进程重启 + memory 后端：历史全丢，这是后端选择的结果，不是 bug。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py`，找到 `omit_transcript_channels`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：正常轮次（工具都配对）写入前把两个对话通道清空，其他通道保留。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -126,12 +157,10 @@ EvoFlow 的检查点还包含：跨进程恢复、断点续跑（interrupt 后 r
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv run pytest tests/chapters/test_ch02_01_checkpointer.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。
@@ -158,12 +187,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_ch
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_01_checkpointer.py -q
+uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
 ```
 
 预期：`5 passed`。失败时先查：`provider.reset_checkpointer()` 是否调用、`MYAF_CHECKPOINTER` 与路径是否成对设置、`setup()` 是否真的执行。

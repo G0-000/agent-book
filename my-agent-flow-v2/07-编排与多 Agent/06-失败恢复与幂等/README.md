@@ -28,11 +28,25 @@
 3. [`retry_wave`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L54)
 4. [`g:workflow_reconcile_runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/workflow_reconcile_runner.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py`，找到 `begin`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：同 key 首次 fresh、执行中 running、完成后 cached 带结果。
+在下方路径对应文件中替换 `begin`，其他代码保持不变。第 4 节的测试应确认：同 key 首次 fresh、执行中 running、完成后 cached 带结果。
+
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py
+
+```python
+    def begin(self, key: str) -> tuple[str, object]:
+        """返回 (状态, 结果)：fresh 可执行；running 请等待；cached 直接用。"""
+        with self._lock:
+            cur = self._items.get(key)
+            if cur is None:
+                self._items[key] = Entry("running", at=time.time())
+                return "fresh", None
+            if cur.status == "running":
+                return "running", None
+            return "cached", cur.result
+```
+
 ## 3. 仿写与练习
 
 运行仿写的幂等和 Workflow 恢复用例，画出相同请求与显式重试各走哪条分支。设计一个失败点，发生于外部动作返回后、账本提交前。
@@ -41,12 +55,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch07_05_idempotency.py -q
+uv run pytest tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 重复键复用结果，失败步骤可继续；额外的产品验收应能证明旧执行者不能覆盖新状态，并能检查外部动作是否重复。

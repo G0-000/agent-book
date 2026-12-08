@@ -51,6 +51,38 @@ flowchart TD
 - `ABSOLUTE_CAP = 150_000`：实测超过后 TTFT 从 2s 级飙到 10s 级。
 - `POST_COMPRESS_REFILL = 1.22`、`SAME_TURN_REFILL = 1.5`：回填到阈值的 1/1.22 或 1/1.5。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `layered_quotas`，其他代码保持不变。第 4 节的测试应确认：请求系统/工具/结果配额 2000/3000/10000 时，历史仍有正预算，四项合计不越界。
+
+my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
+
+```python
+def layered_quotas(
+    context_length: int = DEFAULT_CONTEXT,
+    *,
+    system_tokens: int = 0,
+    tool_tokens: int = 0,
+    tool_result_tokens: int = 0,
+) -> dict[str, int]:
+    """把压缩阈值拆成四层配额。
+
+    system 与工具 schema 不按配额截断（截断安全声明比省 token 更危险），
+    配额只用于给历史和工具结果设上限；调用方应按 ``min(实际, 配额)`` 规划。
+    """
+    usable = compact_threshold(context_length)
+    system_quota = min(max(0, system_tokens), int(usable * SYSTEM_SHARE))
+    tool_quota = min(max(0, tool_tokens), int(usable * TOOL_SCHEMA_SHARE))
+    result_quota = min(max(0, tool_result_tokens), int(usable * TOOL_RESULT_SHARE))
+    history_quota = max(1, usable - system_quota - tool_quota - result_quota)
+    return {
+        "system": system_quota,
+        "tools": tool_quota,
+        "tool_results": result_quota,
+        "history": history_quota,
+    }
+```
+
 ### 2.2 工具输出预算
 
 ```mermaid
@@ -74,11 +106,6 @@ flowchart TD
 - 落盘目录不可写：`OSError` 时退回截断摘要，不阻断工具调用。
 - 重复落盘：文件名含内容哈希，同一内容重放命中同一文件，不互相覆盖。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/budget.py`，找到 `layered_quotas`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：请求系统/工具/结果配额 2000/3000/10000 时，历史仍有正预算，四项合计不越界。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -183,12 +210,10 @@ def maybe_persist(content, tool_name, tool_call_id, *, thread_id=None) -> str:
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
+uv run pytest tests/chapters/test_ch03_04_budget.py tests/chapters/test_ch02_01_layered.py -q
 ```
 
 基线共 7 个用例。新增三项断言覆盖分层配额总量、旧工具结果裁剪和 `prepare` 的历史配额。

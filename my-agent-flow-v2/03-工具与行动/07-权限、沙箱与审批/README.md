@@ -67,11 +67,22 @@ WRITE_MARKERS = [re.compile(r">\s*/"), re.compile(r"\btee\b"), re.compile(r"\bse
 ### 2.2 审批单
 
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `is_approved`，其他代码保持不变。第 4 节的测试应确认：审批前阻止执行；批准同一工具和参数后才会到达测试中的替身。
+
+my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
+
 ```python
-def is_approved(self, approval_id, tool, args, now=None) -> bool:
-    ap = self.get(approval_id)
-    return bool(ap and ap.status == "approved" and ap.tool == tool
-                and ap.args == args and (ap.deadline is None or now <= ap.deadline))
+    def is_approved(self, approval_id: str, tool: str, args: dict, now: float | None = None) -> bool:
+        """审批单必须已批准、未过期，且工具与参数完全一致。"""
+        ap = self._items.get(approval_id)
+        if ap is None or ap.status != "approved":
+            return False
+        if now is not None and now > ap.deadline:
+            ap.status = "expired"
+            return False
+        return ap.tool == tool and ap.args == dict(args)
 ```
 
 四个条件缺一不可：状态、工具、参数、有效期。少了参数比对，批准一次 `echo` 就能跑任意命令。
@@ -82,11 +93,6 @@ def is_approved(self, approval_id, tool, args, now=None) -> bool:
 - `run_id` 为空：中间件用 `run_id=""` 建单，多 run 串单；图里必须传 `run_id`。
 - 审批 API 用的是全局 store：`get_approval_store()` 是进程内单例，重启丢单。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py`，找到 `is_approved`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：审批前阻止执行；批准同一工具和参数后才会到达测试中的替身。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -132,12 +138,10 @@ EvoFlow 的审批还包含：持久化审批单、按用户/租户隔离、审�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
+uv run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
 ```
 
 历史测试结果（未由本轮复跑）：8 + 1 = 9 passed。
@@ -165,12 +169,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_07_po
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_07_policy.py -q
+uv run pytest tests/chapters/test_ch03_07_policy.py -q
 ```
 
 预期：`8 passed`。失败时先查：写命令是否写成 `echo 1 > /tmp/a`（`> 文件名` 不触发 ask）、`run_id` 是否为空、审批单是否已过期。

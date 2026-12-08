@@ -4,7 +4,7 @@
 
 学习阶段为「逐个加功能」。给 read_note 加工作区和允许列表，分别记录读取成功、拒绝、文档不可用。
 
-**本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -22,7 +22,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_07_policy.py -q
+uv run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_07_policy.py -q
 ```
 
 这个实验验证临时目录中的只读工具边界。真实 MCP、后台进程、浏览器操作和审批恢复各有原仓入口。

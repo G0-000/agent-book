@@ -4,7 +4,7 @@
 
 学习阶段为「最小闭环」。让助手收到 release 后请求 read_note，应用执行工具并回传，模型拿到结果再回答。
 
-**本篇从哪里开始：** 打开 [01.1 配置与模型调用](01-%E9%85%8D%E7%BD%AE%E4%B8%8E%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [01.1 配置与模型调用](01-%E9%85%8D%E7%BD%AE%E4%B8%8E%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -22,7 +22,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_05_tool_loop.py tests/chapters/test_ch01_06_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_05_tool_loop.py tests/chapters/test_ch01_06_e2e.py -q
 ```
 
 这个实验验证工具注册、执行、结果回灌和停止。流式事件和真实模型选工具能力需要各自的用例。

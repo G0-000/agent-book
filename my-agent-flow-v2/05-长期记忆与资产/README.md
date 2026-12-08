@@ -4,7 +4,7 @@
 
 学习阶段为「逐个加功能」。加入工作区、用户、字段名组成的记忆键，保存偏好值和出处。
 
-**本篇从哪里开始：** 打开 [05.1 长期记忆写入：atom 与 namespace](01-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E5%86%99%E5%85%A5%EF%BC%9Aatom%20%E4%B8%8E%20namespace/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [05.1 长期记忆写入：atom 与 namespace](01-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E5%86%99%E5%85%A5%EF%BC%9Aatom%20%E4%B8%8E%20namespace/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -21,7 +21,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch05_05_artifacts.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
 这个实验验证内存中的作用域、来源和覆盖行为。原仓落盘、召回快照与后台队列在对应章节定位。

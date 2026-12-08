@@ -27,11 +27,58 @@
 2. [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)
 3. [`h:eval/scenarios/cross_module_saga.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/scenarios/cross_module_saga.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py`，找到 `test_full_chain`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：计划第一步的标题作为模型输入；同一回复在消息表、任务记忆与 SSE 的 text 字段都能读回。
+在下方路径对应文件中替换 `test_full_chain`，其他代码保持不变。第 4 节的测试应确认：计划第一步的标题作为模型输入；同一回复在消息表、任务记忆与 SSE 的 text 字段都能读回。
+
+my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py
+
+```python
+def test_full_chain(monkeypatch, tmp_path):
+    """计划依赖、图回复、消息落库、记忆与 SSE 全链路成立。"""
+    from myagentflow.agents.lead_agent.graph import build_graph
+    from myagentflow.agents.memory.agent_memory import AgentMemoryManager
+    from myagentflow.persistence.chat_message_repositories import (
+        append_message, list_messages,
+    )
+    from myagentflow.plans.parser import parse
+    from myagentflow.runtime.events import EventStream
+
+    plan = parse("- [ ] 读代码\n- [ ] 写实现 depends: 读代码")
+    assert plan[1].depends == [plan[0].id]
+
+    graph = build_graph(ScriptedModel())
+    question = plan[0].title
+    out = graph.invoke({"messages": [{"role": "user", "content": question}]})
+    answer = out["messages"][-1].content
+    assert answer == "done"
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "m.sqlite"))
+    from myagentflow.persistence import db
+
+    db.reset_db()
+    append_message("t1", "user", question)
+    append_message("t1", "assistant", answer)
+    saved = list_messages("t1")
+    assert [(row["role"], row["content"]) for row in saved] == [("user", question), ("assistant", answer)]
+
+    monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path / "data"))
+    from myagentflow.config.paths import reset_paths_cache
+
+    reset_paths_cache()
+    mem = AgentMemoryManager("planner")
+    mem.add_to_task_history("t1", "assistant", saved[-1]["content"])
+    remembered = mem.load_task_memory("t1")["conversation_history"][-1]
+    assert remembered == {"role": "assistant", "content": answer}
+
+    import json
+
+    frame = EventStream().emit("done", text=remembered["content"]).to_sse()
+    event_id, event_type, payload = frame.strip().splitlines()
+    assert (event_id, event_type) == ("id: 1", "event: done")
+    assert json.loads(payload.removeprefix("data: ")) == {"seq": 1, "text": answer}
+```
+
 ## 3. 仿写与练习
 
 用两节点任务约定依赖与授权，给模型替身一条工具请求，保存入口请求、运行 ID、同线程消息和结果。将取消、重连和失败复跑记录在同一张验证表。
@@ -40,12 +87,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 现有 test_full_chain 串起图、消息表、记忆与 SSE 组件。完整验收还要从同一个 HTTP 请求观察工具调用、持久化和可读取的结果。

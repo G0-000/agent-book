@@ -59,6 +59,30 @@ for cand in live[1:]:
 
 `_keep_prefer` 的比较顺序是「pin → importance → confidence → updated_at」。pin 在第一位，因为人工固定的事实优先级高于模型评分。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `_keep_prefer`，其他代码保持不变。第 4 节的测试应确认：同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
+
+my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
+
+```python
+def _keep_prefer(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """保留优先级：pin > importance > confidence > 更新时间。"""
+    if bool(a.get("pin")) != bool(b.get("pin")):
+        return a if a.get("pin") else b
+    ka = (
+        float(a.get("importance") or 0),
+        float(a.get("confidence") or 0),
+        str(a.get("updated_at") or ""),
+    )
+    kb = (
+        float(b.get("importance") or 0),
+        float(b.get("confidence") or 0),
+        str(b.get("updated_at") or ""),
+    )
+    return a if ka >= kb else b
+```
+
 ### 2.2 相似度
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
@@ -75,11 +99,6 @@ def _similarity(a, b) -> float:
 - 合并后内容变长：`_merge_content` 没有长度上限，可能超过单条 600 字限制。
 - 只扫 2000 条：超过部分不会巩固，也不报「还有剩余」。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py`，找到 `_keep_prefer`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：同 subject 合并时，即使普通记忆更重要，也保留被 pin 的条目。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -116,12 +135,10 @@ EvoFlow 的巩固还包含：vitality 衰减、归档阈值、GC、冲突策略�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`6 passed`。
@@ -150,12 +167,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_co
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 预期：`6 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否真的相同、相似度阈值是否被传成 0（会把无关条目合并）。

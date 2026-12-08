@@ -52,6 +52,40 @@ flowchart TD
 - `query` 为空：不检索，按 importance + 更新时间取该 namespace 的活跃 atom。
 - `query` 非空：先取 `top_k * 3`（至少 12）候选，再过滤、截断到 `top_k` 和字符预算。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `build_memory_context`，其他代码保持不变。第 4 节的测试应确认：结果同时含 `<memory>` 和 `<memory_archival>`，回读快照包含召回命中。
+
+my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py
+
+```python
+def build_memory_context(
+    namespaces: list[str],
+    query: str,
+    *,
+    thread_id: str = "",
+    top_k: int = 6,
+    max_chars: int = 1000,
+    standing_max_chars: int = 1200,
+) -> str:
+    """返回可直接放进 system prompt 的记忆块；空召回返回空串。"""
+    ns = [n for n in namespaces if n]
+    if not ns:
+        return ""
+    standing_atoms = facade.get_core(ns, max_chars=standing_max_chars)
+    hits = facade.recall(ns, query, top_k=top_k, max_chars=max_chars)
+    standing = facade.format_atoms_block(standing_atoms, title="memory")
+    archival = facade.format_atoms_block(hits, title="memory_archival")
+    recall_snapshot.record_thread_recall(
+        thread_id,
+        query=query,
+        standing_preview=standing[:400],
+        hits=hits,
+        source="turn",
+    )
+    return "\n\n".join(part for part in (standing, archival) if part)
+```
+
 ### 2.2 EvoFlow 的真实入口
 
 上游不是在一个函数里全部做完，而是分两处：
@@ -68,11 +102,6 @@ flowchart TD
 - 命中为空：archival 段为空，prompt 不出现空标签。
 - 快照写入失败：不能影响本轮回答；快照是旁路审计，不是主链路。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py`，找到 `build_memory_context`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：结果同时含 `<memory>` 和 `<memory_archival>`，回读快照包含召回命中。
 ## 3. 代码创建
 
 按调用方向建，不按概念顺序建：
@@ -223,12 +252,10 @@ def test_archival_recall_formats_and_snapshots(data_dir):
 
 ### 4.3 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`14 passed`（这两个文件合计）。
@@ -257,12 +284,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_me
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 预期：`14 passed`。若失败，先查三处：`MYAF_DATA_DIR` 是否隔离、`MYAF_MEMORY_DB` 是否指到临时库、`reset_paths_cache()` 是否在 fixture 里调用。

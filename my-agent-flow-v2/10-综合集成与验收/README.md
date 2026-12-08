@@ -4,7 +4,7 @@
 
 学习阶段为「接成产品」。以固定的发布时间运行同一个助手，用用户偏好生成带出处的摘要，保存结果并从断点回读。
 
-**本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -21,7 +21,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
 ```
 
 这个实验验证教学闭环的五种路径。完整 EvoFlow 产品的真实服务、故障补偿、桌面构建与渠道投递留给原仓实践。

@@ -29,11 +29,27 @@
 4. [`evopanel/src-tauri/src/lib.rs`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src-tauri/src/lib.rs)
 5. [`evopanel/src-tauri/capabilities/default.json`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/evopanel/src-tauri/capabilities/default.json)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py`，找到 `call`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
+在下方路径对应文件中替换 `call`，其他代码保持不变。第 4 节的测试应确认：注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
+
+my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py
+
+```python
+    def call(self, req: dict[str, Any]) -> dict[str, Any]:
+        rid = req.get("id")
+        name = req.get("method", "")
+        fn = self._methods.get(name)
+        if fn is None:
+            return {"id": rid, "error": {"code": -32601, "message": f"方法不存在：{name}"}}
+        try:
+            return {"id": rid, "result": fn(**(req.get("params") or {}))}
+        except TypeError as exc:
+            return {"id": rid, "error": {"code": -32602, "message": str(exc)}}
+        except Exception as exc:
+            return {"id": rid, "error": {"code": -32603, "message": str(exc)}}
+```
+
 ## 3. 仿写与练习
 
 读仿写的静态页面、settings 路由和 Rpc，取一项设置跟踪保存在何处。沿原仓看聊天、设置、任务、知识、资源管理和桌面权限入口。
@@ -42,12 +58,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run python - <<'PYTHON'
+uv run python - <<'PYTHON'
 from myagentflow.webui.rpc import Rpc
 
 rpc = Rpc()

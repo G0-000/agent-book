@@ -66,6 +66,25 @@ item.due_at = now + self.debounce_seconds
 
 每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `tick`，其他代码保持不变。第 4 节的测试应确认：单次 tick 处理 1 项、写入 1 项，待处理数归零。
+
+my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
+
+```python
+    def tick(self, now: float | None = None) -> dict[str, Any]:
+        """跑一次到期批次；模型建不起来时保留队列，等下一轮。"""
+        try:
+            model = self._model_factory()
+        except Exception:
+            logger.exception("memory worker: model unavailable")
+            return {"processed": 0, "written": 0, "failed": 0, "skipped": 0}
+        stats = flush_queue(self.queue, model, now=now)
+        self.last_stats = stats
+        return stats
+```
+
 ### 2.2 抽取协议
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
@@ -85,11 +104,6 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 - `debounce_seconds=0`：每次入队立即可取，测试方便，线上会造成每轮一次抽取。
 - 抽取模型和主模型共用：主模型限流时抽取也失败，任务会一直退避。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py`，找到 `tick`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：单次 tick 处理 1 项、写入 1 项，待处理数归零。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -125,12 +139,10 @@ EvoFlow 的 MemoryUpdater 链还包含：会话结束触发、抽取去重、冲
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
+uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
 抽取、更新与 worker 测试合计 10 项。

@@ -53,10 +53,16 @@ flowchart TD
 ### 2.1 事件序列化
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `to_sse`，其他代码保持不变。第 4 节的测试应确认：模型回复落库后按角色读回，SSE 首帧带 id。
+
+my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
+
 ```python
-def to_sse(self) -> str:
-    payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
-    return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
+    def to_sse(self) -> str:
+        payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
+        return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
 ```
 
 `id` 与 payload 里的 `seq` 必须一致：只在前端解析 JSON 时用 payload，断线重连用 `id`。
@@ -84,11 +90,6 @@ if rec.cancelled.is_set() and status == "finished":
 
 取消和正常结束可能同时发生；只要取消标记在，最终状态必须是 `cancelled`，不能因为生成器跑完了就报成功。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py`，找到 `to_sse`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：模型回复落库后按角色读回，SSE 首帧带 id。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -133,12 +134,10 @@ EvoFlow 的流层还有：断线重连（`Last-Event-ID` 续传）、事件缓�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv run pytest tests/chapters/test_ch01_06_e2e.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 历史测试结果（未由本轮复跑）：全部通过。
@@ -165,12 +164,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_06_e2e.py -q
+uv run pytest tests/chapters/test_ch01_06_e2e.py -q
 ```
 
 预期：`1 passed`。失败时先查：模型替身是否实现 `_stream`（只实现 `_generate` 不会有 token 事件）、`astream_events` 的 `version="v2"` 是否漏传、run 是否在生成器 `finally` 里收尾。

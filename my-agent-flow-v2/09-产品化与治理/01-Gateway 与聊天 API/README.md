@@ -32,11 +32,36 @@
 5. [`stream_v4_session`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/v4/routes.py#L86)
 6. [`g:traffic_lanes.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/traffic_lanes.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/app/gateway/routers/chat.py`，找到 `_history_from_table`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
+在下方路径对应文件中替换 `_history_from_table`，其他代码保持不变。第 4 节的测试应确认：chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
+
+my-agent-flow/backend/app/gateway/routers/chat.py
+
+```python
+def _history_from_table(thread_id: str, limit: int | None = None):
+    """把消息表里的 user/assistant 还原成 LangChain 消息。
+
+    只还原对话正文，不还原 tool 消息：工具结果属于图状态，消息表只归档
+    「用户看到的内容」。这也意味着重建历史时不能声称与检查点逐字节一致。
+    limit 缺省读 config.yaml 的 ``chat.history_limit``：回读条数是部署可调
+    参数，不硬编码在路由里。
+    """
+    from langchain_core.messages import AIMessage, HumanMessage
+    from myagentflow.config.app_config import get_app_config
+    from myagentflow.persistence.chat_message_repositories import list_messages
+
+    if limit is None:
+        limit = get_app_config().chat.history_limit
+    messages = []
+    for row in list_messages(thread_id, limit=limit):
+        if row["role"] == "user":
+            messages.append(HumanMessage(content=row["content"]))
+        elif row["role"] == "assistant":
+            messages.append(AIMessage(content=row["content"]))
+    return messages
+```
+
 ## 3. 仿写与练习
 
 在仿写的 POST /api/chat HTTP 用例检查请求和首尾事件，读应用装配区列出挂载路由。对照原仓分清转发 LangGraph、v4 订阅和 /runs 运维管理。
@@ -45,12 +70,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 断言 HTTP 200、增量拼出的回复、`done` 事件以及第二轮得到同一线程历史。无效请求、上游异常、过载与重连按不同入口分别验证。

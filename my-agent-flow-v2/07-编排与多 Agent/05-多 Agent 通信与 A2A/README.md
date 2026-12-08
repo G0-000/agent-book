@@ -29,11 +29,21 @@
 4. [`h:collab/peer/service.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/peer/service.py)
 5. [`h:external_agents/registry.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/external_agents/registry.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py`，找到 `to_summary`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+在下方路径对应文件中替换 `to_summary`，其他代码保持不变。第 4 节的测试应确认：成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+
+my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py
+
+```python
+def to_summary(agent: ExternalAgent, raw: dict[str, Any]) -> str:
+    """把外部代理的原始响应收敛成统一摘要。"""
+    if "error" in raw:
+        return summarize(agent.name, str(raw["error"]), ok=False)
+    text = raw.get("result") or raw.get("content") or json.dumps(raw, ensure_ascii=False)
+    return summarize(agent.name, str(text), ok=True)
+```
+
 ## 3. 仿写与练习
 
 用仿写 adapter.to_request 构造一个虚构任务，再用 to_summary 格式化已知结果。画出隔两个进程后需要添加的发现、鉴权、状态查询和取消契约。
@@ -42,12 +52,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run python - <<'PYTHON'
+uv run python - <<'PYTHON'
 from myagentflow.subagents.adapter import ExternalAgent, to_request, to_summary
 
 agent = ExternalAgent("reader", "http://localhost.invalid")

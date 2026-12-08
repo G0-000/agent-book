@@ -29,11 +29,25 @@
 3. [`h:subagents/runtime_guard.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/runtime_guard.py)
 4. [`h:subagents/detached_poll_scheduler.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/subagents/detached_poll_scheduler.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py`，找到 `pick`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+在下方路径对应文件中替换 `pick`，其他代码保持不变。第 4 节的测试应确认：标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+
+my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py
+
+```python
+    def pick(self, wanted_tags: list[str]) -> SubagentSpec | None:
+        """标签命中越多越优先；同分取注册更早的（稳定）。"""
+        scored = [
+            (len(set(wanted_tags) & set(s.tags)), i, s)
+            for i, s in enumerate(self._agents.values())
+        ]
+        best = max(scored, key=lambda x: (x[0], -x[1]), default=None)
+        if best is None or best[0] == 0:
+            return None
+        return best[2]
+```
+
 ## 3. 仿写与练习
 
 用仿写的 SubagentRegistry 取一个规格，再用 summarize 把成功结果和失败结果各整理一次。对照原仓的实际执行入口，列出父任务到子任务的参数以及终态回传数据。
@@ -42,12 +56,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run python - <<'PYTHON'
+uv run python - <<'PYTHON'
 from myagentflow.subagents.registry import SubagentRegistry, SubagentSpec
 from myagentflow.subagents.summarize import summarize
 

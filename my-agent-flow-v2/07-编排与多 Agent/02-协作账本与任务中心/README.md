@@ -28,11 +28,24 @@
 3. [`h:collab/authorize_execution.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/authorize_execution.py)
 4. [`h:collab/task_reclaim.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/task_reclaim.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py`，找到 `claim`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：旧版本号二次认领被拒；超时后回收成 open 且版本递增。
+在下方路径对应文件中替换 `claim`，其他代码保持不变。第 4 节的测试应确认：旧版本号二次认领被拒；超时后回收成 open 且版本递增。
+
+my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
+
+```python
+    def claim(self, task_id: str, owner: str, expected_version: int) -> Task:
+        t = self._tasks[task_id]
+        if t.status != "open" or t.version != expected_version:
+            raise RuntimeError(f"认领失败：status={t.status} version={t.version}")
+        t.owner = owner
+        t.status = "claimed"
+        t.version += 1                 # 版本一变，别人的条件更新就会失败
+        t.last_seen = time.time()
+        return t
+```
+
 ## 3. 仿写与练习
 
 让两名本地工作者尝试认领同一任务，按仿写的 ledger 测试推进版本和时间。读 items 作用域获取逻辑，列出任务账本和用户事项各自持有的数据。
@@ -41,12 +54,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch07_02_ledger.py -q
+uv run pytest tests/chapters/test_ch07_02_ledger.py -q
 ```
 
 双领失败，过期后能重领。检查旧工作者继续上报时应得到的结果，并为权限不足的入口列独立验收。

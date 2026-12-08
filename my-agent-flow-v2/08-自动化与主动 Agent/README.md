@@ -4,7 +4,7 @@
 
 学习阶段为「多功能协作」。使用固定时间和 SQLite 唯一键，让两次认领同一任务和时段只成功一次。
 
-**本篇从哪里开始：** 打开 [08.1 Automation 定义与执行](01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [08.1 Automation 定义与执行](01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -22,7 +22,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08_02_scheduler.py tests/chapters/test_ch08_03_heartbeat.py tests/chapters/test_ch08_04_notify.py -q
+uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08_02_scheduler.py tests/chapters/test_ch08_03_heartbeat.py tests/chapters/test_ch08_04_notify.py -q
 ```
 
 这个实验验证跨时区同一分钟、重复认领和重开数据库。Cron、重启补偿、心跳与通知由对应章节深入。

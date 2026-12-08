@@ -29,11 +29,27 @@
 3. [`VectorStore`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/vector/sqlite_vec.py#L83)
 4. [`search`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/service.py#L534)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py`，找到 `embed_sync`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：同文本两次向量化结果一致，且 L2 范数为 1。
+在下方路径对应文件中替换 `embed_sync`，其他代码保持不变。第 4 节的测试应确认：同文本两次向量化结果一致，且 L2 范数为 1。
+
+my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py
+
+```python
+    def embed_sync(self, text: str) -> list[float]:
+        """同步实现；测试与批处理都走这里，避免再包一层事件循环。"""
+        vector = [0.0] * self._dim
+        for token in _tokens(text):
+            digest = hashlib.blake2b(token.encode("utf-8"), digest_size=16).digest()
+            index = int.from_bytes(digest[:8], "big") % self._dim
+            sign = 1.0 if digest[8] & 1 else -1.0
+            vector[index] += sign
+        norm = math.sqrt(sum(value * value for value in vector))
+        if norm <= 0:
+            return vector
+        return [value / norm for value in vector]
+```
+
 ## 3. 仿写与练习
 
 先构造同维的三个小向量，观察查询的 top1。再读仿写的本地 embedding 和缓存测试，用不同维度写入并对照拒绝断言。读原仓的 processor 和 VectorStore，标出正文向量与摘要向量各自的来源。
@@ -42,12 +58,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_02_vector.py -q
+uv run pytest tests/chapters/test_ch05_02_vector.py -q
 ```
 
 手工可预测的向量排第一，错维失败。准备三个有标准答案的查询，对每个记录期望片段，计算 recall@1 和 recall@3。

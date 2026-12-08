@@ -63,6 +63,24 @@ elif content:
 
 同一路径不因展示名变化而变 id：前端追加产物时能「更新」而不是「插一条重复」。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `artifact_state_key`，其他代码保持不变。第 4 节的测试应确认：ThreadState 字符串键：path > url > id。
+
+my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
+
+```python
+def artifact_state_key(item: dict[str, Any]) -> str:
+    """ThreadState.artifacts 存字符串键：path 优先，其次 url，最后 id。"""
+    path = str(item.get("path") or "").strip()
+    if path:
+        return path
+    url = str(item.get("url") or "").strip()
+    if url:
+        return url
+    return str(item.get("id") or "").strip()
+```
+
 ### 2.2 事项过滤
 
 my-agent-flow/backend/packages/harness/myagentflow/items/service.py
@@ -81,11 +99,6 @@ if query and query not in blob.lower(): continue
 - 内容超 200k：直接截断，不报错；调用方不知道被截。
 - 事项行损坏：`_parse_item` 抛 `ValidationError`，`list_items` 跳过坏行而不是整页失败。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py`，找到 `artifact_state_key`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：ThreadState 字符串键：path > url > id。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -124,12 +137,10 @@ EvoFlow 的资产层还包含：产物上传与预览、事项派发到子 Agent
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
+uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
 资产组件和产物图节点测试合计 8 项。

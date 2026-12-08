@@ -50,22 +50,53 @@ flowchart TD
 ### 2.1 节点函数
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `call_model`，其他代码保持不变。第 4 节的测试应确认：一轮 invoke 把用户消息交给模型并取回回复。
+
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
+
 ```python
-def call_model(state: MessagesState):
-    history = list(state["messages"])
-    if context_manager is not None:
-        try:
-            history = context_manager.prepare(
-                history, reserved_tokens=estimate_tokens(system_prompt or "")
-            ).messages
-        except Exception:
-            history = list(state["messages"])
-    messages = list(history)
-    if system_prompt:
-        messages = [SystemMessage(content=system_prompt), *messages]
-    bound = model.bind_tools(tools.schemas()) if tools is not None else model
-    reply = bound.invoke(messages)
-    return {"messages": [reply]}
+    def call_model(state: AgentState):
+        """先按上下文策略裁剪历史，再交给模型；截断时按需续写。"""
+        history = list(state["messages"])
+        if context_manager is not None:
+            try:
+                tool_tokens = 0
+                if tools is not None:
+                    import json
+
+                    tool_tokens = estimate_tokens(json.dumps(tools.schemas(), ensure_ascii=False))
+                history = context_manager.prepare(
+                    history,
+                    reserved_tokens=estimate_tokens(system_prompt or ""),
+                    tool_tokens=tool_tokens,
+                ).messages
+            except Exception:
+                # 上下文策略是增强项：失败时退回全量历史，不打断回答。
+                history = list(state["messages"])
+        messages = list(history)
+        if system_prompt:
+            messages = [SystemMessage(content=system_prompt), *messages]
+        bound = model.bind_tools(tools.schemas()) if tools is not None else model
+        reply = bound.invoke(messages)
+
+        if max_continuations > 0:
+            combined = _message_text(reply)
+            current = reply
+            for _ in range(max_continuations):
+                if not needs_continuation(current):
+                    break
+                follow = messages + [current, HumanMessage(content=CONTINUATION_PROMPT)]
+                current = bound.invoke(follow)
+                combined += _message_text(current)
+            if combined != _message_text(reply):
+                reply = AIMessage(
+                    content=combined,
+                    tool_calls=getattr(current, "tool_calls", None) or [],
+                    response_metadata=getattr(current, "response_metadata", None) or {},
+                )
+        return {"messages": [reply]}
 ```
 
 这里没有「读文件、查数据库、写日志」等副作用；副作用都在中间件、工具和路由层。节点越纯，测试越好写。
@@ -90,11 +121,6 @@ else:
 - 空回复：`AIMessage(content="")` 照常入状态；是否算失败由路由层的 `_safe_append` 决定（空文本不写库）。
 - checkpointer 打不开：图编译阶段失败，`/health` 也会报 degraded。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`，找到 `call_model`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：一轮 invoke 把用户消息交给模型并取回回复。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -134,12 +160,10 @@ EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 历史测试结果（未由本轮复跑）：图 2 个用例 + HTTP 端到端 1 个用例，全部通过。
@@ -166,12 +190,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_gr
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_02_graph.py -q
+uv run pytest tests/chapters/test_ch01_02_graph.py -q
 ```
 
 预期：`2 passed`。失败时先查：`checkpointer` 是否传了同一个实例（换实例等于换库）、`thread_id` 是否一致、模型替身是否实现了 `invoke`。

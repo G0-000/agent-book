@@ -59,6 +59,20 @@ def schemas(self):
 
 不做「从函数签名自动推断 schema」：推断出来的 `required`、枚举、范围往往不准，宁可手写。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `call`，其他代码保持不变。第 4 节的测试应确认：调不存在的工具抛 KeyError。
+
+my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
+
+```python
+    def call(self, name: str, args: dict[str, Any]) -> Any:
+        spec = self._tools.get(name)
+        if spec is None:
+            raise KeyError(f"未注册的工具：{name}")
+        return spec.fn(**args)
+```
+
 ### 2.2 调用
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
@@ -78,11 +92,6 @@ def call(self, name: str, args: dict[str, Any]) -> Any:
 - 工具返回非字符串：图里 `str(output)` 归一，结构化结果会丢类型（在 03.2 讨论）。
 - 工具内阻塞：同步工具会卡住整个图；长任务应走 03.4 后台任务。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py`，找到 `call`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：调不存在的工具抛 KeyError。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -115,12 +124,10 @@ EvoFlow 的工具声明还带：side effects 标注、幂等键、超时、权�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q
+uv run pytest tests/chapters/test_ch01_04_tools.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`2 passed`。
@@ -147,12 +154,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_to
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_04_tools.py -q
+uv run pytest tests/chapters/test_ch01_04_tools.py -q
 ```
 
 预期：`2 passed`。失败时先查：`input_schema.required` 是否写成 `["text"]`、注册是否发生在 `build_graph` 之前、模型是否实现了 `bind_tools`。

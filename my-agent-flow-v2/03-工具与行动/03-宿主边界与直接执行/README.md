@@ -62,6 +62,31 @@ inside = target == root or root in target.parents
 
 只用字符串 `startswith` 判前缀会放过 `/ws2` 这种「前缀相同但不在区内」的路径，也会被软链绕过。`realpath` + `parents` 是更稳的判定。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `resolve`，其他代码保持不变。第 4 节的测试应确认：相对路径拼到 workspace，不受进程 cwd 影响。
+
+my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
+
+```python
+def resolve(path: str, workspace: str | Path, policy: Policy = Policy.disabled) -> Resolution:
+    """相对路径先拼 workspace，再 realpath 折平 .. 与软链，按策略给出结论。
+
+    相对路径必须以 workspace 为基准：否则进程 cwd 不同，同一输入会落到不同文件，
+    confine 的判断也跟着漂移。
+    """
+    root = Path(os.path.realpath(str(workspace)))
+    candidate = Path(os.path.expanduser(path))
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    # realpath 先把 `..`、软链、重复分隔符全部折平，再做前缀比较
+    target = Path(os.path.realpath(str(candidate)))
+    inside = target == root or root in target.parents
+    if policy is Policy.disabled:
+        return Resolution(target, inside, "allowed")
+    return Resolution(target, inside, "resolved" if inside else "escaped")
+```
+
 ### 2.2 同步执行
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
@@ -81,11 +106,6 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 - 超时只杀 `subprocess.run` 的子进程，它自己再 fork 的孙进程可能残留（后台任务见 03.4）。
 - workspace 不存在：`mkdir(parents=True, exist_ok=True)` 自动建。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py`，找到 `resolve`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：相对路径拼到 workspace，不受进程 cwd 影响。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -129,12 +149,10 @@ EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
@@ -161,12 +179,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_01_gu
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 预期：`5 passed`。失败时先查：`MYAF_WORKSPACE` 是否指向存在的目录、`realpath` 是否在 macOS 上把 `/tmp` 折成 `/private/tmp`（前缀比较要用解析后的 root）。

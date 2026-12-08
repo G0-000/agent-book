@@ -75,17 +75,49 @@ if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
 
 读尾部而不是头部：后台任务的价值在「最新的报错」，头部往往是启动横幅。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `read_output_snapshot`，其他代码保持不变。第 4 节的测试应确认：输出超过 8KB 只回尾部并标 truncated。
+
+my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
+
+```python
+def read_output_snapshot(task: BackgroundBashTask) -> dict:
+    """读输出文件尾部（最多 8192 字节），标是否截断。"""
+    text = ""
+    truncated = False
+    try:
+        raw = task.output_path.read_bytes() if task.output_path.is_file() else b""
+        if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
+            truncated = True
+            raw = raw[-BACKGROUND_BASH_OUTPUT_MAX_BYTES:]
+        text = raw.decode("utf-8", errors="replace")
+    except OSError as exc:
+        return {"kind": "read_failed", "workId": task.task_id, "code": str(exc)}
+
+    status_map = {
+        "running": "running",
+        "completed": "completed",
+        "failed": "failed",
+        "stopped": "cancelled",
+        "cancelled": "cancelled",
+    }
+    return {
+        "kind": "output",
+        "workId": task.task_id,
+        "status": status_map.get(task.status, "completed"),
+        "output": text,
+        "truncated": truncated,
+        "outputPath": str(task.output_path),
+    }
+```
+
 ### 2.3 失败点
 
 - 输出路径所在目录不可写：`mkdir` 或 `open` 抛错，任务根本没起来。
 - 进程启动即失败：日志里通常有 `command not found`，状态在下次读时变 `failed`。
 - 任务表是进程内内存：服务重启后 `get_task` 找不到，日志文件还在但失去索引。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py`，找到 `read_output_snapshot`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：输出超过 8KB 只回尾部并标 truncated。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -123,12 +155,10 @@ EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
@@ -155,12 +185,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_ho
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 预期：`5 passed`。失败时先查：日志文件是否真的写进 `.myaf/background/`、`sleep` 是否被杀（`start_new_session` 后 `kill` 只杀直接子进程）、读取是否发生在进程退出前导致状态仍 running。

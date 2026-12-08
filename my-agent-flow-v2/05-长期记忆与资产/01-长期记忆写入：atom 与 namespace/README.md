@@ -76,11 +76,19 @@ if subject_key:
 - 同 subject 但 layer 不同：当前仍合并；是否允许「语义层/情节层各存一条」需要策略。
 - 软删后同 subject 再写：新行 revision 从 1 开始，旧行仍留 `deleted_at`，历史可查但不可召回。
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py`，找到 `agent_ns`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：命名空间是「类型:归属」；解析非法时按 workspace 兜底。
+在下方路径对应的 `namespaces.py` 中替换 `agent_ns` 函数，其他函数保持不变。运行第 4 节的命令，检查有效标识生成 `agent:` 前缀、空标识回退到 `user:default`，且非法 namespace 解析为 workspace 默认值。
+
+my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py
+
+```python
+def agent_ns(agent_code: str | None) -> str:
+    code = (agent_code or "").strip()
+    if not code:
+        return user_ns("default")
+    return f"agent:{code}"
+```
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -121,7 +129,7 @@ EvoFlow 的写入还包含：LLM 抽取、防抖队列、向量写入、冲突�
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`9 passed`（包含 05.2 的召回用例）。
@@ -153,7 +161,7 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_me
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch04_01_memory.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
 预期：`9 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。

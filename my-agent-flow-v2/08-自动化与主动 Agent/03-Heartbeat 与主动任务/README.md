@@ -28,11 +28,26 @@
 3. [`h:proactive/runner.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/proactive/runner.py)
 4. [`h:proactive/employee_automation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/proactive/employee_automation.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py`，找到 `should_run`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：状态没变不重复跑，总次数不超过每小时上限。
+在下方路径对应文件中替换 `should_run`，其他代码保持不变。第 4 节的测试应确认：状态没变不重复跑，总次数不超过每小时上限。
+
+my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py
+
+```python
+    def should_run(self, state: dict[str, str], now: float | None = None) -> bool:
+        now = now or time.time()
+        fp = fingerprint(state)
+        if fp == self._last_fp:
+            return False                     # 没变化：省一次模型调用
+        self._events = [t for t in self._events if now - t < 3600]
+        if len(self._events) >= self.max_per_hour:
+            return False                     # 变化太频繁：节流
+        self._last_fp = fp
+        self._events.append(now)
+        return True
+```
+
 ## 3. 仿写与练习
 
 用仿写 Heartbeat 对同一数据运行两次，再改变一个字段比较指纹。对照原仓列出员工离线、超预算或需要审批时停止在哪一层。
@@ -41,12 +56,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_03_heartbeat.py -q
+uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q
 ```
 
 固定输入重复检查不触发重复结果；改变输入应能观察到变化路径。产品验收另外检查未到岗、禁用和交工审核。

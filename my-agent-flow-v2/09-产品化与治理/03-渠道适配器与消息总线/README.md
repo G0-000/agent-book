@@ -63,6 +63,42 @@ text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 
 `message_type != "text"` 直接返回 `None`。图片/文件后续要做，但必须先有媒体下载与存储，不能把 `content` 里的 file_key 当文本塞给模型。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `parse_message_event`，其他代码保持不变。第 4 节的测试应确认：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
+
+my-agent-flow/backend/app/channels/feishu.py
+
+```python
+def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
+    """解析 `im.message.receive_v1`；非文本/缺 chat_id 返回 None，不抛异常。"""
+    event = payload.get("event") or {}
+    message = event.get("message") or {}
+    if str(message.get("message_type") or "") != "text":
+        return None
+    chat_id = str(message.get("chat_id") or "").strip()
+    if not chat_id:
+        return None
+    raw_content = message.get("content") or "{}"
+    try:
+        content = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+    except json.JSONDecodeError:
+        return None
+    text = str((content or {}).get("text") or "").strip()
+    text = _MENTION.sub("", text).strip()
+    if not text:
+        return None
+    sender = (event.get("sender") or {}).get("sender_id") or {}
+    return InboundMessage(
+        channel_name=FeishuChannel.name,
+        chat_id=chat_id,
+        text=text,
+        user_id=str(sender.get("open_id") or ""),
+        msg_type=InboundMessageType.CHAT,
+        metadata={"message_id": message.get("message_id"), "event_id": payload.get("header", {}).get("event_id")},
+    )
+```
+
 ### 2.2 thread 映射
 
 my-agent-flow/backend/app/channels/message_bus.py
@@ -96,11 +132,6 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 - **去重只在内存**：`_seen_events` 上限 500，进程重启即清空；多副本部署时两个实例都会回答同一条。
 - **同步阻塞**：`send()` 是同步 HTTP，Agent 慢时整个事件请求被拉长；飞书 3 秒超时会重推，靠 `event_id` 去重兜住。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/app/channels/feishu.py`，找到 `parse_message_event`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
 ## 3. 代码创建
 
 | 文件 | 符号 | 谁调用 | 输入 → 输出 |
@@ -156,12 +187,10 @@ result = await graph.ainvoke({"messages": [HumanMessage(content=msg.text)]},
 6. `test_token_mismatch_401`：配了 token 后错误 token 被拒，渠道未发送。
 7. `test_feishu_api_token_cache_and_payload`：假传输断言 token 只取一次、`content` 是 JSON 字符串、Authorization 头正确。
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q
+uv run pytest tests/chapters/test_ch09_03_channels.py -q
 # 7 passed
 ```
 
@@ -183,13 +212,11 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_ch
 
 **本章不做**：真实凭证联调、加密事件、卡片/文件、流式分段、多平台、持久化去重、渠道管理后台。
 
-**验收命令与预期**：工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+**验收命令与预期**：执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
-uv --directory "my-agent-flow/backend" run pytest -q                                            # 191 passed
+uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
+uv run pytest -q                                            # 191 passed
 ```
 
 **常见失败定位**：

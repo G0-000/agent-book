@@ -66,6 +66,25 @@ return compose(fragments, max_chars=max_chars)
 
 `compose()` 按 priority 从高到低装，超预算就跳过整段。顺序是「最重要的先占位」，不是「按章节顺序排」。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `compose`，其他代码保持不变。第 4 节的测试应确认：小预算下，长的低优先级片段整体消失，而不是被截掉半句。
+
+my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py
+
+```python
+def compose(fragments: list[Fragment], max_chars: int = 2000) -> str:
+    """按优先级从高到低拼片段；超预算整段丢弃，不截半句。"""
+    ordered = sorted(fragments, key=lambda f: -f.priority)
+    kept, used = [], 0
+    for f in ordered:
+        if used + len(f.text) > max_chars:
+            continue  # 低优先级的直接丢，不做半句截断
+        kept.append(f.text)
+        used += len(f.text)
+    return "\n\n".join(kept)
+```
+
 ### 2.2 记忆片段的边界
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/prompt.py
@@ -94,11 +113,6 @@ if system_prompt:
 
 每轮重新拼，不进 `state["messages"]`。代价是 token 每轮重算；收益是 system 不会在历史里叠加成 N 条。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/persona.py`，找到 `compose`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：小预算下，长的低优先级片段整体消失，而不是被截掉半句。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -136,12 +150,10 @@ EvoFlow 的 prompt 层还有：按场景替换人格、工具输出作为独立 
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py -q
+uv run pytest tests/chapters/test_ch01_03_prompt.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`3 passed`。
@@ -168,12 +180,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_pr
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_prompt.py -q
+uv run pytest tests/chapters/test_ch01_03_prompt.py -q
 ```
 
 预期：`3 passed`。失败时先查：`max_chars` 是否被传成 0、`memory_block` 是否为空字符串（空块不生成片段）、片段 priority 是否写反（数字越大越先保留）。

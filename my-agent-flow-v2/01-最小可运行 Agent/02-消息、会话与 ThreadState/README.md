@@ -48,13 +48,28 @@ flowchart TD
 ### 2.1 追加与读取
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `append_message`，其他代码保持不变。第 4 节的测试应确认：seq 连续、不同会话各自从 1 开始、limit 取最近 N 条、计数正确。
+
+my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+
 ```python
-def append_message(thread_id: str, role: str, content: str) -> int:
-    db = get_db()
+def append_message(
+    thread_id: str,
+    role: str,
+    content: str,
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> int:
+    """追加一条消息并返回它的 seq；role 只允许 user/assistant/tool（由调用方保证）。"""
+    db = conn or get_db()
     with db_connection_lock():
         seq = _next_seq(db, thread_id)
-        db.execute("INSERT INTO chat_messages ... VALUES (?, ?, ?, ?, ?)",
-                   (thread_id, seq, role, content, time.time()))
+        db.execute(
+            "INSERT INTO chat_messages (thread_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            (thread_id, seq, role, content, time.time()),
+        )
         db.commit()
         return seq
 ```
@@ -86,11 +101,6 @@ return {
 
 检查点里没有完整对话，这是设计选择：要正文去消息表。读路径不 compile 图，避免刷新页面变成秒级。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py`，找到 `append_message`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：seq 连续、不同会话各自从 1 开始、limit 取最近 N 条、计数正确。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -139,12 +149,10 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
+uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch01_02_graph.py -q
 ```
 
 历史测试结果（未由本轮复跑）：仓储 3 个用例、图历史 2 个用例，全部通过。
@@ -175,12 +183,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_me
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_03_messages.py -q
+uv run pytest tests/chapters/test_ch01_03_messages.py -q
 ```
 
 预期：`3 passed`。失败时先查：`MYAF_DB_PATH` 是否指到旧库、`db.reset_db()` 是否在用例里调用、`limit` 语义是否被当成「前 N 条」。

@@ -29,11 +29,18 @@
 3. [`h:persistence/usage_ledger.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/usage_ledger.py)
 4. [`h:eval/eval_engine.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/eval_engine.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py`，找到 `score`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：同一判分规则要求两个片段：全有才为真，漏一个即为假。
+在下方路径对应文件中替换 `score`，其他代码保持不变。第 4 节的测试应确认：同一判分规则要求两个片段：全有才为真，漏一个即为假。
+
+my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
+
+```python
+def score(case: Case, answer: str) -> bool:
+    """回答是否包含用例要求的全部片段。"""
+    return all(k in answer for k in case.must_contain)
+```
+
 ## 3. 仿写与练习
 
 用仿写 trace 记录一个示例阶段，再运行评测组件。编三条固定问题覆盖成功、边界和失败，每条保存期望及实际得分。
@@ -42,12 +49,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch11_05_eval.py -q
+uv run pytest tests/chapters/test_ch11_05_eval.py -q
 ```
 
 可从一次运行找回相关观测，评测结果含可解释的通过条件，为成本声明保留用量单位和记录来源。

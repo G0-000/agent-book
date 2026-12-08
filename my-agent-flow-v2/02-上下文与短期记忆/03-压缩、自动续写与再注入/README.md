@@ -68,6 +68,22 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 
 不用“回答很短”判断截断：短回答可能是正常结论，误续写会重复内容。只认 provider 的结束原因。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `needs_continuation`，其他代码保持不变。第 4 节的测试应确认：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
+
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
+
+```python
+def needs_continuation(message: BaseMessage) -> bool:
+    """模型因长度截断时，需要自动续写；有 tool_calls 时交给工具循环。"""
+    if getattr(message, "tool_calls", None):
+        return False
+    meta = getattr(message, "response_metadata", None) or {}
+    finish = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
+    return finish in {"length", "max_tokens", "max_output_tokens"}
+```
+
 ### 2.3 失败点
 
 - 摘要调用异常 → 退滑窗（02.2 已测）。
@@ -75,11 +91,6 @@ return finish in {"length", "max_tokens", "max_output_tokens"}
 - 续写返回 `tool_calls` → 当前实现把 content 拼接后带回 tool_calls，交给工具循环；不会无限续写。
 - 模型不返回 `response_metadata` → 视为正常结束，不续写。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`，找到 `needs_continuation`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：长度截断且没有工具调用才续写；正常停止与工具请求不续写。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -161,12 +172,10 @@ EvoFlow 的压缩链更重：
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
+uv run pytest tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -194,12 +203,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_co
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_03_compaction.py -q
+uv run pytest tests/chapters/test_ch02_03_compaction.py -q
 ```
 
 预期：`4 passed`。失败时先查：`response_metadata` 是否带 `finish_reason`、第二次调用是否真的收到 `CONTINUATION_PROMPT`、`max_continuations` 是否为 0。

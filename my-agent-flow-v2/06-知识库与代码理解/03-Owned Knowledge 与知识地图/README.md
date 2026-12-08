@@ -28,11 +28,35 @@
 3. [`ask`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/service.py#L2250)
 4. [`h:knowledge/owned/kg.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/owned/kg.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py`，找到 `add_triples`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
+在下方路径对应文件中替换 `add_triples`，其他代码保持不变。第 4 节的测试应确认：两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
+
+my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py
+
+```python
+def add_triples(
+    kb_id: str,
+    triples: list[tuple[str, str, str]],
+    *,
+    chunk_id: str | None = None,
+) -> dict[str, int]:
+    """批量写 ``(src, rel, dst)``，返回节点触碰次数与边新增次数。"""
+    nodes = 0
+    edges = 0
+    for src, rel, dst in triples:
+        src_name = _norm_name(src)
+        dst_name = _norm_name(dst)
+        if not src_name or not dst_name or src_name == dst_name:
+            continue
+        source = upsert_node(kb_id, src_name, chunk_id=chunk_id)
+        target = upsert_node(kb_id, dst_name, chunk_id=chunk_id)
+        nodes += 2
+        upsert_edge(kb_id, source["id"], target["id"], rel)
+        edges += 1
+    return {"nodesTouched": nodes, "edgesAdded": edges}
+```
+
 ## 3. 仿写与练习
 
 用仿写用例建立不同 owner scope 的库，在其中一库上传 Markdown 并写一条实体关系，记录库、文档、片段 ID。对照原仓 kb_visible_to_principal 的 principal 分支和 ask 的来源返回。
@@ -41,12 +65,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_03_owned.py -q
+uv run pytest tests/chapters/test_ch05_03_owned.py -q
 ```
 
 能列出允许访问范围内的库，导入产生 chunks，关系图显示预期节点与边。产品验收再加未授权查询和含来源回答。

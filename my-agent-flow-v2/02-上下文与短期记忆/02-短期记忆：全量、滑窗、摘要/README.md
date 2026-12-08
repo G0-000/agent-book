@@ -58,6 +58,31 @@ flowchart TD
 
 `compact_threshold()` 仍来自 02.1：比例 90% 与绝对上限 150K 取较小值。默认窗口 256K 时，128K 以下是 full，128K–150K 是滑窗，150K 以上是摘要。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `split_message_groups`，其他代码保持不变。第 4 节的测试应确认：human → ai → tool → ai 四条消息仍在同一组。
+
+my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
+
+```python
+def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]:
+    """按 HumanMessage 切轮；AI/Tool 跟随当前轮，system 单独成组。"""
+    groups: list[list[BaseMessage]] = []
+    current: list[BaseMessage] = []
+    for msg in messages:
+        if isinstance(msg, HumanMessage):
+            if current:
+                groups.append(current)
+            current = [msg]
+        elif not current:
+            current = [msg]
+        else:
+            current.append(msg)
+    if current:
+        groups.append(current)
+    return groups
+```
+
 ### 2.2 失败点
 
 - **摘要模型不可用**：`_run_summarizer` 捕获异常并返回空串，`_summarize` 失败后退回滑窗。
@@ -65,11 +90,6 @@ flowchart TD
 - **预算小于单轮**：滑窗仍保留最后一轮，允许这一轮短暂超预算；不能为了预算裁掉当前用户问题。
 - **上下文管理器自身异常**：`build_graph.call_model` 捕获后回退全量历史，回答继续。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`，找到 `split_message_groups`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：human → ai → tool → ai 四条消息仍在同一组。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -170,12 +190,10 @@ EvoFlow 的短期上下文不是单一策略枚举：
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
+uv run pytest tests/chapters/test_ch02_02_short_term.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`5 passed`。
@@ -203,12 +221,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_sh
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_short_term.py -q
+uv run pytest tests/chapters/test_ch02_02_short_term.py -q
 ```
 
 预期：`5 passed`。失败时先查三处：`context_length` 是否小于消息总量、`split_message_groups` 是否把工具组拆开、摘要函数是否返回空串。

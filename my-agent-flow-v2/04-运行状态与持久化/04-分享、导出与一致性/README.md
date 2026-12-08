@@ -65,6 +65,28 @@ self._conn.execute(
 
 用 `secrets` 不用 `random`：分享 token 等价于「读这段对话的凭证」，必须密码学随机。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `resolve`，其他代码保持不变。第 4 节的测试应确认：撤销后旧 token 立即变成 revoked。
+
+my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
+
+```python
+    def resolve(self, token: str, now: float | None = None) -> ShareResult:
+        row = self._conn.execute(
+            "SELECT thread_id, expires_at, revoked_at FROM shares WHERE token_hash = ?",
+            (_hash(token),),
+        ).fetchone()
+        if row is None:
+            return ShareResult("missing")
+        thread_id, expires_at, revoked_at = row
+        if revoked_at is not None:
+            return ShareResult("revoked")
+        if expires_at is not None and (now or time.time()) > expires_at:
+            return ShareResult("expired")
+        return ShareResult("ok", thread_id)
+```
+
 ### 2.2 解析顺序
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
@@ -83,11 +105,6 @@ return ShareResult("ok", thread_id)
 - `ttl_seconds=None`：直接 `time.time() + None` 抛 TypeError；调用方必须给数。
 - 同一 thread 可有多个 token。可以单个吊销，也可以按会话批量吊销。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py`，找到 `resolve`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：撤销后旧 token 立即变成 revoked。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -122,12 +139,10 @@ return ShareResult("ok", thread_id)
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
+uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
 ```
 
 token 与 HTTP 用例共 6 项。

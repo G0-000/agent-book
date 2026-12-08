@@ -29,11 +29,34 @@
 3. [`search_index`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/store.py#L4761)
 4. [`h:code_index/watcher.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/code_index/watcher.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py`，找到 `extract_symbols`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：索引后按符号名能拿到准确的 path/line/kind。
+在下方路径对应文件中替换 `extract_symbols`，其他代码保持不变。第 4 节的测试应确认：索引后按符号名能拿到准确的 path/line/kind。
+
+my-agent-flow/backend/packages/harness/myagentflow/code_index/symbols.py
+
+```python
+def extract_symbols(
+    workspace_root: str | Path | None,
+    relative_path: str,
+    text: str,
+    *,
+    for_full_build: bool = False,
+) -> list[dict]:
+    """抽取符号；``workspace_root`` 目前只用于统一路径语义，不参与解析。"""
+    del workspace_root, for_full_build  # 保持与上游同名参数，当前实现不需要工作区上下文
+    path = str(relative_path or "")
+    if path.endswith(".py"):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return _regex_python_symbols(path, text)
+        symbols: list[dict] = []
+        _walk_python(tree, text, symbols)
+        return symbols
+    return _generic_symbols(path, text)
+```
+
 ## 3. 仿写与练习
 
 用两个 Python 文件定义并调用一个函数，跟跑仿写的定义、引用和增量用例。把定义重命名，比较改名前后索引；给依赖目录放同名符号验证排除。
@@ -42,12 +65,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_04_code_index.py -q
+uv run pytest tests/chapters/test_ch05_04_code_index.py -q
 ```
 
 搜索结果含路径或符号，调用方可定位；重建后无旧符号，依赖目录的内容不会干扰结果。

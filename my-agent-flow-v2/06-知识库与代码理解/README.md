@@ -4,7 +4,7 @@
 
 学习阶段为「逐个加功能」。将发布说明切成带段落号的片段，检索相关文本并保留原文引用。
 
-**本篇从哪里开始：** 打开 [06.1 文档解析与切块](01-%E6%96%87%E6%A1%A3%E8%A7%A3%E6%9E%90%E4%B8%8E%E5%88%87%E5%9D%97/README.md)，先读知识和源码，再进入「动手复刻」。按各章知识顺序完成正文中的实作步骤，并运行对应测试。
+**本篇从哪里开始：** 打开 [06.1 文档解析与切块](01-%E6%96%87%E6%A1%A3%E8%A7%A3%E6%9E%90%E4%B8%8E%E5%88%87%E5%9D%97/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
 ## 读 EvoFlow 源码
 
@@ -22,7 +22,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py -q
+uv run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py -q
 ```
 
 这个实验验证英文样本的候选和来源。向量相似度、知识库可见性与代码索引由原仓和仿写组件分别核对。

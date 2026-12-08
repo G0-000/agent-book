@@ -63,6 +63,22 @@ for call in getattr(last, "tool_calls", None) or []:
 
 一个工具挂了，不影响同批其它调用；错误本身也是模型可读的内容。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `route_after_model`，其他代码保持不变。第 4 节的测试应确认：即使模型继续请求工具，同一轮中也只出现两条工具结果。
+
+my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
+
+```python
+    def route_after_model(state: AgentState) -> str:
+        """有 tool_calls 且未超轮次就去 tools，否则结束。"""
+        last = state["messages"][-1]
+        if not getattr(last, "tool_calls", None):
+            return END
+        used = sum(isinstance(m, ToolMessage) for m in state["messages"])
+        return "tools" if used < max_tool_rounds else END
+```
+
 ### 2.2 路由
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
@@ -83,11 +99,6 @@ def route_after_model(state):
 - 参数不合法：工具函数自己抛错，同样回灌。
 - 模型反复调同一个工具：靠 `max_tool_rounds` 兜底，不靠 prompt 自觉。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`，找到 `route_after_model`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：即使模型继续请求工具，同一轮中也只出现两条工具结果。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -122,12 +133,10 @@ EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`3 passed`。
@@ -154,12 +163,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_to
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 ```
 
 预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。

@@ -61,6 +61,32 @@ return handler(request)
 
 从后往前包：最后被包的（列表第一个）在最外层。这里用 `_wrap_one` 单独函数，避免闭包共享最后一个 `handler`。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `run_chain`，其他代码保持不变。第 4 节的测试应确认：列表第一个在最外层：进正序、出逆序。
+
+my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
+
+```python
+def run_chain(
+    middlewares: Iterable[Middleware],
+    request: Any,
+    call: Callable[[Any], Any],
+) -> Any:
+    """把中间件按列表顺序包成洋葱，执行最外层。
+
+    列表 [m0, m1, m2] 的执行顺序：
+        m0 进入 → m1 进入 → m2 进入 → 真正工具 → m2 退出 → m1 退出 → m0 退出
+
+    第一个中间件在最外层：它能最早改写请求、最晚看到结果（典型审计/计时）。
+    """
+    handler = call
+    for mw in reversed(list(middlewares)):
+        # 默认参数绑定：不绑的话闭包会共享最后一个 handler
+        handler = _wrap_one(mw, handler)
+    return handler(request)
+```
+
 ### 2.2 策略中间件
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
@@ -84,11 +110,6 @@ return handler(request)
 - 审计与策略顺序反了：被拒绝的调用会看不到审计记录。
 - `run_id` 为空：审批单按 `run_id=""` 建，多个 run 会串单。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py`，找到 `run_chain`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：列表第一个在最外层：进正序、出逆序。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -130,12 +151,10 @@ EvoFlow 的执行器还做：参数校验、超时、结果截断/落盘、并�
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q
+uv run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_middleware.py tests/chapters/test_ch03_07_policy.py -q
 ```
 
 历史测试结果（未由本轮复跑）：2 + 3 + 7 = 12 passed。
@@ -163,12 +182,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_ex
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_02_executor.py -q
+uv run pytest tests/chapters/test_ch03_02_executor.py -q
 ```
 
 预期：`2 passed`。失败时先查：中间件列表顺序是否反了、`ToolCallRequest.tool_call` 是否是 dict（审计按 dict 读）、`handler` 是否被闭包共享。

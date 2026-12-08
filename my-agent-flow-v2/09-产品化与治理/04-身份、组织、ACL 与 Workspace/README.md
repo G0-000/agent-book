@@ -29,11 +29,21 @@
 4. [`g:routers/workspaces.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/workspaces.py)
 5. [`g:routers/organizations.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/organizations.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py`，找到 `can`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：属主可删；viewer 不能写；member 能写；无角色连读都不行。
+在下方路径对应文件中替换 `can`，其他代码保持不变。第 4 节的测试应确认：属主可删；viewer 不能写；member 能写；无角色连读都不行。
+
+my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py
+
+```python
+def can(principal: str, roles: dict[str, str], resource: Resource, action: str) -> bool:
+    """判断某人能否对资源执行动作：属主直接放行，否则查角色权限表。"""
+    if resource.owner == principal:
+        return True                      # owner 永远有权
+    role = roles.get(principal, "")
+    return action in ROLES.get(role, set())
+```
+
 ## 3. 仿写与练习
 
 用仿写的 Resource 与 can 构建两个主体，练习 owner 和组角色。给同一次查询分别记录允许和拒绝的判定来源。
@@ -42,12 +52,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch11_01_acl.py -q
+uv run pytest tests/chapters/test_ch11_01_acl.py -q
 ```
 
 组件用例能断言应访问的资源与拒绝访问的资源；产品验收再测列表、详情、下载和跨 workspace 的越权路径。

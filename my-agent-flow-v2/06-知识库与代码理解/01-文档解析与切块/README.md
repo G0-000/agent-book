@@ -29,11 +29,24 @@ EvoFlow 的知识库上传入口校验数据集和空文件，service 交给 pro
 3. [`parse_file`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/parser.py#L61)
 4. [`chunk_text`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/knowledge/chunker.py#L37)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py`，找到 `_make_chunk`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：每块字符区间落在原文内；超长段落切出的块保留重叠。
+在下方路径对应文件中替换 `_make_chunk`，其他代码保持不变。第 4 节的测试应确认：每块字符区间落在原文内；超长段落切出的块保留重叠。
+
+my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py
+
+```python
+def _make_chunk(parts: list[str], char_start: int, char_end: int) -> dict:
+    """把累计的段落拼成一个块，并补齐 token 与字符区间。"""
+    content = "\n\n".join(part for part in parts if part).strip()
+    return {
+        "content": content,
+        "token_count": _count_tokens(content),
+        "char_start": max(0, int(char_start)),
+        "char_end": max(0, int(char_end)),
+    }
+```
+
 ## 3. 仿写与练习
 
 先跑仿写项目中的文本、Office 和切块用例。拿同一份双标题 Markdown 分别输入普通切块与 wiki 分块，记录标题、正文、字符范围。读 EvoFlow 的 chunk_text 并跟进超长段落分支，检查偏移是否可当成精确引用。
@@ -42,12 +55,10 @@ EvoFlow 的知识库上传入口校验数据集和空文件，service 交给 pro
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch05_01_chunker.py -q
+uv run pytest tests/chapters/test_ch05_01_chunker.py -q
 ```
 
 普通文本能复现分块，重叠和标题分别有断言。空文件、未知扩展名和超长段落需要各有预期。偏移若用于引用，取原文本对应区间复核。

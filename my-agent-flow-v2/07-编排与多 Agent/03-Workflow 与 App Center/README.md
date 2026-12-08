@@ -28,11 +28,24 @@
 3. [`start`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L25)
 4. [`continue_after_step`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/collab/workflow_runtime.py#L40)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py`，找到 `run`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：中间步骤抛错即停；替换该步后可从失败处续跑到结束。
+在下方路径对应文件中替换 `run`，其他代码保持不变。第 4 节的测试应确认：中间步骤抛错即停；替换该步后可从失败处续跑到结束。
+
+my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py
+
+```python
+    def run(self) -> list[StepResult]:
+        for name, fn in self.steps:
+            try:
+                out = fn()
+                self.history.append(StepResult(name, True, out))
+            except Exception as exc:
+                self.history.append(StepResult(name, False, error=str(exc)))
+                break                    # 失败即停：后面的步骤依赖前面的结果
+        return self.history
+```
+
 ## 3. 仿写与练习
 
 给仿写 Workflow 放两个步骤，让第一步第一次失败。按测试检查失败时的中间态，然后恢复。对照原仓发布定义时的节点校验、运行时的波次推进和表单参数引用。
@@ -41,12 +54,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch07_03_workflow.py -q
+uv run pytest tests/chapters/test_ch07_03_workflow.py -q
 ```
 
 失败后下游不执行，恢复后完成剩余步骤。再用原仓测试区分发布环拒绝、上游失败和下游接收参数。

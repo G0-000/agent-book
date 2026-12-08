@@ -27,11 +27,29 @@
 2. [`docs/user/getting-started/product-overview.md`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/docs/user/getting-started/product-overview.md)
 3. [`h:eval/case_spec.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/eval/case_spec.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py`，找到 `run`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：通过率按用例算；模型异常记 error 而不是整体崩。
+在下方路径对应文件中替换 `run`，其他代码保持不变。第 4 节的测试应确认：通过率按用例算；模型异常记 error 而不是整体崩。
+
+my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
+
+```python
+def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
+    """跑完全部用例并汇总；单条失败不影响其余用例。"""
+    results = []
+    for c in cases:
+        try:
+            ok = score(c, answer_fn(c.prompt))
+        except Exception as exc:
+            results.append({"name": c.name, "ok": False, "error": str(exc)})
+            continue
+        results.append({"name": c.name, "ok": ok})
+
+    passed = sum(1 for r in results if r["ok"])
+    return {"total": len(results), "passed": passed,
+            "rate": round(passed / max(1, len(results)), 3), "results": results}
+```
+
 ## 3. 仿写与练习
 
 例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，在台账补上 EvoFlow 文件、仿写对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
@@ -40,12 +58,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。

@@ -28,11 +28,33 @@
 3. [`g:channel_result_push.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/channel_result_push.py)
 4. [`h:persistence/session_notification_repositories.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/persistence/session_notification_repositories.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py`，找到 `send`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
+在下方路径对应文件中替换 `send`，其他代码保持不变。第 4 节的测试应确认：单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
+
+my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py
+
+```python
+    def send(self, channel: str, text: str, dedup_key: str | None = None) -> dict[str, str]:
+        """返回每个渠道的结果：sent / skipped / failed。"""
+        results: dict[str, str] = {}
+        key = dedup_key or text
+        for name, fn in self.senders.items():
+            if channel not in {"all", name}:
+                continue
+            if f"{name}:{key}" in self._sent:
+                results[name] = "skipped"
+                continue
+            try:
+                ok = fn(text)
+                results[name] = "sent" if ok else "failed"
+                if ok:
+                    self._sent.add(f"{name}:{key}")
+            except Exception:
+                results[name] = "failed"      # 单渠道异常不影响别的渠道
+        return results
+```
+
 ## 3. 仿写与练习
 
 在仿写 Notifier 用两个接收方提交相同通知，比较同一接收方重发与不同接收方发送。再沿 items 服务区分用户事项与任务通知。
@@ -41,12 +63,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch08_04_notify.py -q
+uv run pytest tests/chapters/test_ch08_04_notify.py -q
 ```
 
 同一目标同一通知去重，不同主体仍可接收自己的通知；失败投递与任务成功独立记录是扩展测试。

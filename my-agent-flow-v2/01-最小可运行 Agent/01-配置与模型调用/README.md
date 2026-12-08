@@ -74,6 +74,33 @@ if require_configured and not name:
 
 这里刻意不返回 `None`：空模型一路传到图里，报错会变成 `AttributeError`，定位成本高得多。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `resolve_run_model`，其他代码保持不变。第 4 节的测试应确认：一个模型都没配时抛 NoChatModelConfiguredError，不静默开跑。
+
+my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py
+
+```python
+def resolve_run_model(
+    *,
+    agent_code: str | None = None,
+    cfg: Mapping[str, Any] | None = None,
+    require_configured: bool = True,
+) -> str:
+    """Resolve the model name that the next chat turn should use.
+
+    本复刻里 ``agent_code`` 暂不参与选择（还没有 agent 维度配置），
+    保留参数是为了以后加层时调用方不用改签名。
+    """
+    runtime_name = _runtime_override(cfg)
+    name = runtime_name or _global_default_model()
+    if not name and require_configured:
+        raise NoChatModelConfiguredError(
+            "未配置任何模型：在 config.yaml 写 primary_model，或设 MYAF_MODEL_NAME"
+        )
+    return name
+```
+
 ### 2.3 失败点
 
 - YAML 语法错：配置加载失败，走默认值 → 最终由「没有模型」这一步报错。
@@ -81,11 +108,6 @@ if require_configured and not name:
 - `vendor` 写了 `azure`/`anthropic`：工厂直接报「暂不支持（已实现 openai, stub）」，不猜参数。
 - `stub` 条目的 `use` 写错（不是 `package:Class` 形式）：工厂报错，不静默回退。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/models/resolver.py`，找到 `resolve_run_model`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：一个模型都没配时抛 NoChatModelConfiguredError，不静默开跑。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -162,12 +184,10 @@ EvoFlow 的模型层还包含：多 vendor（openai/anthropic/google）、thinki
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
+uv run pytest tests/config/test_ch01_01_config.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`9 passed`。
@@ -195,12 +215,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/config/test_ch01_01_conf
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/config/test_ch01_01_config.py -q
+uv run pytest tests/config/test_ch01_01_config.py -q
 ```
 
 预期：`9 passed`。失败时先查：`MYAGENTFLOW_CONFIG_PATH` 是否指向旧文件、`primary_model` 是否写成了模型 ID 而不是条目名、`models` 是否被 `providers` 写法漏掉、stub 条目的 `use` 是否写成 `package:Class` 形式。

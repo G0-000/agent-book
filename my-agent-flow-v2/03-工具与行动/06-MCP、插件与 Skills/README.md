@@ -63,6 +63,32 @@ if not line:
 
 一次请求对应一次响应。**不做并发请求**：id 配对需要读线程，本章先保证顺序正确。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `parse_server_specs`，其他代码保持不变。第 4 节的测试应确认：一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
+
+my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
+
+```python
+def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
+    """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。"""
+    if config is None:
+        config = get_app_config().mcp
+    specs: list[dict[str, Any]] = []
+    for item in config.servers:
+        if not item.command:
+            logger.warning("skip MCP server without command: %r", item.name)
+            continue
+        specs.append(
+            {
+                "name": item.name,
+                "command": list(item.command),
+                "prefix": item.prefix or f"mcp__{item.name}__",
+            }
+        )
+    return specs
+```
+
 ### 2.2 manifest 校验
 
 my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
@@ -83,11 +109,6 @@ if not _VER.match(data["version"]):
 - 子进程卡死：`readline()` 会永久阻塞；本章没有超时。
 - 插件 entry 指向不存在模块：返回 None，调用方要自己判空。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py`，找到 `parse_server_specs`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：一个有效 fs 配置得到前缀 mcp__fs__；空列表得到空结果。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -146,12 +167,10 @@ FastAPI POST /mcp
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
+uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
 组件用例与装配用例合计 11 项。

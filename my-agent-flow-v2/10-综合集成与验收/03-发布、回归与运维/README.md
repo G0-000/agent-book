@@ -35,11 +35,35 @@
 | 安装包与校验 | Windows 工作流构建安装包，生成 SHA-256 并把制品上传到发行页。[构建与制品步骤](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/.github/workflows/release-windows-public.yml#L155-L196) |
 | 客户端更新 | 发布说明描述何时刷新更新清单以及客户端读取顺序。[发版说明](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/RELEASE.md) |
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/tests/chapters/test_demos.py`，找到 `test_demo_script_runs`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：六个脚本独立启动、都以 0 退出；模型冒烟示例首行为 echo:，其他为 OK:。
+在下方路径对应文件中替换 `test_demo_script_runs`，其他代码保持不变。第 4 节的测试应确认：六个脚本独立启动、都以 0 退出；模型冒烟示例首行为 echo:，其他为 OK:。
+
+my-agent-flow/backend/tests/chapters/test_demos.py
+
+```python
+def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None:
+    """子进程运行演示脚本：退出码 0，且首行以约定前缀开头。"""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(STUB_CONFIG, encoding="utf-8")
+
+    env = os.environ.copy()
+    env["MYAGENTFLOW_CONFIG_PATH"] = str(config_path)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / script_name)],
+        check=False,
+        cwd=BACKEND_DIR,
+        env=env,
+        input="你好\n",
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    first_line = proc.stdout.splitlines()[0] if proc.stdout.splitlines() else ""
+    assert first_line.startswith(prefix), f"首行={first_line!r} 期望前缀={prefix!r}"
+```
+
 ## 3. 仿写与练习
 
 在临时环境先执行仿写回归，然后执行六个离线演示的测试入口。记录提交、依赖、命令、日志和退出码，另给安装包写一份启动和旧数据回读用例。
@@ -48,12 +72,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 离线测试通过可证明教学基线。发行验收还需要真实构建物的冷启动、升级和回滚结果。

@@ -29,11 +29,33 @@
 3. [`g:routers/speech.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/speech.py)
 4. [`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/langgraph_proxy.py)
 
-## 动手复刻
+### 实现步骤 {#implementation}
 
-1. 打开 `my-agent-flow/backend/app/gateway/routers/compat.py`，找到 `completions`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：离线模型对「你好」返回 HTTP 200，choices[0].message.content 等于 echo: 你好。
+在下方路径对应文件中替换 `completions`，其他代码保持不变。第 4 节的测试应确认：离线模型对「你好」返回 HTTP 200，choices[0].message.content 等于 echo: 你好。
+
+my-agent-flow/backend/app/gateway/routers/compat.py
+
+```python
+def completions(body: CompatIn) -> dict:
+    from langchain_core.messages import HumanMessage
+    from myagentflow.agents.lead_agent.graph import build_graph
+    from myagentflow.models.factory import create_chat_model
+
+    graph = build_graph(create_chat_model())
+    out = graph.invoke(
+        {"messages": [HumanMessage(content=_last_user(body.messages))]},
+        {"configurable": {"thread_id": "compat"}},
+    )
+    text = out["messages"][-1].content
+    return {
+        "id": "chatcmpl-myaf",
+        "object": "chat.completion",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                     "finish_reason": "stop"}],
+        "model": body.model,
+    }
+```
+
 ## 3. 仿写与练习
 
 读仿写 completions 和主图调用，对照如何抽取最后一条用户消息和组装选择项。用本地替身列出正常 JSON、缺用户消息、流式请求和音频格式四项契约。
@@ -42,12 +64,10 @@
 
 ## 4. 测试
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run python - <<'PYTHON'
+uv run python - <<'PYTHON'
 from unittest.mock import patch
 
 from fastapi import FastAPI

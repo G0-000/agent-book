@@ -62,6 +62,26 @@ if active is not None:
 
 不是「后来的覆盖前面的」：两条同时跑会各自写 checkpoint，历史交错，恢复时无法判断哪条是事实。
 
+### 实现步骤 {#implementation}
+
+在下方路径对应文件中替换 `finish`，其他代码保持不变。第 4 节的测试应确认：cancel 后即使再 finish，状态仍是 cancelled。
+
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
+
+```python
+    def finish(self, run_id: str, status: str = "finished") -> None:
+        if status not in ALLOWED_END:
+            raise ValueError(f"非法终态：{status}")
+        with self._lock:
+            rec = self._runs.get(run_id)
+            if rec is None:
+                return
+            if rec.cancelled.is_set() and status == "finished":
+                status = "cancelled"   # 取消过的 run 不许报成功
+            rec.status = status
+            rec.ended_at = time.time()
+```
+
 ### 2.2 终态保护
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
@@ -81,11 +101,6 @@ if rec.cancelled.is_set() and status == "finished":
 - 取消延迟：只有流层在下一个图事件前检查；工具长阻塞期间取消不生效。
 - 事件不持久：刷新页面后看不到历史事件，只能看消息表。
 
-## 动手复刻
-
-1. 打开 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py`，找到 `finish`；保留文件其余内容，按本章对应代码小节实现函数。
-2. 依照「3. 代码创建」中的文件顺序完成其余相关改动。
-3. 在 `my-agent-flow/backend` 目录执行「4. 测试」中的命令，核对：cancel 后即使再 finish，状态仍是 cancelled。
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -121,12 +136,10 @@ EvoFlow 的 run 还包含：超时扫描、心跳、跨进程 ID、run 事件表
 
 ### 4.2 运行
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -153,12 +166,10 @@ uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_li
 
 ### 验收
 
-工作目录：现有仿写项目 `my-agent-flow/backend`。
-
-执行目录：`my-agent-flow/backend`
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv --directory "my-agent-flow/backend" run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 预期：`4 passed`。失败时先查：`finish` 是否传了 `failed`（不在白名单）、`cancel` 是否在 `finish` 之后调用（已终态返回 False）、`thread_id` 是否写错。
