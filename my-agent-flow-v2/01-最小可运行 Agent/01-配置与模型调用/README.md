@@ -30,6 +30,8 @@
 └── config.yaml ← 本章新建/修改
 ```
 
+> **配套实录**：[环境搭建与自检](./环境搭建与自检.md) —— 工程骨架（uv workspace 双 pyproject）、四份配置文件全文、逐项核对表、必修项与验收命令。第一次动手时边搭边对。
+
 ## 1. 功能与知识点
 
 **最小验收**：`AppConfig` 能从 YAML 读出 `models`；`vendor=stub` 时 `create_chat_model(config=...)` 返回 `StubChatModel`，`invoke([HumanMessage("hi")])` 返回 `AIMessage`；未知 `vendor` 给出明确报错。
