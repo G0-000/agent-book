@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 04.4 章建好 `backend/packages/harness/myagentflow/tools/builtins/shell.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用04.1消息仓储与03.5应用入口；本章创建分享快照、访问检查和撤销接口。
 
 **本章结束后你能**：创建 token 能解析到 `t1`；乱码 token 为 `missing`；revoke 后变 `revoked`；ttl 到期变 `expired`。
 
@@ -27,7 +27,7 @@
             └── test_ch04_04_shares_api.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现状态**：ShareStore 的3项正文存储测试已在同一练习工程复现；HTTP快照、导出脱敏及应用挂载尚未闭环。
 
 ## 1. 功能与知识点
 
@@ -74,26 +74,59 @@ flowchart TD
     L -- 否 --> N[ok + thread_id]
 ```
 
-### 2.1 创建
+### 2.1 创建、解析与撤销
+
+将前面的零散SQL片段合并为 `collab/shares.py` 的完整存储模块。明文 token 只在创建时返回，表内仅保留 SHA-256；`resolve` 按 missing、revoked、expired、ok 的顺序给出状态。
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 ```python
-token = secrets.token_urlsafe(24)
-self._conn.execute(
-    "INSERT INTO shares (token_hash, thread_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    (_hash(token), thread_id, time.time(), time.time() + ttl_seconds),
-)
-```
+from __future__ import annotations
 
-用 `secrets` 不用 `random`：分享 token 等价于「读这段对话的凭证」，必须密码学随机。
+import hashlib
+import secrets
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
 
-### 2.2 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q`，确认撤销后旧 token 立即变成 revoked。
+@dataclass(frozen=True)
+class ShareResult:
+    status: str
+    thread_id: str | None = None
 
-my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 
-```python
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class ShareStore:
+    def __init__(self, path: str | Path) -> None:
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS shares (
+                token_hash TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                expires_at REAL,
+                revoked_at REAL
+            )
+        """)
+        self._conn.commit()
+
+    def create(self, thread_id: str, ttl_seconds: int = 3600) -> str:
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds 必须大于0")
+        token = secrets.token_urlsafe(24)
+        now = time.time()
+        self._conn.execute(
+            "INSERT INTO shares(token_hash, thread_id, created_at, expires_at, revoked_at) "
+            "VALUES (?, ?, ?, ?, NULL)",
+            (_hash(token), thread_id, now, now + ttl_seconds),
+        )
+        self._conn.commit()
+        return token
+
     def resolve(self, token: str, now: float | None = None) -> ShareResult:
         row = self._conn.execute(
             "SELECT thread_id, expires_at, revoked_at FROM shares WHERE token_hash = ?",
@@ -104,22 +137,36 @@ my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
         thread_id, expires_at, revoked_at = row
         if revoked_at is not None:
             return ShareResult("revoked")
-        if expires_at is not None and (now or time.time()) > expires_at:
+        if expires_at is not None and (time.time() if now is None else now) > expires_at:
             return ShareResult("expired")
         return ShareResult("ok", thread_id)
+
+    def revoke(self, token: str) -> bool:
+        cur = self._conn.execute(
+            "UPDATE shares SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+            (time.time(), _hash(token)),
+        )
+        self._conn.commit()
+        return cur.rowcount == 1
+
+    def revoke_thread(self, thread_id: str) -> int:
+        cur = self._conn.execute(
+            "UPDATE shares SET revoked_at = ? WHERE thread_id = ? AND revoked_at IS NULL",
+            (time.time(), thread_id),
+        )
+        self._conn.commit()
+        return cur.rowcount
 ```
+
+撤销只更新状态，不删除记录；审计仍能区分「token错误」与「已撤销」。`revoke_thread` 用于按会话批量作废。
+
+### 2.2 实现步骤
+
+先保存本节完整 `ShareStore`，再运行§3.2的存储用例。快照、HTTP路由与导出脱敏仍需接入消息仓储和 `create_app()`；未完成这些步骤前，本章的最小状态测试不代表分享API已闭环。
 
 ### 2.3 解析顺序
 
-my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
-```python
-if row is None: return ShareResult("missing")
-if revoked_at is not None: return ShareResult("revoked")
-if expires_at is not None and (now or time.time()) > expires_at: return ShareResult("expired")
-return ShareResult("ok", thread_id)
-```
-
-先 revoked 后 expired：已撤销的链接不该因为「还没过期」而看起来可用。
+先判数据库行，再判撤销，最后判过期。已撤销的链接不能因为还没过期而看起来可用。
 
 ### 2.4 失败点
 
@@ -130,7 +177,7 @@ return ShareResult("ok", thread_id)
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
 | 1 | `collab/shares.py` | token 存储与状态 | `ShareStore`、`ShareResult`、`_hash` |
-| 2 | `tests/chapters/test_ch02_04_shares.py` | 四种状态 | 3 个用例 |
+| 2 | `backend/tests/chapters/test_ch02_04_shares.py` | 四种状态 | 3 个用例 |
 
 ### 2.5 为什么先做存储层
 
@@ -155,13 +202,13 @@ return ShareResult("ok", thread_id)
 
 ### 3.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+在 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_04_shares.py -q
 ```
 
-token 与 HTTP 用例共 6 项。
+预期 `3 passed`；快照API、导出脱敏和路由挂载尚未完成，不能以这3项宣称本章闭环。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -177,7 +224,7 @@ token 与 HTTP 用例共 6 项。
     test_share_expired()          ttl 到期后变成 expired，且不依赖撤销。
 
 三、运行
-    uv run pytest tests/chapters/test_ch02_04_shares.py -q
+    uv run pytest backend/tests/chapters/test_ch02_04_shares.py -q
 """
 
 from __future__ import annotations
@@ -339,10 +386,7 @@ def test_revoke_single_and_by_thread(monkeypatch, tmp_path):
 
 ### 4.1 空目录验收命令
 
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_04_shares.py backend/tests/chapters/test_ch04_04_shares_api.py -q
-```
+按§3.2的命令完成验收。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

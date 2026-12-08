@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 03.3 章建好 `backend/packages/harness/myagentflow/(未找到相对目标路径)`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1的模型工厂；本章在 agents/lead_agent/graph.py 建图，按本页步骤补齐 Prompt 输入与模型调用。
 
 **本章结束后你能**：单轮调用返回新 `AIMessage`；同 thread 第二轮模型输入有 3 条（首轮 user、首轮 assistant、第二轮 user），图状态返回 4 条（再加第二轮 assistant）。随后用工厂创建的离线模型接入 Prompt 和图，验证完整调用链。
 

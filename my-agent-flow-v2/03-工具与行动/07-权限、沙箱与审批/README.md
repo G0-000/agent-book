@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03.1的ToolRegistry、03.2的ToolExecutor和03.3的workspace工具；本章新增策略与审批判定。只有完成本页实现后，才可把PolicyMiddleware传入执行器。
+**前置**：沿用01.5的build_graph、03.1的ToolRegistry、03.2的ToolExecutor和03.5的create_app；本章把审批策略接入执行器，并在同一个应用测试CUA与审批路由。
 
 **本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
@@ -361,7 +361,7 @@ class PolicyMiddleware(Middleware):
 
 ### 2.7 审批 HTTP 入口
 
-把 API 挂到轻量 FastAPI 应用的 `/api` 前缀。测试只装配这一条路由，不启动未涉及的后台 worker。
+把 API 接入 03.5 已建立的应用入口。编辑 `main.py` 的 `create_app()`：保留 CUA 路由，再挂载审批路由。测试使用同一个 `create_app()`，同时确认两组路由都存在。
 
 my-agent-flow/backend/app/gateway/routers/approvals.py
 ```python
@@ -413,6 +413,19 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_dict(ap)
+```
+
+my-agent-flow/backend/app/gateway/main.py
+```python
+from fastapi import FastAPI
+from app.gateway.routers.cua import router as cua_router
+from app.gateway.routers.approvals import router as approvals_router
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="my-agent-flow")
+    app.include_router(cua_router, prefix="/api")
+    app.include_router(approvals_router, prefix="/api")
+    return app
 ```
 
 ## 3. 内嵌测试
@@ -599,16 +612,16 @@ def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
 
     from fastapi.testclient import TestClient
     from myagentflow.sandbox.approvals import get_approval_store
+    from app.gateway.main import create_app
 
-    from fastapi import FastAPI
-    from app.gateway.routers.approvals import router
-
-    app = FastAPI()
-    app.include_router(router, prefix="/api")
+    app = create_app()
+    client = TestClient(app)
+    assert client.get("/api/approvals").status_code == 200
+    # 401 表示同一应用保留了 CUA 路由，并在路由内拒绝缺少桥接令牌的请求。
+    assert client.get("/api/cua/sessions/missing/screen").status_code == 401
     store = get_approval_store()
     ap = store.create("r-api", "run_command", {"command": "echo 1 > /tmp/x.txt"})
 
-    client = TestClient(app)
     rows = client.get("/api/approvals?run_id=r-api").json()["items"]
     assert [r["id"] for r in rows] == [ap.id]
     assert rows[0]["status"] == "pending"

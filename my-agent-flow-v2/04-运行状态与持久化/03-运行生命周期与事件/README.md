@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 03.3 章建好 `backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.6事件流与04.2 checkpoint；本章为thread/run建立生命周期状态和取消边界。
 
 **本章结束后你能**：同 thread 第二次 start 抛错，finish 后可再开；cancel 后 finish 仍是 cancelled；取消别的 thread 的 run 不受影响。
 
@@ -26,7 +26,7 @@
             └── test_ch02_02_lifecycle.py    ← 本章测试
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现状态**：RunRegistry 正文模块与4项状态测试已在同一练习工程复现；HTTP 路由及数据库持久化尚未接入。
 
 ## 1. 功能与知识点
 
@@ -72,49 +72,85 @@ flowchart TD
     N --> F
 ```
 
-### 2.1 单活判定
+### 2.1 run 注册、单活与取消
+
+在 `session_execution/lifecycle.py` 新建完整模块。注册表按 thread 保证只有一个活动 run；取消只标记目标 run，`finish("finished")` 不能覆盖已经发生的取消。
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
-active = self.active_for_thread(thread_id)
-if active is not None:
-    raise RuntimeError(f"线程 {thread_id} 已有活跃 run：{active.run_id}")
-```
+from __future__ import annotations
 
-不是「后来的覆盖前面的」：两条同时跑会各自写 checkpoint，历史交错，恢复时无法判断哪条是事实。
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
 
-### 2.2 本章实现步骤
+ALLOWED_END = {"finished", "error", "cancelled"}
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py` 创建或修改 `finish`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q`，确认cancel 后即使再 finish，状态仍是 cancelled。
 
-my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
+@dataclass
+class RunRecord:
+    run_id: str
+    thread_id: str
+    status: str = "running"
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    cancelled: threading.Event = field(default_factory=threading.Event)
 
-```python
+
+class RunRegistry:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._runs: dict[str, RunRecord] = {}
+
+    def active_for_thread(self, thread_id: str) -> RunRecord | None:
+        with self._lock:
+            return next((r for r in self._runs.values()
+                         if r.thread_id == thread_id and r.status == "running"), None)
+
+    def start(self, thread_id: str) -> RunRecord:
+        with self._lock:
+            active = next((r for r in self._runs.values()
+                           if r.thread_id == thread_id and r.status == "running"), None)
+            if active is not None:
+                raise RuntimeError(f"线程 {thread_id} 已有活跃 run：{active.run_id}")
+            rec = RunRecord(uuid.uuid4().hex, thread_id)
+            self._runs[rec.run_id] = rec
+            return rec
+
+    def is_cancelled(self, run_id: str) -> bool:
+        with self._lock:
+            rec = self._runs.get(run_id)
+            return bool(rec and rec.cancelled.is_set())
+
+    def cancel(self, run_id: str) -> bool:
+        with self._lock:
+            rec = self._runs.get(run_id)
+            if rec is None or rec.status != "running":
+                return False
+            rec.cancelled.set()
+            rec.status = "cancelled"
+            rec.ended_at = time.time()
+            return True
+
     def finish(self, run_id: str, status: str = "finished") -> None:
         if status not in ALLOWED_END:
             raise ValueError(f"非法终态：{status}")
         with self._lock:
             rec = self._runs.get(run_id)
-            if rec is None:
+            if rec is None or rec.status != "running":
                 return
             if rec.cancelled.is_set() and status == "finished":
-                status = "cancelled"   # 取消过的 run 不许报成功
+                status = "cancelled"
             rec.status = status
             rec.ended_at = time.time()
 ```
 
-### 2.3 终态保护
+单活由 `start()` 在锁内检查并登记；取消只处理仍在运行的记录，终态不会被第二次写入。`is_cancelled()` 可直接交给01.6 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
 
-my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-```python
-if status not in ALLOWED_END:
-    raise ValueError(f"非法终态：{status}")
-...
-if rec.cancelled.is_set() and status == "finished":
-    status = "cancelled"
-```
+### 2.2 终态保护
 
-取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 cancelled。
+取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 `cancelled`。本节注册表提供的是进程内状态；HTTP 路由与数据库持久化还需在聊天 Gateway 中接入，本页测试只验证生命周期模块本身。
 
 ### 2.4 失败点
 
@@ -128,7 +164,7 @@ if rec.cancelled.is_set() and status == "finished":
 | 2 | `runtime/events.py` | 事件与 SSE | `StreamEvent`、`EventStream` |
 | 3 | `runtime/streaming.py` | 取消检查与收尾 | `stream_graph` |
 | 4 | `app/gateway/routers/chat.py` | start/cancel/finish 接线 | `_RUNS`、`/chat/cancel` |
-| 5 | `tests/chapters/test_ch02_02_lifecycle.py` | 四种状态行为 | 4 个用例 |
+| 5 | `backend/tests/chapters/test_ch02_02_lifecycle.py` | 四种状态行为 | 4 个用例 |
 
 ### 2.5 为什么不用「一个全局 run 状态机」
 
@@ -151,10 +187,10 @@ if rec.cancelled.is_set() and status == "finished":
 
 ### 3.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+在 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -174,7 +210,7 @@ uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
     test_cancel_unknown_and_done()    取消不存在/已收尾的 run 返回 False，不抛异常。
 
 三、运行
-    uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+    uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
 """
 
 from __future__ import annotations
@@ -230,20 +266,11 @@ def test_cancel_unknown_and_done():
 
 ### 4.1 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
-```
-
-预期：`4 passed`。失败时先查：`finish` 是否传了 `failed`（不在白名单）、`cancel` 是否在 `finish` 之后调用（已终态返回 False）、`thread_id` 是否写错。
+按§3.2命令运行；预期 `4 passed`。失败时检查终态白名单、取消幂等和 thread_id。
 
 ### 4.2 空目录验收命令
 
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
-```
+空目录仍沿用01.1初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

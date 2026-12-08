@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 02.2 章建好 `backend/packages/harness/myagentflow/persistence/chat_message_repositories.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用02.1的计数与预算接口；本章实现滑窗、摘要及失败回退策略。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 

@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 04.4 章建好 `backend/packages/harness/myagentflow/authz/acl.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1建立的同一练习根目录与Python环境；本章只依赖01.4的 `build_graph`。工具注册表本章使用最小 `schemas()/call()` 接口，03.1再实现正式 `ToolRegistry`。
 
 **本章结束后你能**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
 
@@ -73,9 +73,11 @@ my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 from typing import Any
 
 from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
+                tool_executor: Any = None, on_tool_result: Any = None,
                 system_prompt: str = "", max_tool_rounds: int = 4):
     graph = StateGraph(MessagesState)
 
@@ -86,14 +88,28 @@ def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
         bound = model.bind_tools(tools.schemas()) if tools is not None else model
         return {"messages": [bound.invoke(messages)]}
 
-    def call_tools(state: MessagesState):
+    def call_tools(state: MessagesState, config: RunnableConfig):
+        conf = (config or {}).get("configurable", {})
+        thread_id = str(conf.get("thread_id") or "")
+        run_id = str(conf.get("run_id") or "")
+        approval_id = str(conf.get("approval_id") or "")
         results = []
         for call in getattr(state["messages"][-1], "tool_calls", None) or []:
             name = str(call.get("name") or "")
             args = call.get("args") or {}
             call_id = str(call.get("id") or "")
             try:
-                content = str(tools.call(name, args))
+                if tool_executor is not None:
+                    output = tool_executor.execute(
+                        name, args, tool_call_id=call_id, thread_id=thread_id,
+                        run_id=run_id,
+                        metadata={"approval_id": approval_id} if approval_id else None,
+                    )
+                else:
+                    output = tools.call(name, args)
+                content = str(output)
+                if on_tool_result is not None:
+                    on_tool_result(name, args, output, config)
             except Exception as exc:
                 content = f"ERROR: {type(exc).__name__}: {exc}"
             results.append(ToolMessage(content=content, tool_call_id=call_id))
@@ -211,7 +227,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 ### 2.5 为什么不让节点直接调工具函数
 
-本章为保持练习最小化，由图通过 `tools.call` 调用注册表。实际服务应把这一行替换为统一 `ToolExecutor.execute`，让审批、审计和中间件共用一个边界。
+练习默认由图直接调用 `tools.call`。`build_graph` 同时留有可选 `tool_executor` 与 `on_tool_result` 接口：有执行器时，图把 `thread_id`、`run_id`、`tool_call_id` 和 `approval_id` 一并传入；03.2用它接入审计链，03.7接入审批，03.4用结果回调关联后台任务。
 
 ### 2.6 为什么用 `ToolMessage` 而不是拼成一条 user 消息
 

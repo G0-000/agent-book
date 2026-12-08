@@ -6,7 +6,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/config/model_config.py`、`backend/packages/harness/myagentflow/config/app_config.py`、`backend/packages/harness/myagentflow/models/factory.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1的AppConfig与模型工厂；本章新建上下文预算模块，不要求消息仓储或中间件预先存在。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 

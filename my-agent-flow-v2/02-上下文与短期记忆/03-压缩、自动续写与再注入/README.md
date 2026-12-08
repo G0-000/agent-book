@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 03.3 章建好 `backend/packages/harness/myagentflow/agents/persona.py`、`backend/packages/harness/myagentflow/agents/lead_agent/prompt.py`、`backend/packages/harness/myagentflow/agents/lead_agent/graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用02.1预算接口与02.2短期策略；本章把策略接入适配器和图，并在本页实现续写状态。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 

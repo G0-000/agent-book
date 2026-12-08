@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1的项目环境和01.5的工具图；03.1提供 `ToolRegistry`。本章新增执行器与审计链，不要求先有后续章节代码。
+**前置**：沿用03.1的ToolRegistry；本章在同一工程加入执行器和中间件链。
 
 **本章结束后你能**：按洋葱顺序包调用；让01.5图把echo工具请求交给ToolExecutor，记录成功审计并回灌ToolMessage。
 
@@ -266,7 +266,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
                for record in caplog.records)
 ```
 
-从 `my-agent-flow` 运行：`PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_02_chain_body.py -q`，预期 `2 passed`。第二项从01.5图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
+测试只在§3.2运行一次；第二项从01.5图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
 
 ### 2.2 策略与审批的接点
 
@@ -321,13 +321,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 ### 4.1 验收
 
-从 `my-agent-flow` 运行正文链测试：
-
-```bash
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_02_chain_body.py -q
-```
-
-预期：`2 passed`。策略拒绝、审批恢复、审计落库没有本章实现与正文测试。
+按§3.2运行正文链测试；预期 `2 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
 
 ### 4.2 空目录验收
 

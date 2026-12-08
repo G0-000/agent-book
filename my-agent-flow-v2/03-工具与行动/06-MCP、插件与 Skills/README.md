@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1的项目环境与03.1的ToolRegistry；本章用本地fake MCP server验证协议，不依赖流事件模块。
+**前置**：沿用01.1的AppConfig与03.1的ToolRegistry；本章新增MCP配置、客户端和注册接线。
 
 **本章结束后你能**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 

@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/tools/registry.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1的工程环境；消息仓储与聊天回读在本章按§2创建，不要求工具注册表。
 
 **本章结束后你能**：同会话追加 3 条 → `seq` 1/2/3、`count=3`、`limit=2` 取到第 2/3 条；删会话返回 3，重复删返回 0。
 
@@ -86,7 +86,7 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 
 ### 2.2 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/app/gateway/routers/chat.py` 创建或修改 `_initial_state`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q`，确认检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
+按顺序完成：在 `my-agent-flow/backend/app/gateway/routers/chat.py` 创建或修改 `_initial_state`，将紧接着的代码写入该模块；从 `my-agent-flow` 项目根目录运行 `uv run pytest backend/tests/chapters/test_ch01_03_messages.py backend/tests/chapters/test_ch04_01_readback.py -q`，确认检查点为空时，模型同时看到表里的旧问题、旧回答和本轮新问题。
 
 my-agent-flow/backend/app/gateway/routers/chat.py
 
@@ -135,8 +135,8 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 | 2 | `persistence/chat_message_repositories.py` | 消息 CRUD | `append_message`、`list_messages` |
 | 3 | `persistence/session_repositories.py` | 会话行 | `upsert_session_row`、`delete_sessions_by_thread_id` |
 | 4 | `app/gateway/routers/chat.py` | 双写 + 回读 | `_safe_append`、`_history_from_table`、`_initial_state`、`_checkpoint_messages`、`_log_consistency` |
-| 5 | `tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
-| 6 | `tests/chapters/test_ch04_01_readback.py` | 聊天回读 + 会话/消息只读接口 | 4 个用例 |
+| 5 | `backend/tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
+| 6 | `backend/tests/chapters/test_ch04_01_readback.py` | 聊天回读 + 会话/消息只读接口 | 4 个用例 |
 
 ### 2.5 为什么 `seq` 不交给应用计数器
 
@@ -163,14 +163,14 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 | 接线 | `test_consistency_mismatch_logs_but_does_not_block` | 两源不一致只告警，不阻断回答 |
 | 接线 | `test_sessions_and_message_pagination` | 会话列表、`before_seq` 分页游标、会话不存在 404 |
 
-仓储 3 例在 `tests/chapters/test_ch01_03_messages.py`；回读 4 例在 `tests/chapters/test_ch04_01_readback.py`（文件自述覆盖 04.1 / 01.2）。
+仓储 3 例在 `backend/tests/chapters/test_ch01_03_messages.py`；回读 4 例在 `backend/tests/chapters/test_ch04_01_readback.py`（文件自述覆盖 04.1 / 01.2）。
 
 ### 3.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+在 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_03_messages.py backend/tests/chapters/test_ch04_01_readback.py -q
 ```
 
 预期：`7 passed`（仓储 3 + 回读 4）。
@@ -189,7 +189,7 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_0
     test_session_row_lifecycle()        upsert 不覆盖已有标题、列表倒序、删除后查不到。
 
 三、运行
-    uv run pytest tests/chapters/test_ch01_03_messages.py -q
+    uv run pytest backend/tests/chapters/test_ch01_03_messages.py -q
 """
 
 from __future__ import annotations
@@ -460,20 +460,15 @@ def test_history_limit_from_config(monkeypatch, tmp_path):
 
 ### 4.1 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+执行目录：`my-agent-flow` 项目根目录
 
-```bash
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
-```
+按§3.2运行同一正文命令。
 
 预期：`7 passed`（仓储 3 + 回读 4）。失败时先查：`MYAF_DB_PATH` 是否指到旧库、是否忘了 `db.reset_db()`、`limit=None` 是否被误传成 0。
 
 ### 4.2 空目录验收命令
 
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_03_messages.py backend/tests/chapters/test_ch04_01_readback.py -q
-```
+空目录仍沿用01.1初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

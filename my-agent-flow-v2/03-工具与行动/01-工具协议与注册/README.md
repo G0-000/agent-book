@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 01.1 章建好 `backend/packages/harness/myagentflow/context/budget.py`、`backend/packages/harness/myagentflow/context/tool_tokens.py`、`backend/packages/harness/myagentflow/tools/tool_output_truncation.py`、`backend/packages/harness/myagentflow/tools/large_result_store.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1建立的同一工程与依赖环境；本章从零创建ToolSpec和ToolRegistry，不依赖后续执行器。
 
 **本章结束后你能**：注册 `echo`，把 registry 传给01.5的工具图；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
 
@@ -182,7 +182,7 @@ def test_echo_runs_through_the_01_5_graph():
 
 `ScriptedModel` 是本测试文件中的离线替身，不需要API密钥。
 
-从 `my-agent-flow` 运行：`PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q`，预期 `3 passed`。
+测试只在§3.2运行一次，命令和预期见该小节。
 
 ### 2.4 失败点
 
@@ -229,13 +229,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 ### 4.1 验收
 
-从 `my-agent-flow` 运行正文测试：
-
-```bash
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q
-```
-
-预期：`3 passed`。失败时先查schema的required字段、是否注册了echo，以及图调用后是否按相同tool_call_id回灌ToolMessage。
+按§3.2运行正文测试；预期 `3 passed`。失败时先查 schema 的 required 字段、是否注册了 echo，以及图调用后是否按相同 `tool_call_id` 回灌 `ToolMessage`。
 
 ### 4.2 空目录验收命令
 

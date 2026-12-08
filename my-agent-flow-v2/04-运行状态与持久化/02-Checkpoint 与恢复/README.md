@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 02.2 章建好 `backend/packages/harness/myagentflow/agents/middlewares/chain.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.4的图与04.1消息仓储；本章增加checkpoint后端、读取和恢复接线。
 
 **本章结束后你能**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
 
@@ -88,18 +88,11 @@ if backend == "sqlite":
 
 ### 2.2 剥对话的边界
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
-```python
-if has_unresolved_tool_calls(messages):
-    return checkpoint          # 有未配对工具调用，剥掉会让恢复找不到结果
-return omit_transcript_channels(checkpoint)
-```
-
-剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。
+剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。下面的完整函数会先检查未配对调用，再决定是否清空对话通道。
 
 ### 2.3 本章实现步骤
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py` 依次加入 typing import、`has_unresolved_tool_calls` 与 `omit_transcript_channels`。将本节最小断言保存为 `backend/tests/test_omit_transcript_minimal.py`，从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/test_omit_transcript_minimal.py -q`；检查配对消息会清空对话通道而保留其他状态，未配对工具调用会原样保留检查点。
+将下方完整实现保存到 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py`，测试保存为 `my-agent-flow/backend/tests/test_omit_transcript_minimal.py`。从项目根目录按§3.2运行；配对消息应清空对话通道并保留其他状态，未配对工具调用应原样保留检查点。
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 
@@ -182,8 +175,8 @@ def test_unpaired_tool_call_is_kept():
 | 2 | `agents/checkpointer/omit_transcript.py` | 写前剥对话 | `OmitTranscriptCheckpointer`、`has_unresolved_tool_calls` |
 | 3 | `agents/checkpointer/thread_state_reader.py` | 只读快照 | `read_thread_state` |
 | 4 | `app/gateway/routers/chat.py` | 传 thread_id | `configurable` |
-| 5 | `tests/chapters/test_ch02_01_checkpointer.py` | 单例/建表/剥离 | 5 个用例 |
-| 6 | `tests/chapters/test_ch01_02_r0_e2e.py` | 同 thread 历史 | 1 个用例 |
+| 5 | `backend/tests/chapters/test_ch02_01_checkpointer.py` | 单例/建表/剥离 | 5 个用例 |
+| 6 | `backend/tests/chapters/test_ch01_02_r0_e2e.py` | 同 thread 历史 | 1 个用例 |
 
 ### 2.5 为什么单例
 
@@ -211,10 +204,10 @@ def test_unpaired_tool_call_is_kept():
 
 ### 3.2 运行
 
-从仓库根目录运行：
+在 `my-agent-flow` 项目根目录运行：
 
 ```bash
-uv run pytest tests/test_omit_transcript_minimal.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_omit_transcript_minimal.py -q
 ```
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。
@@ -337,7 +330,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
     test_omit_switch_off()             开关关闭时原样写入，不剥对话。
 
 三、运行
-    uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
+    uv run pytest backend/tests/chapters/test_ch02_01_checkpointer.py -q
 """
 
 from __future__ import annotations
@@ -499,20 +492,15 @@ def test_omit_wrapper_accepted_by_langgraph(monkeypatch):
 
 ### 4.1 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+执行目录：`my-agent-flow` 项目根目录
 
-```bash
-uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
-```
+按§3.2运行同一正文命令。
 
 预期：`5 passed`。失败时先查：`provider.reset_checkpointer()` 是否调用、`MYAF_CHECKPOINTER` 与路径是否成对设置、`setup()` 是否真的执行。
 
 ### 4.2 空目录验收命令
 
-```bash
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_02_r0_e2e.py backend/tests/chapters/test_ch02_01_checkpointer.py -q
-```
+空目录仍沿用01.1初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

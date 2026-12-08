@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：读本章前，你应当已经按第 02.2 章建好 `backend/packages/harness/myagentflow/agents/checkpointer/provider.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
 
 **本章结束后你能**：thread A 写入偏好 → thread B 用 query 召回 → 生成 archival 块 → 快照记录该轮命中；全程不需要 LLM。
 
