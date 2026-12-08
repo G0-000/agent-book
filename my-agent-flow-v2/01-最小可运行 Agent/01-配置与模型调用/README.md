@@ -90,7 +90,7 @@ from myagentflow.config.model_config import ModelConfig
 
 @dataclass
 class AppConfig:
-    """应用配置。本章只有两项：日志级别、模型清单。"""
+    """应用配置：日志级别、模型清单，以及默认模型条目名。"""
     log_level: str = "info"
     models: list[ModelConfig] = field(default_factory=list)   # 用 field 是为了避免可变默认值共享
     primary_model: str | None = None      # 默认用哪个条目；None 表示用 models[0]
