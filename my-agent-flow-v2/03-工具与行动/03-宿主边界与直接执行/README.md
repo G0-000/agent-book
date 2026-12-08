@@ -6,6 +6,29 @@
 
 **动手观察**　在 03 篇把 allowlist 保持为 release，再尝试读取 draft；记录拒绝与文件缺失两种回执和审计状态。
 
+## 0. 前置与目录结构
+
+**前置**：读本章前，你应当已经按第 03.3 章建好 `backend/packages/harness/myagentflow/context/continuation.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+
+**本章结束后你能**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
+
+**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+
+```text
+└── backend/
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           └── tools/
+    │               └── host_direct/
+    │                   └── workspace_path_guard.py    ← 本章新建/修改
+    └── tests/
+        └── chapters/
+            ├── test_ch03_01_guard.py    ← 本章测试
+            └── test_ch03_03_host_tools.py    ← 本章测试
+```
+
+> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
 
 ## 1. 功能与知识点
 
@@ -32,7 +55,23 @@
 
 **最小验收**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
 
-## 2. 最小调用链
+## 2. EvoFlow 对照
+
+先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+
+[`h:sandbox/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/tools.py) → [`h:sandbox/security.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/sandbox/security.py) → [`h:tools/arg_coerce.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/arg_coerce.py)
+
+先修知识与实验：[agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
+
+**与 EvoFlow 的差异**：
+
+EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱敏、跨平台命令映射。本章只做「confine + 超时 + 截断/落盘」。
+
+| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
+|---|---|---|---|
+| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+
+## 3. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -48,7 +87,7 @@ flowchart TD
     I -- 是 --> K[文件操作]
 ```
 
-### 2.1 路径解析
+### 3.1 路径解析
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 ```python
@@ -62,10 +101,9 @@ inside = target == root or root in target.parents
 
 只用字符串 `startswith` 判前缀会放过 `/ws2` 这种「前缀相同但不在区内」的路径，也会被软链绕过。`realpath` + `parents` 是更稳的判定。
 
-### 本章实现：03-宿主边界与直接执行 {#implementation}
+### 3.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py` 创建或修改 `resolve`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q`，确认相对路径拼到 workspace，不受进程 cwd 影响。
-
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/workspace_path_guard.py
 
@@ -88,7 +126,7 @@ def resolve(path: str, workspace: str | Path, policy: Policy = Policy.disabled) 
     return Resolution(target, inside, "resolved" if inside else "escaped")
 ```
 
-### 2.2 同步执行
+### 3.3 同步执行
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
@@ -101,13 +139,11 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 
 `check=False`：退出码交给模型判断，不把非零退出当异常。很多命令用退出码表达「没找到匹配」，这不等于工具坏了。
 
-### 2.3 失败点
+### 3.4 失败点
 
 - `shell=True`：命令字符串里的 `|`、`&&`、重定向都生效；安全靠策略层（03.7）而非解析。
 - 超时只杀 `subprocess.run` 的子进程，它自己再 fork 的孙进程可能残留（后台任务见 03.4）。
 - workspace 不存在：`mkdir(parents=True, exist_ok=True)` 自动建。
-
-## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
@@ -118,22 +154,18 @@ return large_result_store.maybe_persist(shaped, "run_command", "")
 | 5 | `tests/chapters/test_ch03_01_guard.py` | 守卫四类 | 4 个用例 |
 | 6 | `tests/chapters/test_ch03_03_host_tools.py` | 命令与文件 | 5 个用例 |
 
-### 3.1 为什么 `confine` 不是默认
+### 3.5 为什么 `confine` 不是默认
 
 `Policy.disabled` 是默认：老代码/测试调 `resolve()` 时不期望被限制。只有工具入口显式传 `confine`。默认值保守会让隐式调用悄悄越界，这里选择「默认不管、入口必管」。
 
-### 3.2 取舍：shell 字符串 vs argv 列表
+### 3.6 取舍：shell 字符串 vs argv 列表
 
 - 字符串 + `shell=True`：管道、重定向、环境变量都能用，贴近「给 Agent 一台终端」。
 - argv 列表：不能被注入 `; rm -rf`，但丢掉了 shell 能力。
 
 当前选字符串，安全靠「策略 + 审批」，不是靠禁止 shell 语法。
 
-### 3.3 上游对照
-
-EvoFlow 的宿主层还做：cwd/env 白名单、命令超时分级、输出脱敏、跨平台命令映射。本章只做「confine + 超时 + 截断/落盘」。
-
-## 4. 测试
+## 4. 内嵌测试
 
 ### 4.1 覆盖矩阵
 
@@ -158,7 +190,178 @@ uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_h
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
 
-## 5. 完整化
+### 4.3 完整测试文件（可直接保存后运行）
+
+`backend/tests/chapters/test_ch03_01_guard.py`
+
+```python
+"""一、文件说明
+    03/01 路径守卫：相对路径解析、confine 越界判定、软链逃逸、disabled 放行。
+
+二、覆盖
+    test_confine_policy()           confine 下区内文件 resolved，`..` 越界判 escaped。
+    test_relative_path_uses_workspace() 相对路径拼到 workspace，不受进程 cwd 影响。
+    test_symlink_escape()           软链指向区外时必须判 escaped。
+    test_disabled_follows_evoflow()  disabled 不限制路径，绝对路径照常放行。
+
+三、运行
+    uv run pytest tests/chapters/test_ch03_01_guard.py -q
+"""
+
+from __future__ import annotations
+
+def test_confine_policy(tmp_path):
+    """confine 下区内文件 resolved，`..` 越界判 escaped。"""
+    from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    inside = resolve(str(ws / "a.txt"), ws, Policy.confine)
+    assert inside.decision == "resolved" and inside.inside
+
+    outside = resolve(str(ws / ".." / "x.txt"), ws, Policy.confine)
+    assert outside.decision == "escaped"
+
+def test_relative_path_uses_workspace(tmp_path):
+    """相对路径拼到 workspace，不受进程 cwd 影响。"""
+    from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+
+    ws = tmp_path / "ws"
+    (ws / "sub").mkdir(parents=True)
+    result = resolve("sub/a.txt", ws, Policy.confine)
+    assert result.inside is True
+    assert result.path == (ws / "sub" / "a.txt").resolve()
+
+def test_symlink_escape(tmp_path):
+    """软链指向区外时必须判 escaped：只查字符串前缀拦不住。"""
+    from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+
+    ws = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("x", encoding="utf-8")
+    (ws / "link").symlink_to(outside)
+
+    result = resolve("link/secret.txt", ws, Policy.confine)
+    assert result.inside is False
+    assert result.decision == "escaped"
+
+def test_disabled_follows_evoflow(tmp_path):
+    """disabled 不限制路径，绝对路径照常放行。"""
+    from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
+
+    assert resolve("/etc/passwd", tmp_path, Policy.disabled).decision == "allowed"
+```
+
+`backend/tests/chapters/test_ch03_03_host_tools.py`
+
+```python
+"""第 03.3 / 03.4 章：宿主命令与文件工具的最小行为测试。
+
+覆盖：
+- run_command：同步执行、退出码、超时杀进程
+- 文件工具：读写列目录都限定在 workspace 内，越界路径被拒
+- 后台任务：启动 → 读输出 → 停止，工具层与任务表状态一致
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _workspace(monkeypatch, tmp_path):
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
+
+def test_run_command_returns_exit_code():
+    from myagentflow.tools.builtins.shell import run_command
+
+    out = run_command("echo hi")
+    assert out.startswith("exit=0")
+    assert "hi" in out
+
+def test_run_command_timeout(monkeypatch):
+    from myagentflow.tools.builtins.shell import run_command
+
+    out = run_command("sleep 5", timeout=1)
+    assert "timeout after 1s" in out
+
+def test_file_tools_confine_to_workspace(tmp_path):
+    from myagentflow.tools.builtins.workspace_files import (
+        list_dir,
+        read_file,
+        write_file,
+    )
+
+    assert "written" in write_file("sub/a.txt", "line1\nline2\nline3")
+    assert read_file("sub/a.txt", offset=1, limit=2) == "line2\nline3"
+    assert "d sub" in list_dir(".")
+
+    with pytest.raises(PermissionError):
+        write_file("../escape.txt", "x")
+    with pytest.raises(PermissionError):
+        read_file("/etc/passwd")
+
+def test_background_lifecycle():
+    from myagentflow.tools.builtins.shell import (
+        get_background_output,
+        start_background_command,
+    )
+
+    started = start_background_command("echo bg-done")
+    task_id = started.splitlines()[0].split(": ", 1)[1]
+
+    # 等进程把输出写进文件，再读快照
+    deadline = time.time() + 5
+    snap: dict = {}
+    while time.time() < deadline:
+        snap = json.loads(get_background_output(task_id))
+        if snap["status"] != "running":
+            break
+        time.sleep(0.05)
+
+    assert "bg-done" in snap["output"]
+    assert snap["status"] in {"completed", "resultPending"}
+
+def test_background_stop():
+    from myagentflow.tools.builtins.shell import (
+        start_background_command,
+        stop_background_command,
+    )
+
+    started = start_background_command("sleep 30")
+    task_id = started.splitlines()[0].split(": ", 1)[1]
+
+    stopped = stop_background_command(task_id)
+    assert "cancelled" in stopped or "completed" in stopped
+```
+
+## 5. 验收
+
+### 5.1 验收
+
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+
+```bash
+uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
+```
+
+预期：`5 passed`。失败时先查：`MYAF_WORKSPACE` 是否指向存在的目录、`realpath` 是否在 macOS 上把 `/tmp` 折成 `/private/tmp`（前缀比较要用解析后的 root）。
+
+### 5.2 空目录验收命令
+
+```bash
+cd <练习根目录>
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
+```
+
+预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+
+## 6. 完整化与边界
 
 1. **环境白名单**：`env=` 只透传 `PATH/HOME/LANG`，不继承 API key。
 2. **输出脱敏**：命中 `sk-`、`token=` 等模式时打码，避免密钥进模型上下文。
@@ -169,25 +372,13 @@ uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_h
 
 每项都要有独立测试；当前只完成边界与同步执行。
 
-## 6. 边界与验收
-
-### 本章不做什么
+### 6.1 本章不做什么
 
 - 不做 env 白名单、不做输出脱敏、不做磁盘配额。
 - 不做跨平台命令兼容；默认 POSIX shell。
 - 不做「命令静态分析」；危险判定交给 03.7 的正则策略。
 - 不做孙进程回收；后台任务另做。
 
-### 验收
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：`5 passed`。失败时先查：`MYAF_WORKSPACE` 是否指向存在的目录、`realpath` 是否在 macOS 上把 `/tmp` 折成 `/private/tmp`（前缀比较要用解析后的 root）。
-
-### 下一章依赖
+### 6.2 下一章依赖
 
 03.4 的后台任务复用同一套 cwd 与守卫；它额外要解决「进程活着的状态」与「输出文件增长」。

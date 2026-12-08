@@ -6,6 +6,26 @@
 
 **动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写项目中的 ToolMessage 断言。
 
+## 0. 前置与目录结构
+
+**前置**：读本章前，你应当已经按第 04.4 章建好 `backend/packages/harness/myagentflow/authz/acl.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+
+**本章结束后你能**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
+
+**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+
+```text
+└── backend/
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           └── agents/
+    │               └── lead_agent/
+    │                   └── graph.py    ← 本章新建/修改
+    └── tests/
+        └── agents/
+            └── test_ch01_05_tool_loop_minimal.py    ← 本章测试
+```
 
 ## 1. 功能与知识点
 
@@ -32,7 +52,23 @@
 
 **最小验收**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
 
-## 2. 最小调用链
+## 2. EvoFlow 对照
+
+先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+
+[`h:tools/tools.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tools.py) → [`h:tools/tool_catalog.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_catalog.py) → [`make_lead_agent`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L1021)
+
+先修知识与实验：[agent_learning · Function Calling 与调用 ID](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/02_function_calling.md) · [篇级代码](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md#章节)
+
+**与 EvoFlow 的差异**：
+
+EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等键、结果截断/落盘、审批挂起后恢复。本章只做「顺序执行 + 错误回灌 + 轮次上限」，其余在 03.2/03.4/03.7 展开。
+
+| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
+|---|---|---|---|
+| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+
+## 3. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -46,7 +82,7 @@ flowchart TD
     G --> A
 ```
 
-### 2.1 执行与回灌 {#implementation}
+### 3.1 执行与回灌
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
@@ -54,7 +90,6 @@ from typing import Any
 
 from langchain_core.messages import SystemMessage, ToolMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
-
 
 def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
                 system_prompt: str = "", max_tool_rounds: int = 4):
@@ -100,23 +135,21 @@ def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
 
 一个工具挂了，不影响同批其它调用；错误本身会作为带原调用 ID 的 `ToolMessage` 回灌。
 
-### 实现步骤
+### 3.2 实现步骤
 
 01.4 已在同一练习项目创建单轮图。本章把上方完整 `build_graph` 实现放入同一 `graph.py`，再加入下面的最小工具对象和测试。工具对象提供 `schemas()` 与 `call(name, args)`。
 
-### 2.2 路由
+### 3.3 路由
 
 `route_after_model` 只检查最后一条消息；`ToolMessage` 总数达到 `max_tool_rounds` 就停。不要扫描整段历史里的旧 `tool_calls`，否则后续纯文本轮次也会误走工具节点。
 
 只看「最后一条 AI 消息」有没有工具请求。如果看整个历史，第一轮调过工具后，即使用户问的是纯文本，也会被误判成要继续调工具。
 
-### 2.3 失败点
+### 3.4 失败点
 
 - 未知工具：`KeyError` 被捕获，回灌 `ERROR: KeyError`；模型下一轮通常会换工具或说明。
 - 参数不合法：工具函数自己抛错，同样回灌。
 - 模型反复调同一个工具：靠 `max_tool_rounds` 兜底，不靠 prompt 自觉。
-
-## 3. 代码创建
 
 继续使用 01.1 初始化、01.3 安装 LangGraph 的练习根目录。保存下方测试文件：
 
@@ -126,10 +159,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from myagentflow.agents.lead_agent.graph import build_graph
 
-
 def tool_call(call_id="call-1"):
     return {"name": "echo", "args": {"text": "hello"}, "id": call_id, "type": "tool_call"}
-
 
 class ScriptedModel:
     def __init__(self, responses):
@@ -142,7 +173,6 @@ class ScriptedModel:
     def invoke(self, messages):
         self.calls.append(list(messages))
         return self.responses.pop(0)
-
 
 class EchoTools:
     def __init__(self, fail=False):
@@ -160,7 +190,6 @@ class EchoTools:
             raise KeyError(name)
         return args["text"]
 
-
 def test_tool_loop_executes_and_feeds_back_call_id():
     model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="done")])
     tools = EchoTools()
@@ -171,7 +200,6 @@ def test_tool_loop_executes_and_feeds_back_call_id():
     assert returned.tool_call_id == "call-1"
     assert result["messages"][-1].content == "done"
 
-
 def test_tool_error_is_fed_back():
     model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="handled")])
     graph = build_graph(model, tools=EchoTools(fail=True))
@@ -179,7 +207,6 @@ def test_tool_error_is_fed_back():
     returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
     assert returned.content.startswith("ERROR: KeyError:")
     assert returned.tool_call_id == "call-1"
-
 
 def test_max_tool_rounds_stops_repeated_calls():
     model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call("a")]), AIMessage(content="", tool_calls=[tool_call("b")])])
@@ -198,19 +225,15 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 预期 `3 passed`。工具返回与异常都以原 `tool_call_id` 回灌；达到轮数上限后不再执行第二次调用。
 
-### 3.1 为什么不让节点直接调工具函数
+### 3.5 为什么不让节点直接调工具函数
 
 本章为保持练习最小化，由图通过 `tools.call` 调用注册表。实际服务应把这一行替换为统一 `ToolExecutor.execute`，让审批、审计和中间件共用一个边界。
 
-### 3.2 为什么用 `ToolMessage` 而不是拼成一条 user 消息
+### 3.6 为什么用 `ToolMessage` 而不是拼成一条 user 消息
 
 `ToolMessage` 带 `tool_call_id`，是协议层可对齐的结果；拼成自然语言会丢掉「这是哪个请求的返回值」，模型只能靠猜测。
 
-### 3.3 上游对照
-
-EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等键、结果截断/落盘、审批挂起后恢复。本章只做「顺序执行 + 错误回灌 + 轮次上限」，其余在 03.2/03.4/03.7 展开。
-
-## 4. 测试
+## 4. 内嵌测试
 
 ### 4.1 覆盖矩阵
 
@@ -230,7 +253,32 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 本章测试代码已完整列在 3 节；预期 `3 passed`。
 
-## 5. 完整化
+### 4.3 完整测试文件（可直接保存后运行）
+
+`backend/tests/agents/test_ch01_05_tool_loop_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+
+## 5. 验收
+
+### 5.1 验收
+
+从与 01.1 相同的练习根目录运行：
+
+```bash
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
+```
+
+预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。
+
+### 5.2 空目录验收命令
+
+```bash
+cd <练习根目录>
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
+```
+
+预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+
+## 6. 完整化与边界
 
 1. **参数校验**：现在工具函数自己校验；应在执行器统一按 `input_schema` 校验并返回结构化错误。
 2. **并行执行**：同批独立工具可并发，但要处理「一个失败一个成功」的部分成功。
@@ -241,29 +289,16 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 每项都要有独立测试；当前只完成顺序循环。
 
-## 6. 边界与验收
-
-### 本章不做什么
+### 6.1 本章不做什么
 
 - 不做并行、不做参数 schema 校验、不做幂等。
 - 不做「审批通过后自动恢复」；本轮 ask 直接以错误结束。
 - 不限制单个工具的输出长度；截断在 03.2/03.4 的工具层做。
 - 不区分「工具调用被拒绝」与「工具执行失败」，两者都是 `ERROR` 文本。
 
-### 验收
-
-从与 01.1 相同的练习根目录运行：
-
-```bash
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
-```
-
-预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。
-
-### 下一章依赖
+### 6.2 下一章依赖
 
 01.6 的流式层要把 `on_tool_end` 事件透出；如果工具循环在 SSE 里静默执行，用户只能看到长时间无输出。
-
 
 ## 审计补充：历史工具回执配对 {#audit-receipt-pairs}
 

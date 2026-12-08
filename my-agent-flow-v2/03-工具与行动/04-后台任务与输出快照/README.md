@@ -6,6 +6,29 @@
 
 **动手观察**　读后台状态接口与长结果存储入口，画出启动、进度、完成三个事件。用测试输出里已存在的任务 ID 或快照验证你画的路径。
 
+## 0. 前置与目录结构
+
+**前置**：读本章前，你应当已经按第 04.4 章建好 `backend/packages/harness/myagentflow/memory/facade.py`、`backend/packages/harness/myagentflow/复用01.3 `prompt.py` / 01.4 `graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+
+**本章结束后你能**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
+
+**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+
+```text
+└── backend/
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           └── tools/
+    │               └── builtins/
+    │                   └── shell.py    ← 本章新建/修改
+    └── tests/
+        └── chapters/
+            ├── test_ch03_02_host_direct.py    ← 本章测试
+            └── test_ch03_03_host_tools.py    ← 本章测试
+```
+
+> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
 
 ## 1. 功能与知识点
 
@@ -32,7 +55,23 @@
 
 **最小验收**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
 
-## 2. 最小调用链
+## 2. EvoFlow 对照
+
+先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+
+[`g:routers/background_bash.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/background_bash.py) → [`h:tools/large_result_store.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/large_result_store.py) → [`h:tools/tool_output_truncation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/tools/tool_output_truncation.py)
+
+先修知识与实验：[agent_learning · 后台状态与输出引用](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
+
+**与 EvoFlow 的差异**：
+
+EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输出增量游标、退出码事件推送。本章只做「启动 + 尾部快照 + 停止」。
+
+| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
+|---|---|---|---|
+| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+
+## 3. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -50,7 +89,7 @@ flowchart TD
     K --> L[kill + cancelled]
 ```
 
-### 2.1 启动
+### 3.1 启动
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
@@ -63,7 +102,7 @@ fh.close()
 
 父进程立刻关掉句柄：文件已经在子进程里打开，父进程不需要一直持有。不关的话 Windows 上会锁文件、POSIX 上会泄漏 fd。
 
-### 2.2 快照
+### 3.2 快照
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 ```python
@@ -75,10 +114,9 @@ if len(raw) > BACKGROUND_BASH_OUTPUT_MAX_BYTES:
 
 读尾部而不是头部：后台任务的价值在「最新的报错」，头部往往是启动横幅。
 
-### 本章实现：04-后台任务与输出快照 {#implementation}
+### 3.3 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py` 创建或修改 `read_output_snapshot`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch03_03_host_tools.py -q`，确认输出超过 8KB 只回尾部并标 truncated。
-
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_bash.py
 
@@ -113,13 +151,11 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
     }
 ```
 
-### 2.3 失败点
+### 3.4 失败点
 
 - 输出路径所在目录不可写：`mkdir` 或 `open` 抛错，任务根本没起来。
 - 进程启动即失败：日志里通常有 `command not found`，状态在下次读时变 `failed`。
 - 任务表是进程内内存：服务重启后 `get_task` 找不到，日志文件还在但失去索引。
-
-## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
@@ -129,19 +165,15 @@ def read_output_snapshot(task: BackgroundBashTask) -> dict:
 | 4 | `tests/chapters/test_ch03_02_host_direct.py` | 任务表行为 | 4 个用例 |
 | 5 | `tests/chapters/test_ch03_03_host_tools.py` | 工具层生命周期 | 2 个后台用例 |
 
-### 3.1 为什么状态要懒刷新
+### 3.5 为什么状态要懒刷新
 
 没有后台线程轮询：只有人读的时候才 `poll()`。省一个线程，代价是「不读就不知道已结束」。对 Agent 足够——它读输出时状态自然更新。
 
-### 3.2 取舍：进程内表 vs 持久化
+### 3.6 取舍：进程内表 vs 持久化
 
 进程内表简单，重启丢失；持久化要处理「进程已死但状态是 running」的孤儿。本章先接受丢失，孤儿检测列进完整化。
 
-### 3.3 上游对照
-
-EvoFlow 的后台任务还做：心跳、孤儿回收、按 thread 配额、输出增量游标、退出码事件推送。本章只做「启动 + 尾部快照 + 停止」。
-
-## 4. 测试
+## 4. 内嵌测试
 
 ### 4.1 覆盖矩阵
 
@@ -164,7 +196,226 @@ uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch0
 
 历史测试结果（未由本轮复跑）：4 + 5 = 9 passed。
 
-## 5. 完整化
+### 4.3 完整测试文件（可直接保存后运行）
+
+`backend/tests/chapters/test_ch03_02_host_direct.py`
+
+```python
+"""一、文件说明
+    03/02 宿主侧：后台任务表（登记/停止/输出快照）与桥接 token 校验。
+
+二、覆盖
+    test_register_get_list()       任务登记、按 id 取、running_only 过滤、摘要形状。
+    test_stop_task()               停止运行中的进程并置 cancelled，重复 stop 幂等。
+    test_read_output_snapshot()    输出超过 8KB 只回尾部并标 truncated。
+    test_bridge_token()            没配 token 一律拒绝；配了才按常量时间比对。
+
+三、运行
+    uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+def test_register_get_list(tmp_path):
+    """任务登记、按 id 取、running_only 过滤、摘要形状。"""
+    from myagentflow.tools.host_direct.background_bash import (
+        BackgroundBashTask,
+        get_task,
+        list_tasks,
+        mark,
+        new_task_id,
+        register_task,
+        task_to_summary,
+    )
+
+    task = BackgroundBashTask(
+        task_id=new_task_id(),
+        command="sleep 1",
+        description="demo",
+        output_path=tmp_path / "out.log",
+        thread_id="t1",
+    )
+    register_task(task)
+    assert get_task(task.task_id) is task
+    assert task in list_tasks(running_only=True)
+    summary = task_to_summary(task)
+    assert summary["status"] == "running" and summary["cancellable"] is True
+
+    mark(task, status="completed", exit_code=0)
+    assert list_tasks(running_only=True) == []
+    assert task_to_summary(task)["status"] == "resultPending"
+
+def test_stop_task(tmp_path):
+    """停止运行中的进程并置 cancelled，重复 stop 幂等。"""
+    from myagentflow.tools.host_direct.background_bash import (
+        BackgroundBashTask,
+        new_task_id,
+        register_task,
+        stop_task,
+    )
+
+    proc = subprocess.Popen(["sleep", "5"])
+    task = BackgroundBashTask(
+        task_id=new_task_id(),
+        command="sleep 5",
+        description="stop me",
+        output_path=tmp_path / "out.log",
+        proc=proc,
+    )
+    register_task(task)
+
+    stopped = stop_task(task.task_id)
+    assert stopped is not None
+    assert stopped.status == "cancelled"
+    proc.wait(timeout=5)
+    assert proc.returncode is not None
+
+    # 再停一次：已经是终态，不能再改退出码
+    assert stop_task(task.task_id).exit_code == -1
+
+def test_read_output_snapshot(tmp_path):
+    """输出超过 8KB 只回尾部并标 truncated。"""
+    from myagentflow.tools.host_direct.background_bash import (
+        BACKGROUND_BASH_OUTPUT_MAX_BYTES,
+        BackgroundBashTask,
+        new_task_id,
+        read_output_snapshot,
+    )
+
+    out = tmp_path / "out.log"
+    payload = "a" * (BACKGROUND_BASH_OUTPUT_MAX_BYTES + 100)
+    out.write_text(payload, encoding="utf-8")
+    task = BackgroundBashTask(
+        task_id=new_task_id(), command="echo", description="big", output_path=out
+    )
+    snap = read_output_snapshot(task)
+    assert snap["truncated"] is True
+    assert len(snap["output"]) == BACKGROUND_BASH_OUTPUT_MAX_BYTES
+    assert snap["output"].endswith("a")
+
+def test_bridge_token(monkeypatch):
+    """没配 token 一律拒绝；配了才按常量时间比对。"""
+    from myagentflow.tools.host_direct.bridge_auth import verify_bridge_token
+
+    monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
+    assert verify_bridge_token("anything") is False
+
+    monkeypatch.setenv("MYAF_BRIDGE_TOKEN", "s3cret")
+    assert verify_bridge_token("s3cret") is True
+    assert verify_bridge_token("wrong") is False
+    assert verify_bridge_token(None) is False
+```
+
+`backend/tests/chapters/test_ch03_03_host_tools.py`
+
+```python
+"""第 03.3 / 03.4 章：宿主命令与文件工具的最小行为测试。
+
+覆盖：
+- run_command：同步执行、退出码、超时杀进程
+- 文件工具：读写列目录都限定在 workspace 内，越界路径被拒
+- 后台任务：启动 → 读输出 → 停止，工具层与任务表状态一致
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _workspace(monkeypatch, tmp_path):
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
+
+def test_run_command_returns_exit_code():
+    from myagentflow.tools.builtins.shell import run_command
+
+    out = run_command("echo hi")
+    assert out.startswith("exit=0")
+    assert "hi" in out
+
+def test_run_command_timeout(monkeypatch):
+    from myagentflow.tools.builtins.shell import run_command
+
+    out = run_command("sleep 5", timeout=1)
+    assert "timeout after 1s" in out
+
+def test_file_tools_confine_to_workspace(tmp_path):
+    from myagentflow.tools.builtins.workspace_files import (
+        list_dir,
+        read_file,
+        write_file,
+    )
+
+    assert "written" in write_file("sub/a.txt", "line1\nline2\nline3")
+    assert read_file("sub/a.txt", offset=1, limit=2) == "line2\nline3"
+    assert "d sub" in list_dir(".")
+
+    with pytest.raises(PermissionError):
+        write_file("../escape.txt", "x")
+    with pytest.raises(PermissionError):
+        read_file("/etc/passwd")
+
+def test_background_lifecycle():
+    from myagentflow.tools.builtins.shell import (
+        get_background_output,
+        start_background_command,
+    )
+
+    started = start_background_command("echo bg-done")
+    task_id = started.splitlines()[0].split(": ", 1)[1]
+
+    # 等进程把输出写进文件，再读快照
+    deadline = time.time() + 5
+    snap: dict = {}
+    while time.time() < deadline:
+        snap = json.loads(get_background_output(task_id))
+        if snap["status"] != "running":
+            break
+        time.sleep(0.05)
+
+    assert "bg-done" in snap["output"]
+    assert snap["status"] in {"completed", "resultPending"}
+
+def test_background_stop():
+    from myagentflow.tools.builtins.shell import (
+        start_background_command,
+        stop_background_command,
+    )
+
+    started = start_background_command("sleep 30")
+    task_id = started.splitlines()[0].split(": ", 1)[1]
+
+    stopped = stop_background_command(task_id)
+    assert "cancelled" in stopped or "completed" in stopped
+```
+
+## 5. 验收
+
+### 5.1 验收
+
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+
+```bash
+uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
+```
+
+预期：`5 passed`。失败时先查：日志文件是否真的写进 `.myaf/background/`、`sleep` 是否被杀（`start_new_session` 后 `kill` 只杀直接子进程）、读取是否发生在进程退出前导致状态仍 running。
+
+### 5.2 空目录验收命令
+
+```bash
+cd <练习根目录>
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_02_host_direct.py backend/tests/chapters/test_ch03_03_host_tools.py -q
+```
+
+预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+
+## 6. 完整化与边界
 
 1. **孤儿回收**：服务启动时扫描「状态 running 但 pid 不存在」的任务，置 `unknown`。
 2. **启动事件**：任务一启动就发事件，前端不必轮询。
@@ -175,25 +426,13 @@ uv run pytest tests/chapters/test_ch03_02_host_direct.py tests/chapters/test_ch0
 
 每项都要有独立测试；当前只完成最小生命周期。
 
-## 6. 边界与验收
-
-### 本章不做什么
+### 6.1 本章不做什么
 
 - 不做孤儿回收、不做持久化任务表。
 - 不做增量输出、不做输出滚动上限。
 - 不做启动事件推送；只能轮询 `get_background_output`。
 - 不做线程/进程配额。
 
-### 验收
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_03_host_tools.py -q
-```
-
-预期：`5 passed`。失败时先查：日志文件是否真的写进 `.myaf/background/`、`sleep` 是否被杀（`start_new_session` 后 `kill` 只杀直接子进程）、读取是否发生在进程退出前导致状态仍 running。
-
-### 下一章依赖
+### 6.2 下一章依赖
 
 03.5 的 CUA 会话同样是「长生命周期对象」；它不能复用本任务表，因为它还需要保存「当前画面」和动作历史。

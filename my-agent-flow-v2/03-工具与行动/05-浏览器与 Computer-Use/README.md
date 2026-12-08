@@ -6,6 +6,27 @@
 
 **动手观察**　在章内替身用例记录观察、动作、结果的顺序，解释为何一次回执只证明当前那个动作完成。
 
+## 0. 前置与目录结构
+
+**前置**：读本章前，你应当已经按第 05.5 章建好 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+
+**本章结束后你能**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
+
+**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+
+```text
+└── backend/
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           └── cua/
+    │               └── session.py    ← 本章新建/修改
+    └── tests/
+        └── chapters/
+            └── test_ch03_05_cua.py    ← 本章测试
+```
+
+> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
 
 ## 1. 功能与知识点
 
@@ -34,7 +55,23 @@ Computer-Use 的核心是「感知 → 行动 → 再感知」的循环，本章
 
 **最小验收**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
-## 2. 最小调用链
+## 2. EvoFlow 对照
+
+先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+
+[`g:routers/browser_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_bridge.py) → [`g:routers/browser_snapshots.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/browser_snapshots.py) → [`g:routers/cua_bridge.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/cua_bridge.py)
+
+先修知识与实验：[agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md) · [篇级代码](../../03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8/README.md#章节)
+
+**与 EvoFlow 的差异**：
+
+EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐标缩放、OCR/视觉模型定位、动作失败重试、会话级录制回放。本章只做协议与鉴权，**不能声称「浏览器自动化已完成」**。
+
+| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
+|---|---|---|---|
+| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+
+## 3. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -50,7 +87,7 @@ flowchart TD
     J --> K[log + 返回 frame/step/remaining]
 ```
 
-### 2.1 动作校验
+### 3.1 动作校验
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 ```python
@@ -63,10 +100,9 @@ if kind == "click":
 
 `bool` 是 `int` 的子类，理论上 `True` 能过；这里不额外处理，因为模型不会产出布尔坐标，而 API 的 pydantic 已限定 `int`。
 
-### 本章实现：05-浏览器与 Computer-Use {#implementation}
+### 3.2 本章实现步骤
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/cua/session.py` 创建或修改 `act`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch03_05_cua.py -q`，确认无效动作被拒后，步数仍为 0。
-
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 
@@ -102,7 +138,7 @@ my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
         return {"ok": True, "step": self.steps, "remaining": self.max_steps - self.steps, "frame": frame}
 ```
 
-### 2.2 步数与关闭
+### 3.3 步数与关闭
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
 ```python
@@ -115,13 +151,11 @@ def _check_open(self):
 
 先查关闭再查步数：关闭后不该报「步数超限」，那会误导排查。
 
-### 2.3 失败点
+### 3.4 失败点
 
 - `NullDriver` 不产生真实画面：前端拿到 `null-frame:N` 只能验证协议，不能验证视觉。
 - 会话表是进程内内存：服务重启后 session_id 全部失效。
 - 多客户端共用一个 token：当前没有按 thread 隔离权限，谁拿到 token 都能操作任何 session。
-
-## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
@@ -130,22 +164,18 @@ def _check_open(self):
 | 3 | `app/gateway/main.py` | 挂载路由 | `cua_router` |
 | 4 | `tests/chapters/test_ch03_05_cua.py` | 协议与鉴权 | 4 个用例 |
 
-### 3.1 为什么先做 NullDriver
+### 3.5 为什么先做 NullDriver
 
 真实 CUA 需要平台授权（macOS 辅助功能、屏幕录制），在 CI 里不可用。先把「鉴权 → 会话 → 动作 → 观察」这条链用 NullDriver 跑通，再换驱动时只需要实现四个方法。
 
-### 3.2 取舍：白名单动作 vs 自由脚本
+### 3.6 取舍：白名单动作 vs 自由脚本
 
 - 白名单动作：可控、可审计，但表达力有限（复杂拖拽要加动作）。
 - 自由脚本：表达力强，但等于给模型执行任意代码，风险高于 shell。
 
 当前选白名单，拖拽/滚动列进完整化。
 
-### 3.3 上游对照
-
-EvoFlow 的 CUA 还包含：浏览器（Playwright）驱动、截图压缩与坐标缩放、OCR/视觉模型定位、动作失败重试、会话级录制回放。本章只做协议与鉴权，**不能声称「浏览器自动化已完成」**。
-
-## 4. 测试
+## 4. 内嵌测试
 
 ### 4.1 覆盖矩阵
 
@@ -166,7 +196,137 @@ uv run pytest tests/chapters/test_ch03_05_cua.py -q
 
 历史测试结果（未由本轮复跑）：`4 passed`。
 
-## 5. 完整化
+### 4.3 完整测试文件（可直接保存后运行）
+
+`backend/tests/chapters/test_ch03_05_cua.py`
+
+```python
+"""第 03.5 章：Computer-Use 会话层与鉴权的最小行为测试。
+
+覆盖：
+- 动作协议：click/type/key 调到驱动，screenshot 只取画面
+- 非法动作不消耗步数；超过 max_steps 拒绝
+- 会话关闭后不可再操作
+- API：无 token 401，配置 token 后可建会话并执行动作
+"""
+
+from __future__ import annotations
+
+import pytest
+
+class FakeDriver:
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.clicks: list[tuple[int, int]] = []
+        self.typed: list[str] = []
+        self.keys: list[str] = []
+        self.frames = 0
+
+    def capture(self) -> str:
+        self.frames += 1
+        return f"frame-{self.frames}"
+
+    def click(self, x: int, y: int) -> None:
+        self.clicks.append((x, y))
+
+    def type_text(self, text: str) -> None:
+        self.typed.append(text)
+
+    def press_key(self, key: str) -> None:
+        self.keys.append(key)
+
+def test_actions_reach_driver():
+    from myagentflow.cua.session import CuaSession
+
+    drv = FakeDriver()
+    s = CuaSession(session_id="s1", thread_id="t1", driver=drv)
+
+    out = s.act({"type": "click", "x": 10, "y": 20})
+    assert drv.clicks == [(10, 20)]
+    assert out["step"] == 1 and out["frame"] == "frame-1"
+
+    s.act({"type": "type", "text": "hello"})
+    s.act({"type": "key", "key": "ENTER"})
+    assert drv.typed == ["hello"] and drv.keys == ["ENTER"]
+
+def test_invalid_action_does_not_consume_step():
+    from myagentflow.cua.session import CuaError, CuaSession
+
+    s = CuaSession(session_id="s2", thread_id="", driver=FakeDriver())
+    with pytest.raises(CuaError):
+        s.act({"type": "click", "x": "10", "y": 20})
+    assert s.steps == 0
+
+    with pytest.raises(CuaError):
+        s.act({"type": "teleport"})
+
+def test_step_limit_and_close():
+    from myagentflow.cua.session import CuaError, CuaSession
+
+    s = CuaSession(session_id="s3", thread_id="", driver=FakeDriver(), max_steps=2)
+    s.act({"type": "screenshot"})
+    s.act({"type": "screenshot"})
+    with pytest.raises(CuaError):
+        s.act({"type": "screenshot"})
+
+    s.close()
+    with pytest.raises(CuaError):
+        s.screen()
+
+def test_api_requires_token_and_works(monkeypatch):
+    monkeypatch.delenv("MYAF_BRIDGE_TOKEN", raising=False)
+
+    from fastapi.testclient import TestClient
+
+    from app.gateway.main import create_app
+
+    client = TestClient(create_app())
+    assert client.post("/api/cua/sessions", json={}).status_code == 401
+
+    monkeypatch.setenv("MYAF_BRIDGE_TOKEN", "t0ken")
+    headers = {"x-bridge-token": "t0ken"}
+    created = client.post("/api/cua/sessions", json={"max_steps": 3}, headers=headers)
+    assert created.status_code == 200
+    sid = created.json()["session_id"]
+
+    acted = client.post(
+        f"/api/cua/sessions/{sid}/act",
+        json={"type": "click", "x": 1, "y": 2},
+        headers=headers,
+    )
+    assert acted.status_code == 200 and acted.json()["step"] == 1
+
+    bad = client.post(f"/api/cua/sessions/{sid}/act", json={"type": "nope"}, headers=headers)
+    assert bad.status_code == 400
+
+    assert client.get(f"/api/cua/sessions/{sid}/screen", headers=headers).status_code == 200
+    assert client.delete(f"/api/cua/sessions/{sid}", headers=headers).status_code == 200
+    assert client.get("/api/cua/sessions/missing/screen", headers=headers).status_code == 400
+```
+
+## 5. 验收
+
+### 5.1 验收
+
+执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+
+```bash
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
+```
+
+预期：`4 passed`。失败时先查：`MYAF_BRIDGE_TOKEN` 是否设置、header 名是否为 `x-bridge-token`、`max_steps` 是否小于 1（会被夹到 1）。
+
+### 5.2 空目录验收命令
+
+```bash
+cd <练习根目录>
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_05_cua.py -q
+```
+
+预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+
+## 6. 完整化与边界
 
 1. **真实驱动**：Playwright（浏览器）与平台原生（桌面）各实现一份 `CuaDriver`。
 2. **视觉定位**：截图 + 模型/OCR 输出坐标，替代「模型猜坐标」。
@@ -178,25 +338,13 @@ uv run pytest tests/chapters/test_ch03_05_cua.py -q
 
 每项都要有独立测试；当前只完成协议层。
 
-## 6. 边界与验收
-
-### 本章不做什么
+### 6.1 本章不做什么
 
 - 不做真实截图/点击，不接 Playwright 或平台驱动。
 - 不做视觉定位、不做 OCR。
 - 不做会话持久化、不做按用户隔离。
 - 不做拖拽/滚动/组合键等动作。
 
-### 验收
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-uv run pytest tests/chapters/test_ch03_05_cua.py -q
-```
-
-预期：`4 passed`。失败时先查：`MYAF_BRIDGE_TOKEN` 是否设置、header 名是否为 `x-bridge-token`、`max_steps` 是否小于 1（会被夹到 1）。
-
-### 下一章依赖
+### 6.2 下一章依赖
 
 03.6 的 MCP 工具与 Skills 会成为新的工具来源；CUA 不走普通工具表（它需要会话，不是一次性调用），两者不能混在同一执行器里。

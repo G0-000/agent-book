@@ -6,6 +6,28 @@
 
 **动手观察**　跑流式用例并画出 delta、done 及错误；想一想客户端从同一游标重连时应该在哪一层跳过已显示事件。
 
+## 0. 前置与目录结构
+
+**前置**：读本章前，你应当已经按第 05.5 章建好 `backend/packages/harness/myagentflow/authz/jwt.py`。本章在这些文件旁新增或修改，不会从零重写它们。
+
+**本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
+
+**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+
+```text
+└── backend/
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           └── runtime/
+    │               ├── events.py    ← 本章新建/修改
+    │               └── streaming.py    ← 本章新建/修改
+    └── tests/
+        └── runtime/
+            └── test_ch01_06_events.py    ← 本章测试
+```
+
+> **复现状态**：本章尚未按空目录验证（见过程记录中的缺口审计）。若 §3 的代码依赖未在本章出现的模块，请先切到 `my-agent-flow` 仓库对照，或回到前置章节补齐。
 
 ## 1. 功能与知识点
 
@@ -32,7 +54,19 @@
 
 **本章验收**：图产出的最终回答可转为 `done` SSE；取消和最终回调失败分别转 `cancelled`、`error`，且不会错误发成功事件。run registry 的数据库持久化仍不在当前练习中。
 
-## 2. 最小调用链
+## 2. EvoFlow 对照
+
+先打开下面的 EvoFlow 入口（固定提交 `ad05f276`），沿调用链读一遍，再回来写 §3：
+
+[`g:routers/langgraph_proxy.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/routers/langgraph_proxy.py) → [`g:agui_stream_encode.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/app/gateway/agui_stream_encode.py) → [`h:cancellation/task_cancellation.py`](https://github.com/EvovexAI/EvoFlow/blob/ad05f276b3f6682366c944776e609924ff4ac47c/backend/packages/harness/evoflow/cancellation/task_cancellation.py)
+
+先修知识与实验：[agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md) · [篇级代码](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md#章节)
+
+| 本项目符号 | EvoFlow 对应 | 保留 | 砍掉及原因 |
+|---|---|---|---|
+| 见 §3 代码与上表入口 | 见上表 | — | 按本章 §6 边界填写 |
+
+## 3. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
@@ -50,7 +84,7 @@ flowchart TD
     D --> K[异常: on_error + emit error]
 ```
 
-### 2.1 事件序列化 {#implementation}
+### 3.1 事件序列化
 
 在01.1创建的练习根目录中，先运行 `mkdir -p backend/packages/harness/myagentflow/runtime backend/tests/runtime`，再把下方完整模块保存为 `backend/packages/harness/myagentflow/runtime/events.py`。它维护单调递增序号，并同时写入 SSE 的 `id` 和 JSON 的 `seq`。
 
@@ -59,7 +93,6 @@ my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 from dataclasses import dataclass, field
 import json
 from typing import Any
-
 
 @dataclass(frozen=True)
 class StreamEvent:
@@ -70,7 +103,6 @@ class StreamEvent:
     def to_sse(self) -> str:
         payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
         return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
-
 
 class EventStream:
     def __init__(self) -> None:
@@ -83,7 +115,7 @@ class EventStream:
 
 `id` 与 payload 里的 `seq` 必须一致：浏览器重连用 `id`，前端解析用 `seq`。
 
-### 2.2 取消的两段式
+### 3.2 取消的两段式
 
 在同一项目新增完整 `streaming.py`。生成器每处理一个图事件前检查 `should_cancel`；取消回调负责标记 run，生成器发 `cancelled` 并返回，不强杀模型或工具线程。
 
@@ -94,7 +126,6 @@ from typing import Any
 
 from myagentflow.runtime.events import EventStream
 
-
 def _text(value: Any) -> str:
     value = getattr(value, "content", value)
     if isinstance(value, str):
@@ -102,7 +133,6 @@ def _text(value: Any) -> str:
     if isinstance(value, list):
         return "".join(str(part.get("text", "")) for part in value if isinstance(part, Mapping))
     return ""
-
 
 async def stream_graph(
     graph, inputs: dict[str, Any], *, config=None,
@@ -166,11 +196,17 @@ async def stream_graph(
 
 `on_terminal` 是持久化层的接点；本练习用列表验证状态值。真实 HTTP `/chat/cancel` 路由只需设置取消标志，再由流生成器在下一个事件边界收尾。
 
-### 2.3 终态保护
+### 3.3 终态保护
 
 路由层应保证同一个 run 的取消标志在 `on_terminal("finished")` 前仍可读；若取消和正常结束同时发生，事件边界上的取消检查优先发 `cancelled`，不可再发 `done`。数据库 run registry 和状态冲突锁属于后续服务层。
 
-## 3. 验证事件顺序与SSE格式
+## 4. 内嵌测试
+
+### 4.1 完整测试文件（可直接保存后运行）
+
+`backend/tests/runtime/test_ch01_06_events.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §4 已给出代码）。
+
+## 5. 验收
 
 把下方测试保存为 `backend/tests/runtime/test_ch01_06_events.py`：
 
@@ -184,7 +220,6 @@ from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.runtime.events import EventStream
 from myagentflow.runtime.streaming import stream_graph
 
-
 def test_sse_id_matches_payload_sequence():
     event = EventStream().emit("token", text="你好")
     frame = event.to_sse()
@@ -192,22 +227,18 @@ def test_sse_id_matches_payload_sequence():
     payload = json.loads(frame.split("data: ", 1)[1])
     assert payload == {"text": "你好", "seq": 1}
 
-
 def test_sequence_increases_for_each_event():
     stream = EventStream()
     first = stream.emit("token", text="a")
     second = stream.emit("done")
     assert (first.seq, second.seq) == (1, 2)
 
-
 def frames_of_type(frames):
     return [frame.split("\n", 2)[1].removeprefix("event: ") for frame in frames]
-
 
 class EchoModel:
     def invoke(self, messages):
         return AIMessage(content="echo: " + messages[-1].content)
-
 
 def test_graph_final_answer_becomes_done_and_terminal():
     graph = build_graph(EchoModel())
@@ -221,10 +252,8 @@ def test_graph_final_answer_becomes_done_and_terminal():
     assert saved == ["echo: 你好"]
     assert terminal == ["finished"]
 
-
 async def _collect(stream):
     return [frame async for frame in stream]
-
 
 def test_cancel_at_event_boundary_does_not_report_done():
     class FakeGraph:
@@ -242,7 +271,6 @@ def test_cancel_at_event_boundary_does_not_report_done():
     assert frames_of_type(frames) == ["token", "cancelled"]
     assert cancelled == [True]
     assert terminal == ["cancelled"]
-
 
 def test_final_callback_failure_emits_error_not_done():
     class EmptyGraph:
@@ -271,23 +299,32 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch0
 
 预期 `5 passed`。除事件序号外，测试还从01.4真实图读取最终回答并检查 `done` 与 `finished`；另验证事件边界取消只产生 `cancelled`，以及最终保存回调失败只产生 `error`。
 
-### 3.1 为什么在流层做取消检查
+### 5.1 为什么在流层做取消检查
 
 图内部没有「用户点了停止」这个输入；把检查放在流的循环里，是唯一不侵入图节点的位置。代价是取消延迟取决于下一个事件到达时间。
 
-### 3.2 `on_final` 失败不等于回答成功
+### 5.2 `on_final` 失败不等于回答成功
 
 `stream_graph()` 将 `on_final(final_text)` 放在 `done` 之前；回调抛错会进入统一错误分支，发 `error` 并记录 `error` 终态。测试用故意失败的保存回调确认不会误报成功。
 
-### 3.3 上游对照
+### 5.3 上游对照
 
 当前练习已覆盖图事件到最终 SSE、事件边界取消和终态回调。断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、心跳与真实 HTTP 路由仍未实现。
 
-## 4. 本章实现边界
+### 5.4 验收
 
-本章从空目录复用01.4图并验证事件对象、成功收尾、事件边界取消和保存失败；不运行仓库内端到端测试。HTTP路由、数据库 run registry 与跨请求取消标志仍由服务层补齐。
+按第3节命令运行，预期 `5 passed`。其中图成功收尾使用01.4正文中的离线模型；取消由可控异步事件源模拟。真实模型供应商、HTTP路由和数据库仍未集成。
 
-## 5. 完整化
+### 5.5 空目录验收命令
+
+```bash
+cd <练习根目录>
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
+```
+
+预期：全部通过。失败先看 §4 的断言对应 §3 哪一行。
+
+## 6. 完整化与边界
 
 1. **断线续传**：事件缓冲 + `Last-Event-ID` 重放；现在重连只能从头再跑。
 2. **心跳**：长工具调用期间发 `ping`，避免网关判定空闲超时。
@@ -298,19 +335,15 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch0
 
 每项都要有独立测试；当前正文测试覆盖事件格式、图成功收尾、取消边界和回调失败，不覆盖 HTTP 与持久化服务。
 
-## 6. 边界与验收
+本章从空目录复用01.4图并验证事件对象、成功收尾、事件边界取消和保存失败；不运行仓库内端到端测试。HTTP路由、数据库 run registry 与跨请求取消标志仍由服务层补齐。
 
-### 本章不做什么
+### 6.1 本章不做什么
 
 - 不做断线续传、心跳、背压。
 - 不做流层重试；重试只发生在 provider 的 HTTP 客户端。
 - 不做工具执行中的强制中断。
 - 不做事件持久化；刷新页面看不到历史流。
 
-### 验收
-
-按第3节命令运行，预期 `5 passed`。其中图成功收尾使用01.4正文中的离线模型；取消由可控异步事件源模拟。真实模型供应商、HTTP路由和数据库仍未集成。
-
-### 下一章依赖
+### 6.2 下一章依赖
 
 第 02 篇要在「每轮模型调用前」做上下文裁剪；它必须发生在 `on_chat_model_stream` 之前，否则流里看到的是被裁剪后的历史，而 token 统计已经错过。
