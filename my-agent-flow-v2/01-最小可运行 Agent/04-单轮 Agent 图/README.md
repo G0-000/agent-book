@@ -4,7 +4,7 @@
 
 **知识点**　节点处理状态，边决定下一步。条件边读取模型结果，就可以在「交付回答」和「执行工具」间切换。
 
-**动手观察**　从图的入口追模型节点和 END，运行图测试并说明是什么字段让调用停止。对照 01 篇试验的两条分支。
+**动手观察**　看本章两个测试：无 checkpointer 时只验证单轮；带 `thread_id` 时第二轮模型收到前一轮消息。
 
 
 ## 1. 功能与知识点
@@ -43,14 +43,9 @@ flowchart TD
     E --> F[END]
 ```
 
-### 2.1 节点函数
+### 2.1 节点函数 {#implementation}
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-### 本章实现：04-单轮 Agent 图 {#implementation}
-
-先完成 01.1 的 Python 环境和 01.3 的 `build_system_prompt`。在本文件的 `build_graph` 代码块中，依次导入 `SystemMessage` 与 LangGraph 状态图类型、建立 `MessagesState`、添加模型节点并连接 START/END；若在空白练习环境操作，先执行 `uv add langchain-core langgraph`。从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_02_graph.py -q`，检查单轮回复和同一 thread 的历史累积。
-
-
+01.3 已在本章顺序练习中创建 `build_graph` 和 LangGraph 依赖。这里用同一文件验证无状态单轮与带 `thread_id` 的历史累积，不要另建工程。
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
@@ -97,6 +92,56 @@ else:
 - 空回复：`AIMessage(content="")` 照常入状态；是否算失败由路由层的 `_safe_append` 决定（空文本不写库）。
 - checkpointer 打不开：图编译阶段失败，`/health` 也会报 degraded。
 
+在与 01.1 相同的练习根目录创建测试目录：
+
+```bash
+mkdir -p backend/tests/agents
+```
+
+my-agent-flow/backend/tests/agents/test_ch01_04_graph_minimal.py
+```python
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+from myagentflow.agents.lead_agent.graph import build_graph
+
+
+class EchoModel:
+    def __init__(self):
+        self.calls = []
+
+    def invoke(self, messages):
+        self.calls.append(list(messages))
+        return AIMessage(content="echo: " + messages[-1].content)
+
+
+def test_single_turn_without_checkpoint():
+    model = EchoModel()
+    graph = build_graph(model)
+    result = graph.invoke({"messages": [HumanMessage(content="你好")]})
+    assert result["messages"][-1].content == "echo: 你好"
+    assert len(model.calls[0]) == 1
+
+
+def test_same_thread_restores_dialogue_history():
+    model = EchoModel()
+    graph = build_graph(model, InMemorySaver())
+    config = {"configurable": {"thread_id": "t1"}}
+    graph.invoke({"messages": [HumanMessage(content="一")]}, config)
+    result = graph.invoke({"messages": [HumanMessage(content="二")]}, config)
+    assert len(model.calls[1]) == 3
+    assert [message.content for message in model.calls[1]] == ["一", "echo: 一", "二"]
+    assert len(result["messages"]) == 4
+```
+
+从与 01.1 相同的练习根目录运行；依赖已由 01.3 安装：
+
+```bash
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
+```
+
+预期 `2 passed`。
+
 ## 3. 代码创建
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -104,8 +149,7 @@ else:
 | 1 | `agents/lead_agent/graph.py` | 建图与模型节点 | `build_graph`、`call_model` |
 | 2 | `runtime/streaming.py` | 把图事件转 SSE | `stream_graph` |
 | 3 | `app/gateway/routers/chat.py` | 装配 checkpointer/system/context | `build_graph(...)` 调用处 |
-| 4 | `tests/chapters/test_ch01_02_graph.py` | 单轮与同线程历史 | `test_single_turn`、`test_same_thread_keeps_history` |
-| 5 | `tests/chapters/test_ch01_02_r0_e2e.py` | HTTP 到图的端到端 | `StreamingE2EModel` |
+| 4 | `backend/tests/agents/test_ch01_04_graph_minimal.py` | 单轮与同线程历史 | `test_single_turn_without_checkpoint`、`test_same_thread_restores_dialogue_history` |
 
 ### 3.1 为什么用 `MessagesState` 而不是自定义状态
 
@@ -130,19 +174,18 @@ EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审�
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
-| 正常 | `test_single_turn` | 一轮 invoke 输入输出契约 |
-| 接线 | `test_same_thread_keeps_history` | 同 thread 第二轮带上前一轮，共 4 条 |
-| 端到端 | `test_http_chat_streams_and_second_turn_sees_history` | HTTP → SSE → 第二轮历史 → 消息表四条 |
+| 正常 | `test_single_turn_without_checkpoint` | 一轮 invoke 输入输出契约 |
+| 接线 | `test_same_thread_restores_dialogue_history` | 同 thread 第二轮带上前一轮，共 4 条 |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从与 01.1 相同的练习根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r0_e2e.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
-历史测试结果（未由本轮复跑）：图 2 个用例 + HTTP 端到端 1 个用例，全部通过。
+本章代码和两个用例都写在正文中；不依赖仓库内端到端测试。
 
 ## 5. 完整化
 
@@ -169,10 +212,10 @@ uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_02_r
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_graph.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
-预期：`2 passed`。失败时先查：`checkpointer` 是否传了同一个实例（换实例等于换库）、`thread_id` 是否一致、模型替身是否实现了 `invoke`。
+预期：`2 passed`。失败时先查：`checkpointer` 是否传了同一个实例、`thread_id` 是否一致、模型替身是否实现 `invoke`。
 
 ### 下一章依赖
 

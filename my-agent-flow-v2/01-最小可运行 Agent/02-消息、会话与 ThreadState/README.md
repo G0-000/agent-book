@@ -75,7 +75,12 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
 
 ### 本章实现：02-消息、会话与 ThreadState {#implementation}
 
-接续 01.1 初始化的项目。在本节给出的顺序创建 SQLite 表、`get_db`/锁、`_next_seq` 和 `append_message`，然后补上读取、计数、删除三个仓储函数；它们都接收同一个 `thread_id`。将下方最小测试保存为 `backend/tests/test_messages_minimal.py`。从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/test_messages_minimal.py -q`；它验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
+接续 01.1 初始化的练习根目录，不要重新建项目。创建仓储和测试目录，再按下方代码块顺序追加到同一个仓储文件；最后保存本章测试。测试验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
+
+```bash
+mkdir -p backend/packages/harness/myagentflow/persistence backend/tests
+touch backend/packages/harness/myagentflow/persistence/__init__.py
+```
 
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
@@ -185,7 +190,7 @@ return {
 | 3 | `persistence/session_repositories.py` | 会话列表与标题 | `upsert_session_row`、`list_sessions_for_ui` |
 | 4 | `agents/checkpointer/thread_state_reader.py` | 只读线程快照 | `read_thread_state` |
 | 5 | `app/gateway/routers/chat.py` | 写 user/assistant、upsert 会话 | `_safe_append` |
-| 6 | `tests/chapters/test_ch01_03_messages.py` | 仓储行为 | 3 个用例 |
+| 6 | `backend/tests/test_messages_minimal.py` | 仓储行为 | 1 个用例，代码见 2.1 |
 
 ### 3.1 失败隔离
 
@@ -221,10 +226,10 @@ EvoFlow 把「消息表 / 检查点 / 前端 thread」三者的主从关系写�
 
 ### 4.2 运行
 
-从仓库根目录运行：
+从与 01.1 相同的练习根目录运行：
 
 ```bash
-uv run pytest tests/test_messages_minimal.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
 
 该练习只测试本节创建的消息表，不依赖尚未教学的会话仓储或图检查点。
@@ -255,10 +260,10 @@ uv run pytest tests/test_messages_minimal.py -q
 
 ### 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从与 01.1 相同的练习根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_03_messages.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
 
 预期：`1 passed`。失败时先查是否按顺序粘贴了同一路径下的多个代码块，以及 `limit` 是否按最新 N 条读取后再恢复正序。

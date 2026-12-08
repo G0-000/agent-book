@@ -46,51 +46,67 @@ flowchart TD
     G --> A
 ```
 
-### 2.1 执行与回灌
+### 2.1 执行与回灌 {#implementation}
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
-for call in getattr(last, "tool_calls", None) or []:
-    name, args, call_id = call.get("name"), call.get("args") or {}, call.get("id") or ""
-    try:
-        output = tool_executor.execute(name, args, tool_call_id=call_id,
-                                       thread_id=thread_id, run_id=run_id)
-        content = str(output)
-    except Exception as exc:
-        content = f"ERROR: {type(exc).__name__}: {exc}"
-    results.append(ToolMessage(content=content, tool_call_id=call_id))
-```
+from typing import Any
 
-一个工具挂了，不影响同批其它调用；错误本身也是模型可读的内容。
-
-### 本章实现：05-工具调用循环 {#implementation}
-
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py` 创建或修改 `route_after_model`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q`，确认即使模型继续请求工具，同一轮中也只出现两条工具结果。
+from langchain_core.messages import SystemMessage, ToolMessage
+from langgraph.graph import END, START, MessagesState, StateGraph
 
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
+def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
+                system_prompt: str = "", max_tool_rounds: int = 4):
+    graph = StateGraph(MessagesState)
 
-```python
-    def route_after_model(state: AgentState) -> str:
-        """有 tool_calls 且未超轮次就去 tools，否则结束。"""
+    def call_model(state: MessagesState):
+        messages = list(state["messages"])
+        if system_prompt:
+            messages = [SystemMessage(content=system_prompt), *messages]
+        bound = model.bind_tools(tools.schemas()) if tools is not None else model
+        return {"messages": [bound.invoke(messages)]}
+
+    def call_tools(state: MessagesState):
+        results = []
+        for call in getattr(state["messages"][-1], "tool_calls", None) or []:
+            name = str(call.get("name") or "")
+            args = call.get("args") or {}
+            call_id = str(call.get("id") or "")
+            try:
+                content = str(tools.call(name, args))
+            except Exception as exc:
+                content = f"ERROR: {type(exc).__name__}: {exc}"
+            results.append(ToolMessage(content=content, tool_call_id=call_id))
+        return {"messages": results}
+
+    def route_after_model(state: MessagesState):
         last = state["messages"][-1]
         if not getattr(last, "tool_calls", None):
             return END
-        used = sum(isinstance(m, ToolMessage) for m in state["messages"])
-        return "tools" if used < max_tool_rounds else END
+        used = sum(isinstance(message, ToolMessage) for message in state["messages"])
+        return "tools" if tools is not None and used < max_tool_rounds else END
+
+    graph.add_node("call_model", call_model)
+    graph.add_edge(START, "call_model")
+    if tools is not None:
+        graph.add_node("tools", call_tools)
+        graph.add_conditional_edges("call_model", route_after_model, {"tools": "tools", END: END})
+        graph.add_edge("tools", "call_model")
+    else:
+        graph.add_edge("call_model", END)
+    return graph.compile(checkpointer=checkpointer)
 ```
+
+一个工具挂了，不影响同批其它调用；错误本身会作为带原调用 ID 的 `ToolMessage` 回灌。
+
+### 实现步骤
+
+01.4 已在同一练习项目创建单轮图。本章把上方完整 `build_graph` 实现放入同一 `graph.py`，再加入下面的最小工具对象和测试。工具对象提供 `schemas()` 与 `call(name, args)`。
 
 ### 2.2 路由
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-```python
-def route_after_model(state):
-    last = state["messages"][-1]
-    if not getattr(last, "tool_calls", None):
-        return END
-    used = sum(isinstance(m, ToolMessage) for m in state["messages"])
-    return "tools" if used < max_tool_rounds else END
-```
+`route_after_model` 只检查最后一条消息；`ToolMessage` 总数达到 `max_tool_rounds` 就停。不要扫描整段历史里的旧 `tool_calls`，否则后续纯文本轮次也会误走工具节点。
 
 只看「最后一条 AI 消息」有没有工具请求。如果看整个历史，第一轮调过工具后，即使用户问的是纯文本，也会被误判成要继续调工具。
 
@@ -102,17 +118,89 @@ def route_after_model(state):
 
 ## 3. 代码创建
 
-| 顺序 | 文件 | 本章职责 | 关键符号 |
-|---|---|---|---|
-| 1 | `agents/lead_agent/graph.py` | 加 `tools` 节点与条件边 | `call_tools`、`route_after_model` |
-| 2 | `tools/executor.py` | 统一执行边界与中间件 | `ToolExecutor.execute` |
-| 3 | `tools/registry.py` | 注册与 `registry.call` | `ToolRegistry` |
-| 4 | `app/gateway/routers/chat.py` | 注册 echo/文件/命令工具并传执行器 | `ToolExecutor(...)` |
-| 5 | `tests/chapters/test_ch01_05_tool_loop.py` | 循环三种行为 | 3 个用例 |
+继续使用 01.1 初始化、01.3 安装 LangGraph 的练习根目录。保存下方测试文件：
+
+my-agent-flow/backend/tests/agents/test_ch01_05_tool_loop_minimal.py
+```python
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from myagentflow.agents.lead_agent.graph import build_graph
+
+
+def tool_call(call_id="call-1"):
+    return {"name": "echo", "args": {"text": "hello"}, "id": call_id, "type": "tool_call"}
+
+
+class ScriptedModel:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def bind_tools(self, schemas):
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(list(messages))
+        return self.responses.pop(0)
+
+
+class EchoTools:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.calls = []
+
+    def schemas(self):
+        return [{"name": "echo", "description": "Echo text"}]
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        if self.fail:
+            raise KeyError(name)
+        if name != "echo":
+            raise KeyError(name)
+        return args["text"]
+
+
+def test_tool_loop_executes_and_feeds_back_call_id():
+    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="done")])
+    tools = EchoTools()
+    graph = build_graph(model, tools=tools)
+    result = graph.invoke({"messages": [HumanMessage(content="run echo")]})
+    returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
+    assert returned.content == "hello"
+    assert returned.tool_call_id == "call-1"
+    assert result["messages"][-1].content == "done"
+
+
+def test_tool_error_is_fed_back():
+    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="handled")])
+    graph = build_graph(model, tools=EchoTools(fail=True))
+    graph.invoke({"messages": [HumanMessage(content="run echo")]})
+    returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
+    assert returned.content.startswith("ERROR: KeyError:")
+    assert returned.tool_call_id == "call-1"
+
+
+def test_max_tool_rounds_stops_repeated_calls():
+    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call("a")]), AIMessage(content="", tool_calls=[tool_call("b")])])
+    tools = EchoTools()
+    graph = build_graph(model, tools=tools, max_tool_rounds=1)
+    graph.invoke({"messages": [HumanMessage(content="keep calling")]})
+    assert len(model.calls) == 2
+    assert len(tools.calls) == 1
+```
+
+从同一练习根目录运行：
+
+```bash
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
+```
+
+预期 `3 passed`。工具返回与异常都以原 `tool_call_id` 回灌；达到轮数上限后不再执行第二次调用。
 
 ### 3.1 为什么不让节点直接调工具函数
 
-直接调意味着每个节点各自决定「要不要审计、要不要审批」。放进执行器后只有一条路径：请求 → 中间件链 → 工具；加策略只需要加中间件，不动图。
+本章为保持练习最小化，由图通过 `tools.call` 调用注册表。实际服务应把这一行替换为统一 `ToolExecutor.execute`，让审批、审计和中间件共用一个边界。
 
 ### 3.2 为什么用 `ToolMessage` 而不是拼成一条 user 消息
 
@@ -128,19 +216,19 @@ EvoFlow 的工具循环还包含：并行执行、参数 schema 校验、幂等�
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
-| 正常 | `test_tool_loop_executes_and_feeds_back` | schema 绑定、执行、ToolMessage、最终回答 |
+| 正常 | `test_tool_loop_executes_and_feeds_back_call_id` | schema 绑定、执行、ToolMessage、最终回答 |
 | 失败 | `test_tool_error_is_fed_back` | 未知工具错误回灌，模型仍能收尾 |
-| 边界 | `test_max_tool_rounds_stops` | 达到上限停止，不无限循环 |
+| 边界 | `test_max_tool_rounds_stops_repeated_calls` | 达到上限停止，不无限循环 |
 
 ### 4.2 运行
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从与 01.1 相同的练习根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```
 
-历史测试结果（未由本轮复跑）：`3 passed`。
+本章测试代码已完整列在 3 节；预期 `3 passed`。
 
 ## 5. 完整化
 
@@ -164,10 +252,10 @@ uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
 
 ### 验收
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+从与 01.1 相同的练习根目录运行：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_05_tool_loop.py -q
+PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```
 
 预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。

@@ -64,10 +64,10 @@ def _split_paragraphs(text: str) -> list[dict]:
     return result
 
 
-def _make_chunk(parts: list[str], char_start: int, char_end: int) -> dict:
-    content = "\n\n".join(part for part in parts if part).strip()
+def _make_chunk(text: str, char_start: int, char_end: int) -> dict:
+    content = text[char_start:char_end]
     return {"content": content, "token_count": _count_tokens(content),
-            "char_start": max(0, int(char_start)), "char_end": max(0, int(char_end))}
+            "char_start": char_start, "char_end": char_end}
 
 
 def _hard_split(text: str, *, chunk_size: int, overlap: int,
@@ -91,42 +91,39 @@ def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> list[dict
     overlap = max(0, min(int(overlap), chunk_size - 1))
     paragraphs = _split_paragraphs(text)
     chunks: list[dict] = []
-    parts: list[str] = []
-    tokens = 0
-    start = paragraphs[0]["start"] if paragraphs else 0
-    end = start
+    start: int | None = None
+    end = 0
+    overlap_chars = overlap * 4
 
     for para in paragraphs:
         value = para["text"]
         count = _count_tokens(value)
         if count > chunk_size:
-            if parts:
-                chunks.append(_make_chunk(parts, start, end))
-                parts, tokens = [], 0
+            if start is not None:
+                chunks.append(_make_chunk(text, start, end))
+                start = None
             for piece, piece_start, piece_end in _hard_split(
                 value, chunk_size=chunk_size, overlap=overlap, base_start=para["start"]
             ):
-                chunks.append(_make_chunk([piece], piece_start, piece_end))
+                chunks.append(_make_chunk(text, piece_start, piece_end))
             continue
 
-        if parts and tokens + count > chunk_size:
-            previous = _make_chunk(parts, start, end)
-            chunks.append(previous)
-            tail = previous["content"][-overlap * 4:] if overlap else ""
-            if tail and _count_tokens(tail) + count <= chunk_size:
-                parts, tokens = [tail], _count_tokens(tail)
-                start = max(para["start"] - len(tail), 0)
+        if start is not None and _count_tokens(text[start:para["end"]]) > chunk_size:
+            chunks.append(_make_chunk(text, start, end))
+            candidate_start = max(start, end - overlap_chars)
+            while (candidate_start < end and
+                   _count_tokens(text[candidate_start:para["end"]]) > chunk_size):
+                candidate_start += 1
+            if candidate_start < end:
+                start = candidate_start
             else:
-                parts, tokens = [], 0
                 start = para["start"]
-        if not parts:
+        if start is None:
             start = para["start"]
-        parts.append(value)
-        tokens += count
         end = para["end"]
 
-    if parts:
-        chunks.append(_make_chunk(parts, start, end))
+    if start is not None:
+        chunks.append(_make_chunk(text, start, end))
     return chunks
 ```
 
@@ -148,7 +145,7 @@ def test_chunk_shape_and_offsets():
 
 
 def test_make_chunk_defines_token_count():
-    chunk = _make_chunk(["hello"], 3, 8)
+    chunk = _make_chunk("xxxhellozz", 3, 8)
     assert chunk == {"content": "hello", "token_count": 2, "char_start": 3, "char_end": 8}
 
 
@@ -158,8 +155,24 @@ def test_long_paragraph_is_split_with_overlap():
     assert len(chunks) > 1
     assert all(chunk["token_count"] <= 20 for chunk in chunks)
     assert all(0 <= c["char_start"] < c["char_end"] <= len(text) for c in chunks)
+    assert all(text[c["char_start"]:c["char_end"]] == c["content"] for c in chunks)
     assert any(chunks[i]["content"][-20:] in chunks[i + 1]["content"]
                for i in range(len(chunks) - 1))
+
+
+def test_paragraph_separator_counts_toward_budget():
+    chunks = chunk_text("aaaa\n\nbbbb", chunk_size=2, overlap=0)
+    assert [chunk["content"] for chunk in chunks] == ["aaaa", "bbbb"]
+    assert all(chunk["token_count"] <= 2 for chunk in chunks)
+
+
+def test_overlap_preserves_budget_and_source_offsets():
+    text = "abcdefgh\n\nijklmnop"
+    chunks = chunk_text(text, chunk_size=3, overlap=1)
+    assert all(chunk["token_count"] <= 3 for chunk in chunks)
+    second = chunks[1]
+    assert second["content"] == "gh\n\nijklmnop"
+    assert text[second["char_start"]:second["char_end"]] == second["content"]
 ```
 
 从练习根目录运行完整的本章测试：
@@ -168,7 +181,7 @@ def test_long_paragraph_is_split_with_overlap():
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
-预期 `3 passed`。这三项分别验证块结构、`_count_tokens` 被定义并由 `_make_chunk` 使用、以及长段落硬切后的区间和重叠。
+预期 `5 passed`。测试覆盖 `_count_tokens` 定义与计数、原文偏移、段落分隔符预算、重叠后的预算和硬切。
 
 ## 3. 后续扩展
 
