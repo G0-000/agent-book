@@ -97,10 +97,13 @@ def build_memory_context(
     if not ns:
         return ""
     standing_atoms = facade.get_core(ns, max_chars=standing_max_chars)
+    # 常驻记忆：与本轮 query 无关、每轮都注入（如「用户偏好简洁」），预算单独给
     hits = facade.recall(ns, query, top_k=top_k, max_chars=max_chars)
+    # 归档召回：按本轮 query 关键词搜，条数与字数都受预算约束
     standing = facade.format_atoms_block(standing_atoms, title="memory")
     archival = facade.format_atoms_block(hits, title="memory_archival")
     recall_snapshot.record_thread_recall(
+    # 存快照的目的：前端能回答「这轮为什么这么答」，注入内容可回溯
         thread_id,
         query=query,
         standing_preview=standing[:400],
@@ -142,6 +145,7 @@ def recall(
 ) -> list[dict[str, Any]]:
     """关键词召回；向量参数保留但当前不参与。"""
     del query_embedding
+    # 向量参数先留接口不用：最小闭环只做关键词，免得引入 embedding 依赖
     ns = [n for n in namespaces if n]
     q = (query or "").strip()
     if not ns:
@@ -157,7 +161,9 @@ def recall(
         return _budget(hits[:top_k], max_chars)
 
     kw = mem_store.search_keyword_ns(ns, q, top_k=max(top_k * 3, 12), layers=layers)
+    # 多取 3 倍候选：后面 _filter_archived 会砍掉一部分，取少了会不够 top_k
     mem_store.touch_accessed([a["id"] for a in kw if a.get("id")])
+    # 记一次访问：后续巩固与淘汰要用这个计数判断「哪些记忆真被用到了」
     return _budget(_filter_archived(kw, q)[:top_k], max_chars)
 ```
 
@@ -181,6 +187,7 @@ def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") ->
         prefix = f"[{layer}:{kind}] " if kind else f"[{layer}] "
         pin = "★ " if atom.get("pin") else ""
         lines.append(f"- {pin}{prefix}{text}")
+        # 每行带层级/类型前缀，pin 的加 ★：模型读起来能区分「铁律」和「一般事实」
     if not lines:
         return ""
     body = "\n".join(lines)
@@ -205,6 +212,7 @@ def record_thread_recall(
     """写快照；空 thread_id 直接忽略。"""
     tid = (thread_id or "").strip()
     if not tid:
+    # 没有 thread_id 就不写：快照是按会话查询的，脱离会话没有意义
         return
     compact = []
     for h in hits or []:
@@ -214,6 +222,7 @@ def record_thread_recall(
         if not text:
             continue
         compact.append({
+        # 只留 6 个字段并截断到 240 字：快照是给人看的摘要，不是完整记忆副本
             "id": str(h.get("id") or ""),
             "namespace_id": str(h.get("namespace_id") or ""),
             "layer": str(h.get("layer") or ""),
@@ -236,6 +245,7 @@ my-agent-flow/backend/tests/chapters/test_ch04_01_memory.py
 ```python
 # 测试目的：验证test_archival_recall_formats_and_snapshots对应的行为；边界断言与本节最小验收一致。
 def test_archival_recall_formats_and_snapshots(data_dir):
+    """写一条长期记忆后：关键词能召回、格式化块里带正文、快照记录命中数。"""
     ns = user_ns("u1")
     atom_id = facade.remember(
         ns, "用户偏好简短的中文回答",

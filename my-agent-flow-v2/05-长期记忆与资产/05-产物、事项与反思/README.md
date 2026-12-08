@@ -77,7 +77,8 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 ```python
-# 文件职责：chat_artifact.py；本段实现“2.1 稳定 id”涉及的输入、输出和边界处理。
+# 产物去重的键：同一个文件被多次写入、同一链接被多次引用，都只登记一次。
+# 内容型产物用 sha256 前 24 位参与键，内容一样就视为同一件。
 if path:
     key = f"path:{path.replace(chr(92), '/')}"
 elif url:
@@ -112,7 +113,9 @@ my-agent-flow/backend/packages/harness/myagentflow/items/service.py
 ```python
 # 文件职责：service.py；本段实现“2.3 事项过滤”涉及的输入、输出和边界处理。
 if status_f and str(item.status) != status_f: continue
+# 过滤链全部用 continue：任何一条不满足就跳过，多条条件天然是「与」关系
 if not include_done and item.status == ItemStatus.DONE: continue
+# 默认隐藏已完成：待办列表要的是「还要做什么」
 if tag_f and tag_f not in (item.tags or []): continue
 if query and query not in blob.lower(): continue
 ```
@@ -295,10 +298,14 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 class WriteFileModel:
+    """假模型：第一次调用发 write_file 工具调用，看到工具结果后回一句「写好了」。
+    这个两段式行为正是图里「模型 → 工具 → 模型」的真实循环。
+    """
     def __init__(self) -> None:
         self.calls = 0
 
     def bind_tools(self, schemas):
+            """不做真绑定，返回自身；保证图里绑定工具那步不炸。"""
         del schemas
         return self
 
@@ -314,6 +321,8 @@ class WriteFileModel:
         )
 
 def test_collect_write_file_and_url():
+    """三类输入：写文件工具的入参 → 文件产物；正文里的 http(s) 链接 → url 产物；
+    普通正文里的本地路径不登记（否则每句话都能变产物，噪声太大）。"""
     from myagentflow.artifacts.collect import collect_artifacts
 
     files = collect_artifacts("write_file", {"path": "a/b.md"}, "written: /x/a/b.md (2 chars)")
@@ -326,6 +335,7 @@ def test_collect_write_file_and_url():
     assert collect_artifacts("echo", {}, "普通正文 /tmp/not-an-artifact") == []
 
 def test_graph_registers_artifacts(monkeypatch, tmp_path):
+    """全链路：图跑一轮 → 产物写进 ThreadState.artifacts → 只读检查点也能取回。"""
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "ws"))
 
     from langgraph.checkpoint.memory import InMemorySaver
@@ -348,6 +358,7 @@ def test_graph_registers_artifacts(monkeypatch, tmp_path):
     assert "notes/out.md" in out["artifacts"]
     assert out["artifacts"]["notes/out.md"]["type"] == "file"
     assert (tmp_path / "ws" / "notes" / "out.md").read_text() == "hi"
+    # 同时断言文件真落盘：产物登记不能只是「记了一笔」，工具必须真执行过
 
     snapshot = read_thread_state(saver, "t-art")
     assert snapshot is not None

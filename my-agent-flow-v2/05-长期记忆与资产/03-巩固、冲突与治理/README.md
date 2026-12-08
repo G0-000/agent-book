@@ -72,7 +72,8 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
-# 文件职责：consolidate.py；本段实现“2.1 选 keep”涉及的输入、输出和边界处理。
+# 同一 subject 的多条里挑一条留下：反复两两比较，最终留下优先级最高的那条。
+# 顺序不能反过来（从最后一条开始），否则后面的候选会覆盖掉前面的判定结果。
 keep = live[0]
 for cand in live[1:]:
     keep = _keep_prefer(keep, cand)
@@ -110,18 +111,25 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
 # 文件职责：consolidate.py；本段实现“2.3 相似度”涉及的输入、输出和边界处理。
 def _similarity(a, b) -> float:
+    """文本相似度（Jaccard）：只用来判断「是否同一条事实的两种说法」。
+    特征 = 英文/数字单词 + 中文相邻两字（bigram）。中文没空格，靠 bigram 近似分词，
+    这样「喜欢喝美式」和「喜欢喝拿铁」共享「喜欢/欢喝」等 bigram，能过阈值。
+    """
     import re
 
     def features(text: str) -> set[str]:
+        """把一段文本拆成特征集合：单词 + 非空白字符的 bigram。"""
         words = set(re.findall(r"[a-z0-9]+", text.lower()))
         chars = [c for c in text if not c.isspace()]
         bigrams = {chars[i] + chars[i + 1] for i in range(len(chars) - 1)}
+        # 相邻两字组合：中文靠它近似出「词」，不需要引入分词库
         return words | bigrams
 
     left = features(str(a.get("content") or ""))
     right = features(str(b.get("content") or ""))
     union = left | right
     return len(left & right) / len(union) if union else 0.0
+    # 交集 / 并集；两边都空时返回 0，避免除零
 ```
 
 英文按词、中文按字符 bigram；纯词集合对中文几乎无效（没有空格分词），所以要加 bigram。

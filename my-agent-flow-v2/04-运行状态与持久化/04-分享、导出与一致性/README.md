@@ -80,7 +80,15 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
 ```python
-from __future__ import annotations
+# 只把 token 的哈希存库、明文只返回一次：库泄露也拿不到可用链接。
+# 24 字节 urlsafe ≈ 32 个字符，足够抗暴力枚举。
+token = secrets.token_urlsafe(24)
+self._conn.execute(
+# expires_at 在建库时就写死：过期判断只比时间戳，不依赖任何定时任务
+    "INSERT INTO shares (token_hash, thread_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    (_hash(token), thread_id, time.time(), time.time() + ttl_seconds),
+)
+```
 
 import hashlib
 import secrets
@@ -128,11 +136,15 @@ class ShareStore:
         return token
 
     def resolve(self, token: str, now: float | None = None) -> ShareResult:
+            """把 token 解析成分享状态：missing / revoked / expired / ok。
+            now 参数只为测试注入「未来时间」，生产调用不传。
+            """
         row = self._conn.execute(
             "SELECT thread_id, expires_at, revoked_at FROM shares WHERE token_hash = ?",
             (_hash(token),),
         ).fetchone()
         if row is None:
+        # 查不到一律 missing：不区分「从没存在」和「拼错」，避免给枚举者反馈
             return ShareResult("missing")
         thread_id, expires_at, revoked_at = row
         if revoked_at is not None:
@@ -166,7 +178,16 @@ class ShareStore:
 
 ### 2.3 解析顺序
 
-先判数据库行，再判撤销，最后判过期。已撤销的链接不能因为还没过期而看起来可用。
+my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
+```python
+# 四种状态的判定顺序：存在性 → 撤销 → 过期 → 正常，前一步不成立才看下一步
+if row is None: return ShareResult("missing")
+if revoked_at is not None: return ShareResult("revoked")
+if expires_at is not None and (now or time.time()) > expires_at: return ShareResult("expired")
+return ShareResult("ok", thread_id)
+```
+
+先 revoked 后 expired：已撤销的链接不该因为「还没过期」而看起来可用。
 
 ### 2.4 失败点
 
@@ -231,6 +252,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 from __future__ import annotations
 
 def test_share_ok_and_missing(tmp_path):
+    """有效 token 解析到线程；乱码 token 归为 missing，不抛异常。"""
     """有效 token 能解析到线程；乱码 token 是 missing。"""
     from myagentflow.collab.shares import ShareStore
 
@@ -271,6 +293,7 @@ def test_share_expired(tmp_path):
 from __future__ import annotations
 
 def _prepare(monkeypatch, tmp_path):
+    """独立数据目录 + 独立分享库，并重置单例，保证用例之间互不影响。"""
     monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
 
@@ -282,6 +305,7 @@ def _prepare(monkeypatch, tmp_path):
     reset_share_store()
 
 def _seed(thread_id: str, rows: list[tuple[str, str]]) -> None:
+    """往消息表和会话表里塞几条历史，作为分享/导出的素材。"""
     from myagentflow.persistence.chat_message_repositories import append_message
     from myagentflow.persistence.session_repositories import upsert_session_row
 
@@ -290,6 +314,7 @@ def _seed(thread_id: str, rows: list[tuple[str, str]]) -> None:
         append_message(thread_id, role, content)
 
 def test_share_snapshot_isolated_from_later_messages(monkeypatch, tmp_path):
+    """分享是快照：创建后新增的消息不会进入已分享的视图（snapshot=true）。"""
     _prepare(monkeypatch, tmp_path)
     _seed("t-share", [("user", "第一问"), ("assistant", "第一答")])
 
@@ -321,6 +346,7 @@ def test_share_snapshot_isolated_from_later_messages(monkeypatch, tmp_path):
     reset_share_store()
 
 def test_export_redacts_secrets_and_home_paths(monkeypatch, tmp_path):
+    """导出要脱敏：API key、家目录路径、密码都不能出现在 markdown/json 里。"""
     _prepare(monkeypatch, tmp_path)
     _seed(
         "t-redact",
@@ -355,6 +381,7 @@ def test_export_redacts_secrets_and_home_paths(monkeypatch, tmp_path):
     reset_share_store()
 
 def test_revoke_single_and_by_thread(monkeypatch, tmp_path):
+    """撤销：单个 token 撤销后 410；按 thread 批量撤销返回条数。"""
     _prepare(monkeypatch, tmp_path)
     _seed("t-rev", [("user", "hi"), ("assistant", "hello")])
 

@@ -89,68 +89,14 @@ flowchart TD
 `my-agent-flow/backend/packages/harness/myagentflow/persistence/db.py`
 
 ```python
-"""应用 SQLite 连接、建表与写锁；连接惰性创建，reset_db 供测试重置。"""
-from __future__ import annotations
-
-import os
-import sqlite3
-import threading
-from contextlib import contextmanager
-from pathlib import Path
-from typing import Iterator
-
-_LOCK = threading.RLock()
-_CONNECTION: sqlite3.Connection | None = None
-
-
-def create_message_table(conn: sqlite3.Connection) -> None:
-    """为01.2的内存仓储测试建同一张消息表；应用共享库由get_db调用。"""
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_messages (
-        thread_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL,
-        content TEXT NOT NULL, created_at REAL NOT NULL,
-        PRIMARY KEY (thread_id, seq))""")
-
-
-def get_db() -> sqlite3.Connection:
-    """取得当前进程共享连接；首次调用时按环境变量建库并建表。"""
-    global _CONNECTION
-    with _LOCK:
-        if _CONNECTION is None:
-            path = Path(os.environ.get("MYAF_DB_PATH", ".myaf/app.sqlite"))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _CONNECTION = sqlite3.connect(path, check_same_thread=False)
-            _CONNECTION.row_factory = sqlite3.Row
-            _CONNECTION.execute("PRAGMA foreign_keys=ON")
-            _CONNECTION.executescript("""
-                CREATE TABLE IF NOT EXISTS chat_messages (
-                    thread_id TEXT NOT NULL, seq INTEGER NOT NULL,
-                    role TEXT NOT NULL, content TEXT NOT NULL,
-                    created_at REAL NOT NULL,
-                    PRIMARY KEY (thread_id, seq)
-                );
-                CREATE TABLE IF NOT EXISTS sessions (
-                    session_key TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
-                    created_at REAL NOT NULL, updated_at REAL NOT NULL
-                );
-            """)
-            _CONNECTION.commit()
-        return _CONNECTION
-
-
-@contextmanager
-def db_connection_lock() -> Iterator[None]:
-    """串行化共享连接上的复合写操作，避免 MAX(seq)+1 撞号。"""
-    with _LOCK:
-        yield
-
-
-def reset_db() -> None:
-    """关闭缓存连接；下次 get_db 会按当前 MYAF_DB_PATH 重新打开。"""
-    global _CONNECTION
-    with _LOCK:
-        if _CONNECTION is not None:
-            _CONNECTION.close()
-            _CONNECTION = None
+# 追加一条消息的最小闭环：同一 thread 内 seq 必须连续，靠锁串行化避免并发拿到同一个号。
+# seq 是「消息表里的顺序」，不是全局 id；查询时按 seq 排序才是对话顺序。
+with db_connection_lock():
+    seq = _next_seq(db, thread_id)
+    # 先算好 seq 再插入：INSERT 里直接写 ? 占位，避免再查一次
+    db.execute("INSERT INTO chat_messages ... VALUES (?, ?, ?, ?, ?)",
+               (thread_id, seq, role, content, time.time()))
+    db.commit()
 ```
 
 `my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py`
@@ -162,241 +108,10 @@ from __future__ import annotations
 import time
 from myagentflow.persistence.db import db_connection_lock, get_db
 
-
-def create_message_table(conn) -> None:
-    """为01.2的独立内存连接建表；应用默认连接由db.get_db自动建表。"""
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_messages (
-        thread_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL,
-        content TEXT NOT NULL, created_at REAL NOT NULL,
-        PRIMARY KEY (thread_id, seq))""")
-    conn.commit()
-
-
-def append_message(thread_id: str, role: str, content: str, *, conn=None) -> int:
-    """追加一条消息并返回会话内 seq；可传独立连接，空值拒绝写入。"""
-    if not thread_id.strip() or not content.strip():
-        raise ValueError("thread_id 和 content 不能为空")
-    with db_connection_lock():
-        db = conn or get_db()
-        row = db.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_messages WHERE thread_id=?", (thread_id,)).fetchone()
-        seq = int(row[0]) + 1
-        db.execute("INSERT INTO chat_messages VALUES (?, ?, ?, ?, ?)",
-                   (thread_id, seq, role, content, time.time()))
-        db.commit()
-        return seq
-
-
-def list_messages(thread_id: str, limit: int | None = None, before_seq: int | None = None, *, conn=None) -> list[dict]:
-    """按正序读取；limit 取最近 N 条，before_seq 用于向旧记录翻页。"""
-    db = conn or get_db()
-    if before_seq is None:
-        rows = db.execute("SELECT * FROM chat_messages WHERE thread_id=? ORDER BY seq DESC LIMIT ?",
-                          (thread_id, limit if limit is not None else -1)).fetchall()
-    else:
-        rows = db.execute("SELECT * FROM chat_messages WHERE thread_id=? AND seq<? ORDER BY seq DESC LIMIT ?",
-                          (thread_id, before_seq, limit if limit is not None else -1)).fetchall()
-    return [dict(row) if hasattr(row, "keys") else dict(zip(("thread_id", "seq", "role", "content", "created_at"), row)) for row in reversed(rows)]
-
-
-def count_messages(thread_id: str, *, conn=None) -> int:
-    """返回会话消息总数；可传独立连接供小型调用方复用。"""
-    db = conn or get_db()
-    return int(db.execute("SELECT COUNT(*) FROM chat_messages WHERE thread_id=?", (thread_id,)).fetchone()[0])
-
-
-def delete_messages_for_session(thread_id: str, *, conn=None) -> int:
-    """删除一个会话的消息并返回实际删除行数；支持传入隔离连接。"""
-    with db_connection_lock():
-        db = conn or get_db()
-        cur = db.execute("DELETE FROM chat_messages WHERE thread_id=?", (thread_id,))
-        db.commit()
-        return cur.rowcount
-```
-
-`my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py`
-
-```python
-"""面向会话列表的读写；空标题不会覆盖用户已有标题。"""
-from __future__ import annotations
-
-import time
-from myagentflow.persistence.db import db_connection_lock, get_db
-
-
-def upsert_session_row(session_key: str, title: str = "") -> None:
-    """创建或刷新会话；只在传入非空标题时更新标题。"""
-    now = time.time()
-    with db_connection_lock():
-        db = get_db()
-        db.execute("""INSERT INTO sessions(session_key,title,created_at,updated_at) VALUES(?,?,?,?)
-            ON CONFLICT(session_key) DO UPDATE SET
-            title=CASE WHEN excluded.title='' THEN sessions.title ELSE excluded.title END,
-            updated_at=excluded.updated_at""", (session_key, title, now, now))
-        db.commit()
-
-
-def get_session_row_for_ui(session_key: str) -> dict | None:
-    """按会话键读取单条记录，不存在则返回 None。"""
-    row = get_db().execute("SELECT * FROM sessions WHERE session_key=?", (session_key,)).fetchone()
-    return dict(row) if row else None
-
-
-def list_sessions_for_ui(limit: int = 100) -> list[dict]:
-    """按最近更新时间倒序列出会话。"""
-    rows = get_db().execute("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(row) for row in rows]
-
-
-def delete_sessions_by_thread_id(session_key: str) -> int:
-    """删除会话行并返回删除数；消息由调用方按需单独清理。"""
-    with db_connection_lock():
-        db = get_db()
-        cur = db.execute("DELETE FROM sessions WHERE session_key=?", (session_key,))
-        db.commit()
-        return cur.rowcount
-```
-
-`my-agent-flow/backend/packages/harness/myagentflow/config/chat_config.py`
-
-```python
-"""聊天运行配置；history_limit 控制单次送入模型的历史条数。"""
-from dataclasses import dataclass
-
-@dataclass
-class ChatConfig:
-    history_limit: int = 100
-```
-
-将前章 `app_config.py` 替换为下方完整版本：保留模型配置字段与 YAML 转换，并增加 `chat.history_limit` 和进程内配置访问器。
-
-`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
-
-```python
-"""应用配置：模型清单、默认模型和聊天历史读取上限。"""
-from __future__ import annotations
-from dataclasses import dataclass, field
-from pathlib import Path
-import os
-import yaml
-from myagentflow.config.chat_config import ChatConfig
-from myagentflow.config.model_config import ModelConfig
-from myagentflow.config.mcp_config import McpConfig
-
-@dataclass
-class AppConfig:
-    """全局设置；默认值让离线练习无需额外配置文件。"""
-    log_level: str = "info"
-    models: list[ModelConfig] = field(default_factory=list)
-    primary_model: str | None = None
-    chat: ChatConfig = field(default_factory=ChatConfig)
-    mcp: McpConfig = field(default_factory=McpConfig)
-
-    def model(self, name: str) -> ModelConfig:
-        """按条目名找模型；未知名称显式抛出 StopIteration。"""
-        return next(m for m in self.models if m.name == name)
-
-_APP_CONFIG: AppConfig | None = None
-
-def load_app_config(path: str | Path) -> AppConfig:
-    """读取YAML；缺少chat段时使用ChatConfig默认值。"""
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return AppConfig(log_level=data.get("log_level", "info"),
-        models=[ModelConfig(**item) for item in data.get("models", [])],
-        primary_model=data.get("primary_model"),
-        chat=ChatConfig(**(data.get("chat") or {})),
-        mcp=McpConfig(**(data.get("mcp") or {})))
-
-def get_app_config() -> AppConfig:
-    """读取缓存配置；尚未设置时创建默认实例。"""
-    global _APP_CONFIG
-    if _APP_CONFIG is None:
-        config_path = os.environ.get("MYAGENTFLOW_CONFIG_PATH")
-        _APP_CONFIG = load_app_config(config_path) if config_path and Path(config_path).exists() else AppConfig()
-    return _APP_CONFIG
-
-def set_app_config(config: AppConfig) -> None:
-    """替换当前进程配置，供应用装载和测试注入使用。"""
-    global _APP_CONFIG
-    _APP_CONFIG = config
-
-def reset_app_config() -> None:
-    """清除缓存；下一次读取恢复默认配置。"""
-    global _APP_CONFIG
-    _APP_CONFIG = None
-```
-
-`my-agent-flow/backend/app/gateway/routers/chat.py`
-
-```python
-"""聊天 HTTP 入口：先读历史，再写本轮 user，最后把最终 AI 文本追加回表。"""
-from __future__ import annotations
-
-import logging
-from typing import Any
-from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-from langchain_core.messages import AIMessage, HumanMessage
-from myagentflow.config.app_config import get_app_config
-from myagentflow.models.factory import create_chat_model
-from myagentflow.persistence.chat_message_repositories import append_message, list_messages
-from myagentflow.persistence.session_repositories import get_session_row_for_ui, upsert_session_row
-from myagentflow.runtime.streaming import stream_graph
-from myagentflow.agents.lead_agent.graph import build_graph
-
-logger = logging.getLogger(__name__)
-router = APIRouter()
-
-class ChatIn(BaseModel):
-    thread_id: str
-    text: str
-
-
-def _safe_append(thread_id: str, role: str, content: str) -> None:
-    """持久化失败记日志，但不让存储故障吞掉模型响应。"""
-    if not content.strip():
-        return
-    try:
-        append_message(thread_id, role, content)
-    except Exception:
-        logger.exception("could not append chat message: thread=%s role=%s", thread_id, role)
-
-
-def _history_from_table(thread_id: str) -> list:
-    """按当前 ChatConfig 限制读取消息，并转换为模型识别的消息对象。"""
-    try:
-        limit = get_app_config().chat.history_limit
-        rows = list_messages(thread_id, limit=limit)
-        return [HumanMessage(content=r["content"]) if r["role"] == "user"
-                else AIMessage(content=r["content"]) for r in rows if r["role"] in {"user", "assistant"}]
-    except Exception:
-        logger.exception("could not read chat history: thread=%s", thread_id)
-        return []
-
-
-def _checkpoint_messages(graph: Any, config: dict) -> list:
-    """有检查点时读取图消息；本章尚未安装检查点时返回空，04.2再接恢复器。"""
-    try:
-        snapshot = graph.get_state(config)
-        values = getattr(snapshot, "values", {}) or {}
-        messages = values.get("messages", [])
-        return list(messages) if messages else []
-    except (AttributeError, RuntimeError, ValueError):
-        return []
-
-
-def _log_consistency(thread_id: str, checkpoint_messages: list, table_history: list) -> None:
-    """比较两源的可见文本；不一致只告警，本章不做自动修复。"""
-    def texts(messages: list) -> list[str]:
-        return [str(getattr(m, "content", "")) for m in messages]
-    if texts(checkpoint_messages) != texts(table_history):
-        logger.warning("chat history mismatch: thread=%s", thread_id)
-
-
-def _initial_state(graph: Any, config: dict, thread_id: str, text: str, table_history: list) -> dict:
-    """检查点非空时延续图状态；没有状态时从表回填并只追加本轮 user 一次。"""
+    # 两套事实源：检查点（含 tool 消息与图中间态）优先，消息表是兜底
     checkpoint_messages = _checkpoint_messages(graph, config)
     if checkpoint_messages:
+    # 检查点有状态就不回填消息表，否则同一句话会出现两遍
         _log_consistency(thread_id, checkpoint_messages, table_history)
         return {"messages": [HumanMessage(content=text)]}
     return {"messages": [*table_history, HumanMessage(content=text)]}
@@ -476,7 +191,14 @@ SQLite 单连接 + 应用锁：并发写被串行化。代价是写放大时吞�
 
 ### 2.3 读取语义
 
-仓储完整实现先按 `seq DESC LIMIT ?` 取最近记录，再反转为正序；这样不会误取最早的 N 条。这里说明查询意图，不另生成一个覆盖完整模块的代码片段。
+my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+```python
+# 想取「最近 N 条」只能 DESC + LIMIT，拿到后再倒序回来，才是正序对话。
+# 直接 ASC + LIMIT 拿到的是最早 N 条，分页会一直卡在最开头。
+rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]
+```
+
+先倒序取最近 N 条，再翻正序。直接 `ORDER BY seq ASC LIMIT N` 拿到的是最老的 N 条，前端会以为「对话没更新」。
 
 ### 2.4 失败点
 
@@ -632,6 +354,9 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 class RecordingModel(BaseChatModel):
+    """假模型：每次调用都记下收到的全部消息，并回「回答N」。
+    测试靠它验证「回填的历史到底有没有送进模型」——这是 04.1 的核心断言点。
+    """
     calls: ClassVar[list[list[BaseMessage]]] = []
 
     @property
@@ -639,10 +364,12 @@ class RecordingModel(BaseChatModel):
         return "recording"
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> RecordingModel:
+            """不做真绑定，返回自己即可；保证图里绑工具这一步不炸。"""
         del tools, kwargs
         return self
 
     def _reply(self, messages: list[BaseMessage]) -> str:
+            """记录调用现场并生成固定格式回答，调用次数决定编号。"""
         self.calls.append(list(messages))
         return f"回答{len(self.calls)}"
 
@@ -668,7 +395,7 @@ class RecordingModel(BaseChatModel):
             yield ChatGenerationChunk(message=AIMessageChunk(content=ch))
 
 def _sse_text(response) -> str:
-    """优先取done帧的最终文本，避免把token增量与最终帧重复拼接。"""
+    """把 SSE 响应里所有 data: 行拼起来，只取 text 字段，还原成完整回答文本。"""
     parts = []
     event_name = ""
     for line in response.text.splitlines():
@@ -683,6 +410,8 @@ def _sse_text(response) -> str:
     return "".join(parts)
 
 def _prepare(monkeypatch, tmp_path):
+    """每个用例独立库文件 + 内存检查点，并清空调用记录，避免用例间串味。"""
+    """（下面依次设置三个环境变量、重置连接与检查点单例。）"""
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     from myagentflow.persistence import db
 
@@ -690,6 +419,7 @@ def _prepare(monkeypatch, tmp_path):
     RecordingModel.calls = []
 
 def test_chat_seeds_history_from_message_table(monkeypatch, tmp_path):
+    """检查点为空时，POST /api/chat 必须从消息表回填历史，且本轮 user 消息只出现一次。"""
     _prepare(monkeypatch, tmp_path)
 
     from myagentflow.persistence.chat_message_repositories import append_message
@@ -724,6 +454,8 @@ def test_chat_seeds_history_from_message_table(monkeypatch, tmp_path):
     db.reset_db()
 
 def test_sessions_and_message_pagination(monkeypatch, tmp_path):
+    """会话列表 + 消息游标分页：limit=2 拿最近 2 条，再用 next_before_seq 往前翻。"""
+    """不存在会话返回 404。"""
     _prepare(monkeypatch, tmp_path)
 
     from myagentflow.persistence.chat_message_repositories import append_message
@@ -760,6 +492,7 @@ def test_sessions_and_message_pagination(monkeypatch, tmp_path):
     db.reset_db()
 
 def test_consistency_mismatch_logs_but_does_not_block(monkeypatch, tmp_path, caplog):
+    """两套事实源不一致只记 WARNING，不抛异常——回答不能因为告警而失败。"""
     _prepare(monkeypatch, tmp_path)
 
     from langchain_core.messages import AIMessage
@@ -769,6 +502,7 @@ def test_consistency_mismatch_logs_but_does_not_block(monkeypatch, tmp_path, cap
     with caplog.at_level(logging.WARNING):
         _log_consistency("t-x", [AIMessage(content="图里")], [AIMessage(content="表里")])
     assert "mismatch" in caplog.text
+    # 只断言日志，不断言回答：一致性检查是观测手段，不是阻断逻辑
 
     from myagentflow.persistence import db
 

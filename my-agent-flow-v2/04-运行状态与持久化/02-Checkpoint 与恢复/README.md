@@ -78,20 +78,32 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py
 ```python
-# 文件职责：provider.py；本段实现“2.1 构建”涉及的输入、输出和边界处理。
+# sqlite 是最小可用的持久化后端：单文件、无需服务端，本机学习/单机部署够用。
+# check_same_thread=False：FastAPI 的请求可能落在不同线程，必须放开线程检查。
 if backend == "sqlite":
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
+    # WAL：读写不互相阻塞，多个请求同时读检查点时不会卡住写入方
     conn.execute("PRAGMA busy_timeout=5000")
+    # busy_timeout：写冲突时最多等 5 秒再报错，避免高频「database is locked」
     saver = SqliteSaver(conn)
     saver.setup()
+    # setup() 建表：第一次跑就建好 checkpoint 相关表，后面直接用
 ```
 
 `check_same_thread=False` 是因为 FastAPI 线程池与图执行可能不同线程；WAL + 5s busy_timeout 是「短写高频读」场景的默认最佳组合。
 
 ### 2.2 剥对话的边界
 
-剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。下面的完整函数会先检查未配对调用，再决定是否清空对话通道。
+my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
+```python
+# 判断必须先于裁剪：工具调用还没拿到结果时把对话剥掉，恢复就不知道该等谁的结果
+if has_unresolved_tool_calls(messages):
+    return checkpoint          # 有未配对工具调用，剥掉会让恢复找不到结果
+return omit_transcript_channels(checkpoint)
+```
+
+剥掉的是「人看的对话副本」，不是「图的执行状态」；一旦有 `AIMessage.tool_calls` 还没收到对应 `ToolMessage`，必须保留，否则恢复后的图会缺一条工具结果。
 
 ### 2.3 本章实现步骤
 
@@ -105,10 +117,15 @@ from __future__ import annotations
 from typing import Any
 
 def has_unresolved_tool_calls(messages: list[Any] | None) -> bool:
+    """是否存在「发了工具调用但没收到结果」的消息。有则返回 True。
+    做法：遍历所有消息，遇到 tool_calls 就把 id 记进待办集合，
+    遇到 tool_call_id 就销账；最后集合非空说明还有悬空调用。
+    """
     pending: set[str] = set()
     for message in messages or []:
         for call in getattr(message, "tool_calls", None) or []:
             call_id = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
+            # tool_calls 里既可能是 dict 也可能是对象，两种形态都要兼容
             if call_id:
                 pending.add(str(call_id))
         result_id = getattr(message, "tool_call_id", None)
@@ -153,6 +170,7 @@ from types import SimpleNamespace
 from myagentflow.agents.checkpointer.omit_transcript import omit_transcript_channels
 
 def test_safe_checkpoint_is_copied_and_cleared():
+    """安全时返回新副本并清空对话，但其它通道（如 plan）原样保留，原对象不被改。"""
     original = {"channel_values": {"messages": [SimpleNamespace(tool_calls=[])], "ui_messages": ["shown"], "plan": {"step": 1}}}
     cleaned = omit_transcript_channels(original)
     assert cleaned is not original
@@ -160,8 +178,10 @@ def test_safe_checkpoint_is_copied_and_cleared():
     assert cleaned["channel_values"]["ui_messages"] == []
     assert cleaned["channel_values"]["plan"] == {"step": 1}
     assert original["channel_values"]["messages"]
+    # 断言原对象没被改：说明是浅拷贝返回，调用方手里的检查点仍然有效
 
 def test_unpaired_tool_call_is_kept():
+    """有未配对工具调用时必须原样返回（同一个对象），不能剥。"""
     message = SimpleNamespace(tool_calls=[{"id": "call-1"}])
     checkpoint = {"channel_values": {"messages": [message]}}
     assert omit_transcript_channels(checkpoint) is checkpoint
@@ -251,6 +271,7 @@ class StreamingE2EModel(BaseChatModel):
         return f"回答{len(self.calls)}"
 
     def _generate(
+            """非流式路径：LangChain 回退调用它时也要能产出完整回答。"""
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
@@ -261,6 +282,7 @@ class StreamingE2EModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self._reply(messages)))])
 
     def _stream(
+            """流式路径：逐字符 yield，模拟真实模型的 token 流。"""
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
@@ -283,6 +305,7 @@ def _sse_text(response) -> str:
     return "".join(parts)
 
 def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
+    """一轮 HTTP 全链路：SSE 流式返回 + 第二轮能看到第一轮历史（证明检查点生效）。"""
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
     monkeypatch.setenv("MYAF_CHECKPOINT_SQLITE_PATH", str(tmp_path / "checkpoints.sqlite"))

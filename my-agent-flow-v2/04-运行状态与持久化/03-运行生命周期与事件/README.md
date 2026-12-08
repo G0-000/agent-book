@@ -78,8 +78,12 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
-# 文件职责：lifecycle.py；本段实现“2.1 run 注册、单活与取消”涉及的输入、输出和边界处理。
-from __future__ import annotations
+# 一个线程同时只允许一个 run：否则两个请求会抢同一份检查点，历史互相覆盖。
+# 这条检查必须在加锁区间内做，否则两个请求可能同时通过检查。
+active = self.active_for_thread(thread_id)
+if active is not None:
+    raise RuntimeError(f"线程 {thread_id} 已有活跃 run：{active.run_id}")
+```
 
 import threading
 import time
@@ -135,6 +139,7 @@ class RunRegistry:
             return True
 
     def finish(self, run_id: str, status: str = "finished") -> None:
+            """把 run 置为终态。只接受 ALLOWED_END 里的值；取消过的 run 不许报 finished。"""
         if status not in ALLOWED_END:
             raise ValueError(f"非法终态：{status}")
         with self._lock:
@@ -142,14 +147,25 @@ class RunRegistry:
             if rec is None or rec.status != "running":
                 return
             if rec.cancelled.is_set() and status == "finished":
-                status = "cancelled"
+            # 取消优先：用户点了停止，之后无论代码怎么收尾，都不能显示成「成功」
+                status = "cancelled"   # 取消过的 run 不许报成功
             rec.status = status
+            # 先改状态再记时间：中间没有 await，不需要担心被观测到半完成状态
             rec.ended_at = time.time()
 ```
 
 单活由 `start()` 在锁内检查并登记；取消只处理仍在运行的记录，终态不会被第二次写入。`is_cancelled()` 可直接交给01.6 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
 
-### 2.2 终态保护
+my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
+```python
+# 两条不变式：① 终态只能来自白名单 ② 取消标记永远压过 finished
+if status not in ALLOWED_END:
+    raise ValueError(f"非法终态：{status}")
+...
+# 这里是同一段逻辑的骨架版：省略了加锁与空值判断，便于先看清判定顺序
+if rec.cancelled.is_set() and status == "finished":
+    status = "cancelled"
+```
 
 取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 `cancelled`。本节注册表提供的是进程内状态；HTTP 路由与数据库持久化还需在聊天 Gateway 中接入，本页测试只验证生命周期模块本身。
 

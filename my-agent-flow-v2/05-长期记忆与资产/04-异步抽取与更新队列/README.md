@@ -79,7 +79,8 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 ```python
-# 文件职责：queue.py；本段实现“2.1 防抖合并”涉及的输入、输出和边界处理。
+# 防抖合并：同一个 (namespace, thread) 在窗口内多次入队只留一条，正文拼接、轮次加一。
+# 目的：一轮对话会产生多条消息，逐条抽取既贵又容易抽出重复事实。
 item = self._items.get(key)
 if item is None:
     item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
@@ -88,6 +89,7 @@ else:
     item.text = f"{item.text}\n{body}" if item.text else body
     item.rounds += 1
 item.due_at = now + self.debounce_seconds
+# 每来一次就顺延到期时间：等用户真的安静下来（窗口结束）再统一抽取
 ```
 
 每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
@@ -102,6 +104,7 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
     def tick(self, now: float | None = None) -> dict[str, Any]:
         """跑一次到期批次；模型建不起来时保留队列，等下一轮。"""
         try:
+        # 模型建不起来（缺 key、网络断）不是致命错误：队列留着，下一轮 tick 再试
             model = self._model_factory()
         except Exception:
             logger.exception("memory worker: model unavailable")
@@ -117,10 +120,13 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
 ```python
 # 文件职责：updater.py；本段实现“2.3 抽取协议”涉及的输入、输出和边界处理。
 reply = model.invoke([
+# 抽取走「一次 invoke」：把整段对话丢给模型，要求它只回 JSON 数组
     SystemMessage(content=_EXTRACT_PROMPT),
     HumanMessage(content=f"对话记录：\n{body}"),
 ])
 atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) if a]
+# 三件事串成一条管线：取文本 → 解析 JSON → 逐条校验；校验失败返回 None 被过滤掉，
+# 所以「模型多写了几个字段」不会拖垮整批写入
 ```
 
 `_parse_json_array` 先找 ```json 围栏，再退化到首个 `[...]`；两次都失败返回空列表，不抛异常——抽取失败不等于系统失败。
@@ -208,6 +214,7 @@ def _memory_db(monkeypatch, tmp_path):
     monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
 
 def test_debounce_merges_same_thread():
+    """窗口内两次入队合并成一条：正文拼接、rounds=1、到期时间顺延到 104。"""
     from myagentflow.memory.queue import MemoryUpdateQueue
 
     q = MemoryUpdateQueue(debounce_seconds=3)
@@ -221,6 +228,7 @@ def test_debounce_merges_same_thread():
     assert [i.key for i in q.due(now=104)] == ["user:u1|t1"]
 
 def test_ack_and_retry():
+    """失败不删：fail + retry_later 后仍在队列，到达退避时间才能再取；ack 才真正出队。"""
     from myagentflow.memory.queue import MemoryUpdateQueue
 
     q = MemoryUpdateQueue(debounce_seconds=0)
@@ -259,16 +267,19 @@ def test_flush_writes_atoms_and_recallable():
     assert any("my-agent-flow" in h["content"] for h in hits)
 
 def test_extract_empty_and_bad_json():
+    """模型返回空数组或非 JSON 时都返回空列表，不抛异常。"""
     from myagentflow.memory import updater
 
     assert updater.extract_atoms(FakeExtractModel("[]"), "没有值得记的内容") == []
     assert updater.extract_atoms(FakeExtractModel("这不是 JSON"), "x") == []
 
 def test_flush_failure_keeps_item():
+    """模型抛错时 failed=1 且条目留在队列，attempts 递增，供下轮重试。"""
     from myagentflow.memory import updater
     from myagentflow.memory.queue import MemoryUpdateQueue
 
     class Boom:
+        """必失败模型：验证 flush 的异常路径。"""
         def invoke(self, *_a, **_kw):
             raise RuntimeError("model down")
 
@@ -303,6 +314,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 class ExtractModel:
+    """抽取用假模型：按给定 payload 返回 JSON，不关心真实推理。"""
     def __init__(self, payload: Any):
         self.payload = payload
 
@@ -311,6 +323,7 @@ class ExtractModel:
         return AIMessage(content=body)
 
 class StreamModel(BaseChatModel):
+    """聊天用假模型：固定回「记一下」，只为驱动 /api/chat 走完流程。"""
     calls: ClassVar[int] = 0
 
     @property
@@ -331,6 +344,7 @@ class StreamModel(BaseChatModel):
             yield ChatGenerationChunk(message=AIMessageChunk(content=ch))
 
 def _reset_worker(monkeypatch, tmp_path):
+    """重置队列与 worker 单例，并切到临时库，避免用例间串状态。"""
     monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
@@ -341,6 +355,7 @@ def _reset_worker(monkeypatch, tmp_path):
     worker.reset_queue()
 
 def test_enqueue_exchange_skips_empty_and_merges():
+    """空回答不入队；同一会话连续两轮问答只占一条队列项。"""
     from myagentflow.memory import worker
 
     worker.reset_queue()
@@ -352,6 +367,7 @@ def test_enqueue_exchange_skips_empty_and_merges():
     assert worker.get_queue().pending_count() == 1
 
 def test_worker_tick_writes_atoms_and_acks(monkeypatch, tmp_path):
+    """tick 一次：抽取出 atom 写库、队列清空、新记忆能被关键词召回。"""
     _reset_worker(monkeypatch, tmp_path)
 
     from myagentflow.memory import facade, worker
@@ -381,6 +397,7 @@ def test_worker_tick_writes_atoms_and_acks(monkeypatch, tmp_path):
     assert any("my-agent-flow" in h["content"] for h in hits)
 
 def test_worker_start_is_idempotent_and_stops(monkeypatch, tmp_path):
+    """start 幂等（第二次返回 False），stop 后线程引用清空。"""
     _reset_worker(monkeypatch, tmp_path)
 
     from myagentflow.memory import worker
@@ -392,6 +409,7 @@ def test_worker_start_is_idempotent_and_stops(monkeypatch, tmp_path):
     assert w._thread is None
 
 def test_chat_final_enqueues_memory(monkeypatch, tmp_path):
+    """关键：HTTP 路径上的 on_final 也会入队，不是只有直接调函数才生效。"""
     _reset_worker(monkeypatch, tmp_path)
 
     from myagentflow.agents.checkpointer import reset_checkpointer
