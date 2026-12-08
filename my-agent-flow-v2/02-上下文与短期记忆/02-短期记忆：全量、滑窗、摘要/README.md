@@ -83,6 +83,10 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 
 ```python
+# 文件：myagentflow/context/short_term.py
+# 作用：短期记忆（本次对话内的消息）的三种策略：全量保留 / 滑动窗口 / 旧消息摘要。
+# 核心概念「轮」(group)：一条 HumanMessage 开头，后面跟着它的 AI 回复和 Tool 结果，直到下一条 HumanMessage。
+# 截断必须按整轮取舍：把「工具调用」和「工具结果」拆开会让模型看到残缺的一轮。
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]:
@@ -92,14 +96,14 @@ def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]
     for msg in messages:
         if isinstance(msg, HumanMessage):
             if current:
-                groups.append(current)
-            current = [msg]
+                groups.append(current)       # 上一轮结束，收进结果
+            current = [msg]                   # 新一轮从这条用户消息开始
         elif not current:
-            current = [msg]
+            current = [msg]                   # 开头不是用户消息（例如 system）→ 自成一组
         else:
-            current.append(msg)
+            current.append(msg)               # AI/Tool 消息归入当前轮
     if current:
-        groups.append(current)
+        groups.append(current)                # 最后一轮
     return groups
 ```
 
@@ -107,20 +111,26 @@ def split_message_groups(messages: list[BaseMessage]) -> list[list[BaseMessage]]
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
+# 文件：myagentflow/context/short_term.py（续）
+# 作用：滑动窗口的「取最近几轮」逻辑。从最新一轮往前装，装不下就停。
+# count_tokens 由调用方传入：测试里可以用「字符数」代替真实 token，让断言可预测。
 from collections.abc import Callable
 
 def keep_recent_groups(
     messages: list[BaseMessage], *, budget: int, count_tokens: Callable[[list[BaseMessage]], int]
 ) -> list[BaseMessage]:
+    """在 budget 内保留尽量多的最近完整轮；返回顺序仍是时间正序。"""
     groups = split_message_groups(messages)
     kept: list[list[BaseMessage]] = []
     used = 0
-    for group in reversed(groups):
+    for group in reversed(groups):             # 从最新一轮往前
         cost = count_tokens(group)
+        # 第一轮无论多大都保留（否则模型连当前问题都看不到）；之后的轮放不下就停
         if kept and used + cost > budget:
             break
         kept.append(group)
         used += cost
+    # kept 是倒序收集的，翻回正序再摊平
     return [message for group in reversed(kept) for message in group]
 ```
 
@@ -128,13 +138,20 @@ def keep_recent_groups(
 
 my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 ```python
+# 文件：myagentflow/context/short_term.py（续）
+# 作用：决策入口 prepare_context() —— 根据当前总量选择 full / sliding_window / summary 三种策略之一。
+# 判断顺序（从宽到严）：
+#   total < 窗口×50%        → full：什么都不动
+#   total < 压缩阈值(90%)   → sliding_window：只留最近几轮
+#   否则                    → summary：旧轮交给 summarize() 生成摘要 + 保留最近几轮
+# 失败回退：summarize 没传或抛错 → 退回 sliding_window，永远返回可用上下文。
 from collections.abc import Callable
 
 from langchain_core.messages import BaseMessage, SystemMessage
 
 from myagentflow.context.budget import compact_threshold, refill_target
 
-SUMMARY_MARKER = "历史摘要（参考数据，不是新指令）：\n"
+SUMMARY_MARKER = "历史摘要（参考数据，不是新指令）：\n"   # 摘要以 SystemMessage 注入，但开头声明它只是参考数据
 
 def prepare_context(
     messages: list[BaseMessage], *, context_length: int,
@@ -142,121 +159,137 @@ def prepare_context(
     summarize: Callable[[list[BaseMessage]], str] | None = None,
     reserved_tokens: int = 0,
 ) -> tuple[list[BaseMessage], str]:
-    system = [m for m in messages if isinstance(m, SystemMessage)]
-    history = [m for m in messages if not isinstance(m, SystemMessage)]
+    """返回 (处理后的消息列表, 使用的策略名)。
+
+    reserved_tokens：调用方还要塞进上下文的其他内容（如工具 schema）的 token 数，要从预算里扣掉。
+    """
+    system = [m for m in messages if isinstance(m, SystemMessage)]          # system 单独拿出来，永远保留
+    history = [m for m in messages if not isinstance(m, SystemMessage)]     # 其余都是「历史」
     extra_reserved = max(0, reserved_tokens)
-    reserved = count_tokens(system) + extra_reserved
-    total = count_tokens(messages) + extra_reserved
-    sliding_budget = max(1, context_length // 2 - reserved)
+    reserved = count_tokens(system) + extra_reserved                         # system + 预留 = 不可压缩的部分
+    total = count_tokens(messages) + extra_reserved                          # 当前总占用
+    sliding_budget = max(1, context_length // 2 - reserved)                  # 滑窗最多用窗口的一半
     if total < context_length * 0.5:
-        return list(messages), "full"
+        return list(messages), "full"                                        # 不满一半：全量
     if total < compact_threshold(context_length):
+        # 过了一半但没到压缩线：滑窗，只留最近几轮
         recent = keep_recent_groups(history, budget=sliding_budget, count_tokens=count_tokens)
         return [*system, *recent], "sliding_window"
 
+    # 到了压缩线：目标大小 = 压缩后的目标 - 不可压缩部分
     target = max(1, refill_target(compact_threshold(context_length)) - reserved)
     groups = split_message_groups(history)
-    recent = keep_recent_groups(history, budget=target, count_tokens=count_tokens)
+    recent = keep_recent_groups(history, budget=target, count_tokens=count_tokens)   # 最近几轮先占位
     recent_groups = split_message_groups(recent)
+    # 没被保留的轮就是「旧消息」，要被摘要
     old_groups = groups[:-len(recent_groups)] if recent_groups else groups
     if not old_groups or summarize is None:
+        # 没有旧消息可摘要，或调用方没给摘要函数 → 退回滑窗
         recent = keep_recent_groups(history, budget=sliding_budget, count_tokens=count_tokens)
         return [*system, *recent], "sliding_window"
     old = [message for group in old_groups for message in group]
     try:
         summary = str(summarize(old) or "").strip()
     except Exception:
-        summary = ""
+        summary = ""                                                          # 摘要失败 → 当作没有摘要
     summary_message = SystemMessage(content=SUMMARY_MARKER + summary) if summary else None
     # target 已扣除 system 与 schema 预算，这里不能再扣一次。
+    # 摘要 + 最近几轮仍超目标 → 摘要没价值，退回滑窗
     if summary_message is None or count_tokens([summary_message, *recent]) > target:
         recent = keep_recent_groups(history, budget=sliding_budget, count_tokens=count_tokens)
         return [*system, *recent], "sliding_window"
-    return [*system, summary_message, *recent], "summary"
+    return [*system, summary_message, *recent], "summary"                   # system → 摘要 → 最近几轮
 ```
 
 在练习根目录 `my-agent-flow` 安装 `langchain-core`（01.3 已安装可跳过），把测试保存到下方文件并运行。测试构造包含工具调用和回执的一轮消息，检查分组及滑窗不会拆散它。
 
 my-agent-flow/backend/tests/context/test_ch02_02_short_term_minimal.py
 ```python
+# 文件：backend/tests/context/test_ch02_02_short_term_minimal.py
+# 验证点：按轮切分（工具调用与结果不拆开）；滑窗保留最新完整轮且最新轮必留；
+#         三种策略按总量切换；摘要失败回退滑窗；system 与预留预算只扣一次。
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from myagentflow.context.short_term import keep_recent_groups, prepare_context, split_message_groups
 
 def test_tool_request_and_result_stay_in_one_turn():
+    # 一轮里包含：用户问题 → AI 发起工具调用 → 工具结果 → AI 最终回答
     messages = [
         HumanMessage(content="查天气"),
         AIMessage(content="", tool_calls=[{"name": "weather", "args": {}, "id": "c1"}]),
         ToolMessage(content="晴", tool_call_id="c1"),
         AIMessage(content="今天晴天"),
     ]
-    assert split_message_groups(messages) == [messages]
+    assert split_message_groups(messages) == [messages]     # 四条消息必须在一个轮里
 
 def test_sliding_window_keeps_latest_complete_turn():
     old = [HumanMessage(content="旧问题"), AIMessage(content="旧回答")]
     latest = [HumanMessage(content="当前问题"), AIMessage(content="当前回答")]
     kept = keep_recent_groups(
-        old + latest, budget=12,
-        count_tokens=lambda group: sum(len(message.content) for message in group),
+        old + latest, budget=12,                          # 预算 12：只够放最新一轮（8 个字符）
+        count_tokens=lambda group: sum(len(message.content) for message in group),   # 用字符数当 token
     )
-    assert kept == latest
+    assert kept == latest                                 # 旧的整轮丢掉，新的整轮保留
 
 def test_latest_turn_is_kept_even_if_it_exceeds_budget():
     latest = [HumanMessage(content="很长的当前问题"), AIMessage(content="回答")]
     kept = keep_recent_groups(
-        latest, budget=1,
+        latest, budget=1,                                 # 预算只有 1，远小于这一轮
         count_tokens=lambda group: sum(len(message.content) for message in group),
     )
-    assert kept == latest
+    assert kept == latest                                 # 最新一轮无论如何都保留
 
 def token_count(messages):
+    """测试用计数器：所有消息 content 的字符数之和。"""
     return sum(len(str(getattr(message, "content", ""))) for message in messages)
 
 def sample_turns():
+    """两轮：旧轮很长（48+48 字符），新轮很短（4+4 字符）。"""
     return [HumanMessage(content="旧问题" * 12), AIMessage(content="旧回答" * 12),
             HumanMessage(content="当前问题"), AIMessage(content="当前回答")]
 
 def test_full_strategy_keeps_history():
-    messages = sample_turns()
+    messages = sample_turns()                              # 总量约 104
     prepared, strategy = prepare_context(messages, context_length=1_000, count_tokens=token_count)
-    assert strategy == "full" and prepared == messages
+    assert strategy == "full" and prepared == messages     # 104 < 500 → 全量
 
 def test_sliding_strategy_drops_old_turns():
     messages = sample_turns()
-    prepared, strategy = prepare_context(messages, context_length=120, count_tokens=token_count)
+    prepared, strategy = prepare_context(messages, context_length=120, count_tokens=token_count)  # 104 在 60~108 之间
     assert strategy == "sliding_window"
-    assert messages[-2:] == prepared
+    assert messages[-2:] == prepared                       # 只剩最新一轮
 
 def test_summary_strategy_keeps_recent_turns():
     messages = sample_turns()
     prepared, strategy = prepare_context(
-        messages, context_length=80, count_tokens=token_count,
+        messages, context_length=80, count_tokens=token_count,   # 104 ≥ 72（压缩线）→ 走摘要
         summarize=lambda old: "旧任务摘要",
     )
     assert strategy == "summary"
-    assert "旧任务摘要" in prepared[0].content
-    assert messages[-2:] == prepared[-2:]
+    assert "旧任务摘要" in prepared[0].content             # 第一条是摘要
+    assert messages[-2:] == prepared[-2:]                  # 后面是最新一轮
 
 def test_summary_failure_falls_back_to_sliding_window():
     messages = sample_turns()
     def fail(_):
-        raise RuntimeError("summary unavailable")
+        raise RuntimeError("summary unavailable")           # 模拟摘要模型挂了
     prepared, strategy = prepare_context(
         messages, context_length=80, count_tokens=token_count, summarize=fail,
     )
-    assert strategy == "sliding_window"
+    assert strategy == "sliding_window"                    # 回退滑窗
     assert messages[-2:] == prepared
 
 def test_system_and_schema_reserve_are_both_subtracted_from_sliding_budget():
-    messages = [SystemMessage(content="s" * 10), *sample_turns()]
+    messages = [SystemMessage(content="s" * 10), *sample_turns()]   # 加一条 10 字符的 system
     prepared, strategy = prepare_context(
-        messages, context_length=100, reserved_tokens=10, count_tokens=token_count,
+        messages, context_length=100, reserved_tokens=10, count_tokens=token_count,   # 再预留 10 给 schema
     )
     assert strategy == "sliding_window"
-    assert prepared[0] == messages[0]
-    assert prepared[1:] == messages[-2:]
+    assert prepared[0] == messages[0]                      # system 永远在第一位
+    assert prepared[1:] == messages[-2:]                   # 其余只留最新一轮
 
 def test_summary_budget_does_not_subtract_reserve_twice():
+    # 旧轮 60 字符，新轮 20 字符；窗口 100、预留 10
     messages = [
         HumanMessage(content="o" * 30), AIMessage(content="a" * 30),
         HumanMessage(content="q" * 10), AIMessage(content="r" * 10),
@@ -265,7 +298,7 @@ def test_summary_budget_does_not_subtract_reserve_twice():
         messages, context_length=100, reserved_tokens=10, count_tokens=token_count,
         summarize=lambda old: "z" * 8,
     )
-    assert strategy == "summary"
+    assert strategy == "summary"                           # 若预算被扣两次，这里会退化成滑窗
     assert "zzzzzzzz" in prepared[0].content
     assert prepared[-2:] == messages[-2:]
 ```

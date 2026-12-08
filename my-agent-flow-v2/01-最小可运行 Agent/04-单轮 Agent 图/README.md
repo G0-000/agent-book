@@ -69,22 +69,28 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 
 ```python
+# 文件：myagentflow/agents/lead_agent/graph.py
+# 作用：最小单轮图 —— START -> call_model -> END。本章只验证「调一次模型并把回复写回状态」。
+# 约束：01.3 的 build_graph 是参数 system_prompt="" 的版本；本章把它升级为可接 checkpointer。
 from langchain_core.messages import SystemMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 def build_graph(model, checkpointer=None, system_prompt: str = ""):
-    graph = StateGraph(MessagesState)
+    """编译并返回图。model 需实现 invoke(messages)->AIMessage；checkpointer 为空则不保存会话。"""
+    graph = StateGraph(MessagesState)            # 状态只有 messages 一个 channel
 
     def call_model(state: MessagesState):
-        messages = list(state["messages"])
+        messages = list(state["messages"])        # 复制，避免改动原始 state
         if system_prompt:
+            # system prompt 只在本次调用前临时插入，不写回 state，因此不会进入会话历史
             messages = [SystemMessage(content=system_prompt), *messages]
-        reply = model.invoke(messages)
+        reply = model.invoke(messages)            # 真正的模型调用（或测试替身）
+        # 只返回「新增」的消息；MessagesState 的 reducer 会负责追加到列表末尾
         return {"messages": [reply]}
 
     graph.add_node("call_model", call_model)
-    graph.add_edge(START, "call_model")
-    graph.add_edge("call_model", END)
+    graph.add_edge(START, "call_model")           # 入口边：一开始就进 call_model
+    graph.add_edge("call_model", END)             # 出口边：调完即结束（单轮）
     return graph.compile(checkpointer=checkpointer)
 ```
 
@@ -96,12 +102,14 @@ def build_graph(model, checkpointer=None, system_prompt: str = ""):
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
+# 有工具时把图从「单节点」升级为「模型 <-> 工具」循环（完整版见 01.5）。
 if tools is not None:
-    graph.add_node("tools", call_tools)
+    graph.add_node("tools", call_tools)                                   # 工具节点：执行 tool_calls
+    # 条件边：模型说完后由 route_after_model 决定去 tools 还是直接 END
     graph.add_conditional_edges("call_model", route_after_model, {"tools": "tools", END: END})
-    graph.add_edge("tools", "call_model")
+    graph.add_edge("tools", "call_model")                                  # 工具结果回灌给模型，形成循环
 else:
-    graph.add_edge("call_model", END)
+    graph.add_edge("call_model", END)                                      # 无工具：单轮结束
 ```
 
 单轮图不是「工具图的简化参数版」，而是编译时就不加节点：少一个节点就少一条边，路由逻辑不存在。
@@ -120,12 +128,17 @@ mkdir -p backend/tests/agents
 
 my-agent-flow/backend/tests/agents/test_ch01_04_graph_minimal.py
 ```python
+# 文件：backend/tests/agents/test_ch01_04_graph_minimal.py
+# 验证点：① 无 checkpointer 的单轮调用；② 同一 thread_id 第二次调用能看到历史（靠 checkpointer）；
+#         ③ 01.1 的工厂 + 01.3 的 prompt + 本章的图能离线串起来。
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from myagentflow.agents.lead_agent.graph import build_graph
 
 class EchoModel:
+    """测试替身：记录每次收到的消息，回复「echo: + 最后一条用户消息」。"""
+
     def __init__(self):
         self.calls = []
 
@@ -135,22 +148,25 @@ class EchoModel:
 
 def test_single_turn_without_checkpoint():
     model = EchoModel()
-    graph = build_graph(model)
+    graph = build_graph(model)                       # 不传 checkpointer
     result = graph.invoke({"messages": [HumanMessage(content="你好")]})
-    assert result["messages"][-1].content == "echo: 你好"
-    assert len(model.calls[0]) == 1
+    assert result["messages"][-1].content == "echo: 你好"   # 回复已追加到状态
+    assert len(model.calls[0]) == 1                         # 模型只收到 1 条（没有历史）
 
 def test_same_thread_restores_dialogue_history():
     model = EchoModel()
-    graph = build_graph(model, InMemorySaver())
-    config = {"configurable": {"thread_id": "t1"}}
+    graph = build_graph(model, InMemorySaver())      # 内存 checkpointer：按 thread_id 保存状态
+    config = {"configurable": {"thread_id": "t1"}}   # 两次调用用同一个 thread_id
     graph.invoke({"messages": [HumanMessage(content="一")]}, config)
     result = graph.invoke({"messages": [HumanMessage(content="二")]}, config)
+    # 第二次模型收到 3 条：第一轮 user、第一轮 assistant、第二轮 user
     assert len(model.calls[1]) == 3
     assert [message.content for message in model.calls[1]] == ["一", "echo: 一", "二"]
+    # 最终状态 4 条：再加第二轮 assistant 回复
     assert len(result["messages"]) == 4
 
 def test_factory_prompt_and_graph_work_together_offline():
+    # 章节串联测试：用 01.1 的离线模型 + 01.3 的 prompt 跑本章的图
     from langchain_core.messages import SystemMessage
 
     from myagentflow.agents.lead_agent.prompt import build_system_prompt
@@ -161,11 +177,11 @@ def test_factory_prompt_and_graph_work_together_offline():
     config = AppConfig(
         models=[ModelConfig(name="offline", model="offline", vendor="stub")],
     )
-    model = create_chat_model(config=config)
+    model = create_chat_model(config=config)         # vendor=stub → 得到离线替身，不花 token
     seen = []
     original_invoke = model.invoke
 
-    def record(messages):
+    def record(messages):                            # 包一层，记录图实际传给模型的消息
         seen.append(list(messages))
         return original_invoke(messages)
 
@@ -174,9 +190,9 @@ def test_factory_prompt_and_graph_work_together_offline():
     graph = build_graph(model, system_prompt=prompt)
     result = graph.invoke({"messages": [HumanMessage(content="你好")]})
 
-    assert isinstance(seen[0][0], SystemMessage)
-    assert "先给结论" in seen[0][0].content
-    assert result["messages"][-1].content == "echo: 你好"
+    assert isinstance(seen[0][0], SystemMessage)         # 第一条必须是 system
+    assert "先给结论" in seen[0][0].content                # 且内容来自 01.3 的身份规则
+    assert result["messages"][-1].content == "echo: 你好"  # 替身的回显作为最终回复
 ```
 
 从与 01.1 相同的练习根目录运行；依赖已由 01.3 安装：
@@ -202,6 +218,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
 ```python
+# compile 时把 checkpointer 绑进图；之后 invoke 时通过 config 里的 thread_id 读写检查点。
 return graph.compile(checkpointer=checkpointer)
 ```
 

@@ -67,26 +67,39 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
+# 文件：myagentflow/persistence/chat_message_repositories.py
+# 作用：把一个 thread（会话）的消息按到达顺序存进 SQLite，供回读、计数、删除。
+# 设计要点：
+#   - (thread_id, seq) 是主键：同一会话内 seq 单调递增，天然保证顺序，不需要时间戳排序。
+#   - 模块级 _db 是默认连接（内存库，仅用于练习）；测试可通过 conn= 参数传入自己的连接。
+#   - SQLite 连接默认不允许跨线程使用，这里用 check_same_thread=False + 一把可重入锁自己保证串行。
 import sqlite3
 import threading
 import time
 
+# 默认连接：内存库，进程退出即消失。真实项目换成文件库或 Postgres。
 _db = sqlite3.connect(":memory:", check_same_thread=False)
+# 建表语句：thread_id 会话 id，seq 会话内序号，role 角色，content 文本，created_at 写入时间（秒）。
 _db.execute("CREATE TABLE chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
 _db.commit()
+# 可重入锁：append/delete 这类「读最大 seq 再写入」的两步操作必须在锁内完成，否则并发会拿到同一个 seq。
 _lock = threading.RLock()
 
 def create_message_table(db: sqlite3.Connection) -> None:
+    """在给定连接上建消息表（已存在则跳过）。测试里对临时连接调用它。"""
     db.execute("CREATE TABLE IF NOT EXISTS chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
     db.commit()
 
 def get_db() -> sqlite3.Connection:
+    """返回模块默认连接。调用方不传 conn 时都用它。"""
     return _db
 
 def db_connection_lock():
+    """返回全局写锁；对外暴露是为了让 append/delete 共用同一把锁。"""
     return _lock
 
 def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
+    """查当前会话最大 seq 并加 1；没有消息时从 1 开始。"""
     row = db.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
     return int(row[0]) + 1
 ```
@@ -111,14 +124,14 @@ def append_message(
     conn: sqlite3.Connection | None = None,
 ) -> int:
     """追加一条消息并返回它的 seq；role 只允许 user/assistant/tool（由调用方保证）。"""
-    db = conn or get_db()
-    with db_connection_lock():
+    db = conn or get_db()          # 没传连接就用模块默认连接
+    with db_connection_lock():     # 「取 seq → 插入」必须原子，锁内完成
         seq = _next_seq(db, thread_id)
         db.execute(
             "INSERT INTO chat_messages (thread_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            (thread_id, seq, role, content, time.time()),
+            (thread_id, seq, role, content, time.time()),  # created_at 用 Unix 秒，便于排序和展示
         )
-        db.commit()
+        db.commit()                # 立即提交：练习里不做事务合并
         return seq
 ```
 
@@ -127,6 +140,10 @@ def append_message(
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
 def list_messages(thread_id: str, limit: int | None = None, *, conn: sqlite3.Connection | None = None) -> list[dict]:
+    """按 seq 升序返回消息字典列表；给了 limit 就只取最后 limit 条（但仍按升序返回）。
+
+    limit 的实现是「子查询倒序取 N 条，再外层正序排回来」：SQLite 没有 BOTTOM N 语法。
+    """
     db = conn or get_db()
     sql = "SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq"
     params: tuple = (thread_id,)
@@ -134,14 +151,17 @@ def list_messages(thread_id: str, limit: int | None = None, *, conn: sqlite3.Con
         sql = "SELECT seq, role, content, created_at FROM (SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq"
         params = (thread_id, limit)
     rows = db.execute(sql, params).fetchall()
+    # 行 -> 字典：上层只认字段名，不认列位置
     return [dict(zip(("seq", "role", "content", "created_at"), row)) for row in rows]
 
 def count_messages(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
+    """返回会话的消息条数（做预算/统计用）。"""
     db = conn or get_db()
     row = db.execute("SELECT COUNT(*) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
     return int(row[0])
 
 def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
+    """删除整个会话的消息，返回删掉的行数。"""
     db = conn or get_db()
     with db_connection_lock():
         cur = db.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
@@ -151,6 +171,8 @@ def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | No
 
 my-agent-flow/backend/tests/test_messages_minimal.py
 ```python
+# 文件：backend/tests/test_messages_minimal.py
+# 验证点：消息按 thread 隔离、seq 连续、limit 取最后 N 条、计数与整会话删除。
 import sqlite3
 
 from myagentflow.persistence.chat_message_repositories import (
@@ -159,15 +181,15 @@ from myagentflow.persistence.chat_message_repositories import (
 )
 
 def test_message_repository_is_scoped_by_thread():
-    db = sqlite3.connect(":memory:")
+    db = sqlite3.connect(":memory:")     # 每个测试自己的临时库，互不影响
     create_message_table(db)
-    assert append_message("a", "user", "one", conn=db) == 1
-    assert append_message("a", "assistant", "two", conn=db) == 2
-    assert append_message("b", "user", "other", conn=db) == 1
-    assert [m["content"] for m in list_messages("a", conn=db)] == ["one", "two"]
-    assert [m["content"] for m in list_messages("a", limit=1, conn=db)] == ["two"]
+    assert append_message("a", "user", "one", conn=db) == 1       # 第一条 seq=1
+    assert append_message("a", "assistant", "two", conn=db) == 2  # 同会话递增
+    assert append_message("b", "user", "other", conn=db) == 1     # 另一会话从 1 开始 → 按 thread 隔离
+    assert [m["content"] for m in list_messages("a", conn=db)] == ["one", "two"]  # 升序
+    assert [m["content"] for m in list_messages("a", limit=1, conn=db)] == ["two"]  # limit 取最后一条
     assert count_messages("a", conn=db) == 2
-    assert delete_messages_for_session("a", conn=db) == 2
+    assert delete_messages_for_session("a", conn=db) == 2         # 删 a 不影响 b
     assert list_messages("b", conn=db)[0]["content"] == "other"
 ```
 
@@ -177,10 +199,11 @@ def test_message_repository_is_scoped_by_thread():
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py
 ```python
+# 会话表的「有则更新标题、无则新建」：row 是已查到的会话行（None 表示不存在）。
 if row is None:
-    INSERT(title or "", now, now)
+    INSERT(title or "", now, now)      # 新会话：标题为空就用空串，创建时间=更新时间
 else:
-    new_title = title if title else row[0]
+    new_title = title if title else row[0]   # 已存在：没传新标题就保留旧标题
 ```
 
 首条消息决定标题；后续消息只刷新 `updated_at`。否则会话列表会随最后一句乱跳。
@@ -189,10 +212,11 @@ else:
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py
 ```python
+# 从 LangGraph checkpoint 里只取回读需要的三个字段：检查点 id、图状态各 channel 的值、元数据。
 return {
     "checkpoint_id": checkpoint.get("id"),
-    "values": checkpoint.get("channel_values", {}),
-    "metadata": dict(tup.metadata or {}),
+    "values": checkpoint.get("channel_values", {}),   # 例如 messages 列表就放在这里
+    "metadata": dict(tup.metadata or {}),              # metadata 可能为 None，统一成 dict
 }
 ```
 
@@ -211,12 +235,13 @@ return {
 
 my-agent-flow/backend/app/gateway/routers/chat.py
 ```python
+# 网关层的兜底：写消息表失败不能让聊天请求整体失败，所以只记日志不抛出。
 def _safe_append(thread_id: str, role: str, content: str) -> None:
     try:
         ...
         append_message(thread_id, role, content)
     except Exception:
-        logger.exception("append_message failed")
+        logger.exception("append_message failed")   # exception() 会带堆栈，便于排查是哪一步坏了
 ```
 
 归档失败只记日志：回答已经生成，不能因为落库挂了就把整轮判成失败。代价是「消息表可能缺一条」，要靠审计日志补。

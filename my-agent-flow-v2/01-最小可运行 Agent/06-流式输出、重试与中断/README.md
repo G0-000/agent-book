@@ -78,21 +78,30 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
 ```python
+# 文件：myagentflow/runtime/events.py
+# 作用：定义流式输出的两条基础件 —— 单个事件 StreamEvent，和给它编号的 EventStream。
+# SSE（Server-Sent Events）帧格式固定为四行：
+#   id: 序号 / event: 类型 / data: JSON / 空行
+# 浏览器按空行切帧，按 event 分发，按 id 续传（断线后从最后一个 id 继续）。
 from dataclasses import dataclass, field
 import json
 from typing import Any
 
 @dataclass(frozen=True)
 class StreamEvent:
-    seq: int
-    type: str
-    data: dict[str, Any] = field(default_factory=dict)
+    """一条流式事件。frozen=True 保证发出后不会被改。"""
+    seq: int                                     # 本连接内的递增序号，从 1 开始
+    type: str                                    # 事件类型：token / tool / done / cancelled / error
+    data: dict[str, Any] = field(default_factory=dict)   # 事件附带的数据
 
     def to_sse(self) -> str:
-        payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)
+        """序列化成一帧 SSE 文本。ensure_ascii=False 让中文原样输出。"""
+        payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)  # seq 也放进 data，方便客户端校验
         return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
 
 class EventStream:
+    """为一个连接分配事件序号：每 emit 一次 +1，保证客户端收到的 seq 单调递增。"""
+
     def __init__(self) -> None:
         self._seq = 0
 
@@ -109,36 +118,52 @@ class EventStream:
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 ```python
+# 文件：myagentflow/runtime/streaming.py
+# 作用：把 LangGraph 的 astream_events 翻译成 SSE 帧：token 增量、工具结束、最终答案、取消、异常。
+# 设计要点：
+#   - 异步生成器：调用方 async for 一帧一帧拿，不用先攒完。
+#   - 回调分离：on_final（持久化最终文本）/ on_terminal（写终态）/ on_error 由调用方决定做什么，
+#     本函数只保证「每种结局恰好触发一次」。
+#   - 取消只在事件边界检查（每个事件到来前查一次 should_cancel），不强行打断模型内部。
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from myagentflow.runtime.events import EventStream
 
 def _text(value: Any) -> str:
-    value = getattr(value, "content", value)
+    """把消息/分块的 content 统一转成纯文本。
+
+    content 可能是：str（普通文本）、list（多段 [{"type":"text","text":...}]）、或其他对象。
+    """
+    value = getattr(value, "content", value)      # 传进来的是 Message 就取 .content
     if isinstance(value, str):
         return value
     if isinstance(value, list):
+        # 只认带 text 字段的映射段，图片/工具段跳过
         return "".join(str(part.get("text", "")) for part in value if isinstance(part, Mapping))
     return ""
 
 async def stream_graph(
     graph, inputs: dict[str, Any], *, config=None,
-    should_cancel: Callable[[], bool] | None = None,
-    on_cancel: Callable[[], None] | None = None,
-    on_final: Callable[[str], None] | None = None,
-    on_error: Callable[[Exception], None] | None = None,
-    on_terminal: Callable[[str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,     # 返回 True 表示用户要求取消
+    on_cancel: Callable[[], None] | None = None,         # 取消时的回调（例如标记任务）
+    on_final: Callable[[str], None] | None = None,       # 拿到最终文本时的回调（例如入库）
+    on_error: Callable[[Exception], None] | None = None, # 出错时的回调
+    on_terminal: Callable[[str], None] | None = None,    # 任何终态（finished/cancelled/error）都会调一次
 ):
+    """异步生成器：逐帧 yield SSE 文本。"""
     stream = EventStream()
-    text_parts: list[str] = []
+    text_parts: list[str] = []                  # 攒 token 增量，用于拼最终答案
 
     def finish(status: str) -> None:
+        """统一写终态，保证只写一次。"""
         if on_terminal is not None:
             on_terminal(status)
 
     try:
+        # version="v2"：LangChain 的事件流协议版本，字段为 event / data
         async for raw in graph.astream_events(inputs, config=config, version="v2"):
+            # 取消检查放在每个事件前：不打断模型，但保证最多晚一个事件就停
             if should_cancel is not None and should_cancel():
                 if on_cancel is not None:
                     on_cancel()
@@ -149,22 +174,27 @@ async def stream_graph(
             event_name = raw.get("event")
             data = raw.get("data") or {}
             if event_name == "on_chat_model_stream":
+                # 模型增量 token：有文本才发，空块跳过
                 text = _text(data.get("chunk"))
                 if text:
                     text_parts.append(text)
                     yield stream.emit("token", text=text).to_sse()
             elif event_name == "on_tool_end":
+                # 一个工具调用结束：把输出作为 tool 事件发给前端展示
                 yield stream.emit("tool", text=_text(data.get("output"))).to_sse()
             elif event_name == "on_chain_end":
+                # 图结束：output.messages 是完整历史，取最后一条 ai 消息作为权威最终答案
                 output = data.get("output")
                 messages = output.get("messages") if isinstance(output, Mapping) else None
                 if messages:
                     final = next((message for message in reversed(messages)
                                   if getattr(message, "type", "") == "ai"), None)
                     if final is not None:
+                        # 用图状态的最终消息覆盖 token 拼接结果（更可靠，例如模型没有流式输出时）
                         text_parts = [_text(final)]
 
         final_text = "".join(text_parts)
+        # 流结束前再查一次取消：避免「用户已取消但仍报完成」
         if should_cancel is not None and should_cancel():
             if on_cancel is not None:
                 on_cancel()
@@ -172,10 +202,11 @@ async def stream_graph(
             yield stream.emit("cancelled").to_sse()
             return
         if on_final is not None:
-            on_final(final_text)
+            on_final(final_text)                 # 例如：把最终回答写入消息表
         finish("finished")
         yield stream.emit("done", text=final_text).to_sse()
     except Exception as exc:
+        # 任何异常（包括 on_final 抛出的）都转成 error 帧，不让连接无声断掉
         if on_error is not None:
             on_error(exc)
         finish("error")
@@ -200,6 +231,9 @@ async def stream_graph(
 
 my-agent-flow/backend/tests/runtime/test_ch01_06_events.py
 ```python
+# 文件：backend/tests/runtime/test_ch01_06_events.py
+# 验证点：SSE 帧格式与 seq；图正常结束发 done 并触发 on_final/on_terminal；
+#         事件边界取消发 cancelled 而不是 done；on_final 抛错发 error 而不是 done。
 import json
 import asyncio
 
@@ -211,17 +245,19 @@ from myagentflow.runtime.streaming import stream_graph
 def test_sse_id_matches_payload_sequence():
     event = EventStream().emit("token", text="你好")
     frame = event.to_sse()
+    # 帧头三行顺序固定：id / event / data
     assert frame.startswith("id: 1\nevent: token\ndata: ")
     payload = json.loads(frame.split("data: ", 1)[1])
-    assert payload == {"text": "你好", "seq": 1}
+    assert payload == {"text": "你好", "seq": 1}     # data 里也带 seq，与 id 一致
 
 def test_sequence_increases_for_each_event():
     stream = EventStream()
     first = stream.emit("token", text="a")
     second = stream.emit("done")
-    assert (first.seq, second.seq) == (1, 2)
+    assert (first.seq, second.seq) == (1, 2)         # 同一连接内严格递增
 
 def frames_of_type(frames):
+    """从 SSE 帧里取出第二行 event: 后面的类型名。"""
     return [frame.split("\n", 2)[1].removeprefix("event: ") for frame in frames]
 
 class EchoModel:
@@ -236,45 +272,47 @@ def test_graph_final_answer_becomes_done_and_terminal():
         graph, {"messages": [HumanMessage(content="你好")]},
         on_final=saved.append, on_terminal=terminal.append,
     )))
+    # EchoModel 不支持流式 → 没有 token 帧，只有 done
     assert frames_of_type(frames) == ["done"]
-    assert saved == ["echo: 你好"]
-    assert terminal == ["finished"]
+    assert saved == ["echo: 你好"]          # on_final 收到最终文本
+    assert terminal == ["finished"]         # 终态恰好一次
 
 async def _collect(stream):
     return [frame async for frame in stream]
 
 def test_cancel_at_event_boundary_does_not_report_done():
     class FakeGraph:
+        # 假图：只吐两个 token 事件，不调真实模型
         async def astream_events(self, *args, **kwargs):
             yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="a")}}
             yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="b")}}
 
-    checks = iter([False, True])
+    checks = iter([False, True])            # 第 1 个事件前不取消，第 2 个事件前取消
     terminal = []
     cancelled = []
     frames = asyncio.run(_collect(stream_graph(
         FakeGraph(), {}, should_cancel=lambda: next(checks),
         on_cancel=lambda: cancelled.append(True), on_terminal=terminal.append,
     )))
-    assert frames_of_type(frames) == ["token", "cancelled"]
+    assert frames_of_type(frames) == ["token", "cancelled"]   # 第 2 个 token 没发出，直接 cancelled
     assert cancelled == [True]
-    assert terminal == ["cancelled"]
+    assert terminal == ["cancelled"]       # 终态是 cancelled，不是 finished
 
 def test_final_callback_failure_emits_error_not_done():
     class EmptyGraph:
         async def astream_events(self, *args, **kwargs):
-            if False:
+            if False:                      # 让函数成为空异步生成器
                 yield {}
 
     terminal = []
 
     def fail(_text):
-        raise OSError("save failed")
+        raise OSError("save failed")       # 模拟入库失败
 
     frames = asyncio.run(_collect(stream_graph(
         EmptyGraph(), {}, on_final=fail, on_terminal=terminal.append,
     )))
-    assert frames_of_type(frames) == ["error"]
+    assert frames_of_type(frames) == ["error"]   # 没有发 done
     assert terminal == ["error"]
 ```
 

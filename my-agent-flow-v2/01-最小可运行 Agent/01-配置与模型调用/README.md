@@ -60,21 +60,26 @@ models:
 `my-agent-flow/backend/packages/harness/myagentflow/config/model_config.py`
 
 ```python
+# 文件：myagentflow/config/model_config.py
+# 作用：一个「模型条目」的数据结构。config.yaml 里 models 下的每一项都会变成一个 ModelConfig。
 from dataclasses import dataclass
 
 
 @dataclass
 class ModelConfig:
-    name: str
-    model: str
-    vendor: str = "openai"
-    base_url: str | None = None
-    api_key: str | None = None
+    """一个模型条目：叫什么、用哪个供应商、模型名是什么、怎么连。"""
+    name: str                         # 条目名，供 AppConfig.model(name) 查找
+    model: str                        # 供应商侧的模型名，例如 gpt-4o-mini
+    vendor: str = "openai"            # 供应商：openai 走真实 SDK，stub 走离线替身
+    base_url: str | None = None       # 自定义网关地址；None 表示用 SDK 默认地址
+    api_key: str | None = None        # 密钥；练习里可留空
 ```
 
 `my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
 
 ```python
+# 文件：myagentflow/config/app_config.py
+# 作用：整个应用的配置对象 AppConfig，以及「从 YAML 读成 AppConfig」的 load_app_config()。
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,19 +90,26 @@ from myagentflow.config.model_config import ModelConfig
 
 @dataclass
 class AppConfig:
+    """应用配置。本章只有两项：日志级别、模型清单。"""
     log_level: str = "info"
-    models: list[ModelConfig] = field(default_factory=list)
-    primary_model: str | None = None
+    models: list[ModelConfig] = field(default_factory=list)   # 用 field 是为了避免可变默认值共享
+    primary_model: str | None = None      # 默认用哪个条目；None 表示用 models[0]
 
     def model(self, name: str) -> ModelConfig:
+        """按条目名查找；找不到时 next() 会抛 StopIteration（本章不做友好报错）。"""
         return next(m for m in self.models if m.name == name)
 
 
 def load_app_config(path: str | Path) -> AppConfig:
+    """读取 YAML 并转成 AppConfig。
+
+    流程：读文件 -> yaml.safe_load 成 dict -> models 下每一项拆成 ModelConfig。
+    文件为空时 safe_load 返回 None，所以用 `or {}` 兜底。
+    """
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     return AppConfig(
         log_level=data.get("log_level", "info"),
-        models=[ModelConfig(**item) for item in data.get("models", [])],
+        models=[ModelConfig(**item) for item in data.get("models", [])],   # 每项的 key 必须和字段名一致
         primary_model=data.get("primary_model"),
     )
 ```
@@ -107,6 +119,9 @@ def load_app_config(path: str | Path) -> AppConfig:
 `my-agent-flow/backend/packages/harness/myagentflow/models/factory.py`
 
 ```python
+# 文件：myagentflow/models/factory.py
+# 作用：提供离线替身 StubChatModel，以及「按配置造模型对象」的工厂 create_chat_model()。
+# 上层代码只认工厂返回的对象（能 invoke、能 bind_tools），不关心背后是真是假。
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -118,30 +133,36 @@ class StubChatModel:
     """离线替身：回显最后一条消息；bind_tools 返回自身，供后续章节复用。"""
 
     def __init__(self, *, fixed_output: str | None = None):
-        self.fixed_output = fixed_output
+        self.fixed_output = fixed_output          # 给了就固定返回它，便于写确定性测试
 
     def invoke(self, messages: list[Any]) -> AIMessage:
+        """与真实模型同签名：收消息列表，返回一条 AIMessage。"""
         if self.fixed_output is not None:
             return AIMessage(content=self.fixed_output)
-        last = messages[-1] if messages else ""
-        return AIMessage(content=f"echo: {getattr(last, 'content', last)}")
+        last = messages[-1] if messages else ""   # 没有消息时回显空串
+        return AIMessage(content=f"echo: {getattr(last, 'content', last)}")   # 兼容 Message 对象和纯字符串
 
     def bind_tools(self, tools: list[Any]) -> "StubChatModel":
+        """真实模型绑定工具后会返回新对象；替身直接返回自身即可。"""
         return self
 
 
 def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
+    """工厂：按 vendor 决定造哪种模型。
+
+    选择顺序：显式传入的 name > 配置里的 primary_model > models[0]。
+    """
     selected = name or config.primary_model
     entry = config.model(selected) if selected else config.models[0]
     if entry.vendor == "stub":
-        return StubChatModel(fixed_output=None)
+        return StubChatModel(fixed_output=None)                # 离线：不花 token，不连网
     if entry.vendor == "openai":
         try:
-            from langchain_openai import ChatOpenAI
+            from langchain_openai import ChatOpenAI            # 延迟导入：没装 SDK 也能跑 stub 路径
         except ImportError as exc:
             raise RuntimeError("在线模型需要先执行 uv add langchain-openai") from exc
         return ChatOpenAI(model=entry.model, base_url=entry.base_url, api_key=entry.api_key)
-    raise RuntimeError(f"暂不支持 vendor={entry.vendor}")
+    raise RuntimeError(f"暂不支持 vendor={entry.vendor}")      # 未知供应商：明确报错而不是静默回退
 ```
 
 ## 3. 内嵌测试
@@ -160,6 +181,8 @@ def create_chat_model(*, config: AppConfig, name: str | None = None) -> Any:
 `my-agent-flow/backend/tests/test_ch01_01_config.py`
 
 ```python
+# 文件：backend/tests/test_ch01_01_config.py
+# 验证点：YAML 能读成 AppConfig；vendor=stub 时工厂返回替身且能 invoke；固定输出；未知 vendor 报错。
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -168,6 +191,7 @@ from myagentflow.models.factory import StubChatModel, create_chat_model
 
 
 def _write(tmp_path, text):
+    """把一段 YAML 写进临时目录并返回路径；每个测试用独立的 tmp_path，互不干扰。"""
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
     return path
@@ -175,24 +199,24 @@ def _write(tmp_path, text):
 
 def test_load_yaml(tmp_path):
     cfg = load_app_config(_write(tmp_path, "models:\n  - name: offline\n    model: offline\n    vendor: stub\n"))
-    assert cfg.models[0].name == "offline"
+    assert cfg.models[0].name == "offline"          # YAML 字段 → ModelConfig.name
 
 
 def test_stub_route_and_invoke(tmp_path):
     cfg = load_app_config(_write(tmp_path, "models:\n  - {name: a, model: m, vendor: stub}\n"))
     model = create_chat_model(config=cfg)
-    assert isinstance(model, StubChatModel)
-    assert isinstance(model.invoke([HumanMessage("hi")]), AIMessage)
+    assert isinstance(model, StubChatModel)          # vendor=stub → 替身
+    assert isinstance(model.invoke([HumanMessage("hi")]), AIMessage)   # 返回类型与真实模型一致
 
 
 def test_fixed_output():
-    assert StubChatModel(fixed_output="ok").invoke([]).content == "ok"
+    assert StubChatModel(fixed_output="ok").invoke([]).content == "ok"   # 固定输出优先于回显
 
 
 def test_unknown_vendor(tmp_path):
     cfg = load_app_config(_write(tmp_path, "models:\n  - {name: a, model: m, vendor: xxx}\n"))
     with pytest.raises(RuntimeError):
-        create_chat_model(config=cfg)
+        create_chat_model(config=cfg)                # 未知 vendor 必须抛错
 ```
 
 ## 4. 验收

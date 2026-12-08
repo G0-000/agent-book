@@ -53,75 +53,96 @@ uv add pytest
 
 my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
 ```python
+# 文件：myagentflow/context/budget.py
+# 作用：上下文预算的全部「数字规则」：估算 token、何时压缩、压到多少、各类内容各占多少。
+# 这些常量集中放，改策略只改这里。
 import math
 
-DEFAULT_CONTEXT = 256_000
-AUTO_COMPACT_RATIO = 0.9
-ABSOLUTE_CAP = 150_000
-POST_COMPRESS_REFILL = 1.22
-SAME_TURN_REFILL = 1.5
-SYSTEM_SHARE = 0.15
-TOOL_SCHEMA_SHARE = 0.15
-TOOL_RESULT_SHARE = 0.25
+DEFAULT_CONTEXT = 256_000        # 默认上下文窗口大小（token）
+AUTO_COMPACT_RATIO = 0.9         # 输入达到窗口的 90% 就触发自动压缩
+ABSOLUTE_CAP = 150_000           # 无论窗口多大，阈值都不超过这个数（给输出留余量）
+POST_COMPRESS_REFILL = 1.22      # 压缩后目标 = 阈值 / 1.22，即压到阈值的约 82%
+SAME_TURN_REFILL = 1.5           # 同一轮内再压缩时压得更狠：阈值 / 1.5
+SYSTEM_SHARE = 0.15              # system prompt 最多占可用预算的 15%
+TOOL_SCHEMA_SHARE = 0.15         # 工具 schema 最多占 15%
+TOOL_RESULT_SHARE = 0.25         # 工具结果最多占 25%；剩下的全给历史
 
 def estimate_tokens(text: str) -> int:
-    """粗估中英文本：CJK 字符按 1，其他字符按约 3 字符 1 token。"""
-    units = sum(1.0 if 0x3400 <= ord(ch) <= 0x9FFF else 1 / 3 for ch in text)
+    """粗估中英文本：CJK 字符按 1，其他字符按约 3 字符 1 token。
+
+    只是估算，用于「要不要压缩」这种阈值判断；真实用量以供应商返回的 usage 为准。
+    """
+    units = sum(1.0 if 0x3400 <= ord(ch) <= 0x9FFF else 1 / 3 for ch in text)  # 0x3400–0x9FFF 是 CJK 统一表意文字区
     return math.ceil(units)
 
 def compact_threshold(context_length: int = DEFAULT_CONTEXT) -> int:
+    """压缩阈值 = 窗口 × 0.9，但不超过绝对上限。"""
     return min(int(context_length * AUTO_COMPACT_RATIO), ABSOLUTE_CAP)
 
 def should_compact(input_tokens: int, context_length: int = DEFAULT_CONTEXT) -> bool:
+    """输入 token 是否已经达到压缩线。"""
     return input_tokens >= compact_threshold(context_length)
 
 def refill_target(threshold: int, same_turn: bool = False) -> int:
+    """压缩后的目标大小：压得比阈值低一些，避免压完立刻又触发。"""
     ratio = SAME_TURN_REFILL if same_turn else POST_COMPRESS_REFILL
     return int(threshold / ratio)
 
 def layered_quotas(context_length: int = DEFAULT_CONTEXT, *, system_tokens: int = 0,
                    tool_tokens: int = 0, tool_result_tokens: int = 0) -> dict[str, int]:
-    usable = compact_threshold(context_length)
-    system = min(max(0, system_tokens), int(usable * SYSTEM_SHARE))
-    tools = min(max(0, tool_tokens), int(usable * TOOL_SCHEMA_SHARE))
-    results = min(max(0, tool_result_tokens), int(usable * TOOL_RESULT_SHARE))
+    """把可用预算切成四份：system / 工具 schema / 工具结果 / 历史。
+
+    前三项按实际需要给，但各自有上限；剩下的全给历史（可以为 0）。
+    """
+    usable = compact_threshold(context_length)                     # 可用总量就是压缩阈值
+    system = min(max(0, system_tokens), int(usable * SYSTEM_SHARE))          # 不超 15%
+    tools = min(max(0, tool_tokens), int(usable * TOOL_SCHEMA_SHARE))        # 不超 15%
+    results = min(max(0, tool_result_tokens), int(usable * TOOL_RESULT_SHARE))  # 不超 25%
     return {"system": system, "tools": tools, "tool_results": results,
-            "history": max(0, usable - system - tools - results)}
+            "history": max(0, usable - system - tools - results)}            # 历史拿剩余
 ```
 
 先用同一个估算口径计数，再截断。字符预算小到放不下标记时，函数仍保证不超过 token 上限。
 
 my-agent-flow/backend/packages/harness/myagentflow/context/tool_tokens.py
 ```python
+# 文件：myagentflow/context/tool_tokens.py
+# 作用：单独给「工具输出」一个计数入口。现在直接复用 estimate_tokens，
+# 以后若要对 JSON/代码用不同估算，只改这里。
 from myagentflow.context.budget import estimate_tokens
 
 def count_tool_tokens(text: str) -> int:
+    """工具输出的 token 数（当前与普通文本同口径）。"""
     return estimate_tokens(text)
 ```
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py
 ```python
+# 文件：myagentflow/tools/tool_output_truncation.py
+# 作用：把超长的工具输出截成「开头 + 省略标记 + 结尾」，并保证截后不超 token 预算。
+# 策略：保留头尾（开头通常有结论、结尾通常有错误信息），从中间删。
 from myagentflow.context.tool_tokens import count_tool_tokens
 
 def truncate_text_to_token_budget(text: str, max_tokens: int) -> str:
+    """截断到不超过 max_tokens；预算 ≤ 0 或原文为空时返回空串。"""
     raw = str(text or "")
     if not raw or max_tokens <= 0:
         return ""
     if count_tool_tokens(raw) <= max_tokens:
-        return raw
+        return raw                                  # 没超就不动
 
     marker = "… [middle omitted] …"
     # 逐步缩短头尾；每次都用正式估算器检查结果，不依赖字符比例猜测。
-    keep = len(raw)
+    keep = len(raw)                                 # 先假设能保留全部字符
     while keep >= 0:
-        head_len = (keep + 1) // 2
-        tail_len = keep // 2
+        head_len = (keep + 1) // 2                  # 头占一半（奇数时多 1 个）
+        tail_len = keep // 2                        # 尾占另一半
         head = raw[:head_len]
         tail = raw[len(raw) - tail_len:] if tail_len else ""
         candidate = f"{head}{marker}{tail}"
         if count_tool_tokens(candidate) <= max_tokens:
-            return candidate
-        keep -= max(1, keep // 20)
+            return candidate                        # 头尾 + 标记一起放进预算了 → 返回
+        keep -= max(1, keep // 20)                  # 放不下就每次少留 5%（至少 1 个字符）
     # 极小预算可能连标记都放不下，返回可容纳的原文前缀。
     prefix = ""
     for char in raw:
@@ -149,6 +170,9 @@ def formatted_truncate_tool_output(text: str, max_tokens: int) -> str:
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py
 ```python
+# 文件：myagentflow/tools/large_result_store.py
+# 作用：超大的工具输出不直接进上下文，而是落盘保存，只把「路径 + 预览」的信封给模型。
+# 信封格式以 <persisted-output> 开头，便于识别「这是落盘摘要，不是原文」。
 import hashlib
 import os
 from pathlib import Path
@@ -159,17 +183,20 @@ from myagentflow.tools.tool_output_truncation import (
     truncate_text_to_token_budget,
 )
 
-THRESHOLD_CHARS = 10_000
-SUMMARY_MAX_TOKENS = 200
+THRESHOLD_CHARS = 10_000          # 超过 1 万字符才落盘
+SUMMARY_MAX_TOKENS = 200          # 落盘失败时的兜底摘要最多 200 token
 
 def is_persisted_output_content(content: str) -> bool:
+    """判断一段内容是否已经是落盘信封（避免对信封再落盘）。"""
     return content.lstrip().startswith("<persisted-output>")
 
 def _store_dir() -> Path:
+    """落盘目录：$MYAF_DATA_DIR/tool-results，环境变量未设置时用当前目录下 .myagentflow。"""
     root = Path(os.getenv("MYAF_DATA_DIR", ".myagentflow"))
     return root / "tool-results"
 
 def _format_persisted_output_envelope(filepath: Path, content: str) -> str:
+    """生成给模型看的信封：路径、字符数、约 40 token 的预览。"""
     preview = truncate_text_to_token_budget(content, 40)
     return ("<persisted-output>\n"
             f"path: {filepath}\nchars: {len(content)}\n"
@@ -178,17 +205,20 @@ def _format_persisted_output_envelope(filepath: Path, content: str) -> str:
 
 def maybe_persist(content: str, tool_name: str, tool_call_id: str,
                   *, max_tokens: int = SUMMARY_MAX_TOKENS) -> str:
+    """不够大或已是信封 → 原样返回；够大 → 落盘并返回信封；落盘失败 → 返回截断摘要。"""
     if len(content) <= THRESHOLD_CHARS or is_persisted_output_content(content):
         return content
+    # 文件名 = 工具名_调用id_内容哈希前 12 位：同一结果重复调用会命中同一文件
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
-    safe_tool = "".join(c if c.isalnum() or c in "-_." else "_" for c in tool_name)
+    safe_tool = "".join(c if c.isalnum() or c in "-_." else "_" for c in tool_name)   # 工具名里的非法字符换成 _
     path = _store_dir() / f"{safe_tool}_{tool_call_id}_{digest}.txt"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
+        if not path.exists():                       # 已存在就不重写（幂等）
             path.write_text(content, encoding="utf-8")
         return _format_persisted_output_envelope(path, content)
     except OSError:
+        # 磁盘不可写等情况：退化为截断摘要，绝不因为落盘失败让工具调用失败
         summary = truncate_text_to_token_budget(content, max_tokens)
         return summary or f"[persist failed; {count_tool_tokens(content)} tokens omitted]"
 ```
@@ -205,16 +235,19 @@ def maybe_persist(content: str, tool_name: str, tool_call_id: str,
 
 my-agent-flow/backend/tests/context/test_ch02_01_budget.py
 ```python
+# 文件：backend/tests/context/test_ch02_01_budget.py
+# 验证点：阈值/配额的数字规则；截断保留头尾且不超预算；大输出只落盘一次并能从信封路径读回原文。
 from myagentflow.context.budget import compact_threshold, layered_quotas, refill_target, should_compact
 from myagentflow.context.tool_tokens import count_tool_tokens
 from myagentflow.tools.large_result_store import maybe_persist
 from myagentflow.tools.tool_output_truncation import truncate_text_to_token_budget
 
 def test_context_threshold_and_quotas():
-    assert compact_threshold(256_000) == 150_000
-    assert compact_threshold(100_000) == 90_000
-    assert should_compact(90_000, 100_000)
-    assert refill_target(150_000) < 150_000
+    assert compact_threshold(256_000) == 150_000       # 256k×0.9=230k，但被绝对上限 150k 截住
+    assert compact_threshold(100_000) == 90_000        # 100k×0.9=90k，未到上限
+    assert should_compact(90_000, 100_000)             # 刚到阈值就算需要压缩
+    assert refill_target(150_000) < 150_000            # 压缩目标必须低于阈值
+    # 可用 18k：system 2k（<15%）、tools 3k→2.7k（被 15% 截住）、results 10k→4.5k（被 25% 截住）、历史 8.8k
     quotas = layered_quotas(20_000, system_tokens=2_000, tool_tokens=3_000,
                             tool_result_tokens=10_000)
     assert quotas == {"system": 2_000, "tools": 2_700,
@@ -223,9 +256,9 @@ def test_context_threshold_and_quotas():
 def test_truncation_keeps_head_tail_within_budget():
     text = "HEAD " + ("x" * 4_000) + " TAIL"
     result = truncate_text_to_token_budget(text, 200)
-    assert result.startswith("HEAD ") and result.endswith(" TAIL")
-    assert "middle omitted" in result
-    assert count_tool_tokens(result) <= 200
+    assert result.startswith("HEAD ") and result.endswith(" TAIL")   # 头尾都在
+    assert "middle omitted" in result                                # 中间被替换成标记
+    assert count_tool_tokens(result) <= 200                          # 且没超预算
 
 def test_formatted_output_stays_within_token_budget():
     from myagentflow.tools.tool_output_truncation import formatted_truncate_tool_output
@@ -236,12 +269,13 @@ def test_formatted_output_stays_within_token_budget():
     assert count_tool_tokens(result) <= 200
 
 def test_large_output_is_saved_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))
-    text = "tool-result-" * 2_000
+    monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))   # 把落盘目录指到临时目录
+    text = "tool-result-" * 2_000                         # 约 24k 字符，超过 1 万阈值
     first = maybe_persist(text, "search", "call-1")
-    second = maybe_persist(text, "search", "call-1")
-    assert first == second and first.startswith("<persisted-output>")
+    second = maybe_persist(text, "search", "call-1")      # 同样内容再调一次
+    assert first == second and first.startswith("<persisted-output>")   # 两次信封一致（幂等）
     path_line = next(line for line in first.splitlines() if line.startswith("path: "))
+    # 从信封里拿到路径，读出来应与原文完全一致
     assert open(path_line.removeprefix("path: "), encoding="utf-8").read() == text
 ```
 
