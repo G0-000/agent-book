@@ -16,7 +16,7 @@
 1. **无工具也能跑**：不传 `tools` 时不建 `tools` 节点，图只有一段。
 2. **有记忆**：传 `checkpointer` 时同 `thread_id` 的第二轮能看到第一轮消息。
 3. **有 system**：传 `system_prompt` 时每轮临时插在最前面。
-4. **上下文策略**：本章不提前接入；02.1 再把预算管理器接到模型节点前。
+4. **上下文策略**：基础图不自行裁剪；第02.2–02.3篇把 `prepare_context()` 和有限续写包成模型适配器后传入本图。
 
 `/api/chat` 用的就是这个图：`build_graph(model, get_checkpointer(), tools=..., ...)`。
 
@@ -28,7 +28,7 @@
 | 状态是消息列表 | `MessagesState` 的 `messages` 通道 | 节点返回 `{"messages": [reply]}` |
 | 历史由 checkpointer 管 | 不传则无状态单轮 | `test_single_turn` 的消息只有 2 条 |
 | system 不落历史 | 拼在局部变量 `messages`，不回写状态 | 第二轮 messages 里没有 system 累积 |
-| 先建立最小闭环 | 本章先不做预算裁剪 | 上下文策略在 02.1 实现后再接入 |
+| 先建立最小闭环 | 本章先建立图与工厂模型接线 | 第02.3篇用适配器接入预算与续写 |
 
 **最小验收**：单轮调用返回新 `AIMessage`；同 thread 第二轮模型输入有 3 条（首轮 user、首轮 assistant、第二轮 user），图状态返回 4 条（再加第二轮 assistant）。随后用工厂创建的离线模型接入 Prompt 和图，验证完整调用链。
 
@@ -196,7 +196,7 @@ return graph.compile(checkpointer=checkpointer)
 
 ### 3.3 上游对照
 
-EvoFlow 的图在 `call_model` 前后还有：预算裁剪、工具路由、审批、记忆检索、事件发射。本章只保留「裁剪 + system + 调用」，其余按章节逐步加节点或中间件。
+EvoFlow 的图在 `call_model` 前后还有预算裁剪、工具路由、审批、记忆检索和事件发射。01.4只做「system + 模型调用」；01.5加入工具路由，01.6把图事件转成SSE，第02篇再加入上下文适配器。
 
 ## 4. 测试
 

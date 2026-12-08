@@ -2,7 +2,7 @@
 
 [章节目录](../README.md#章节) · [agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md)
 
-**知识点**　流式传输把一轮响应拆成有边界的事件。本章先在01.1练习项目中实现可排序的SSE事件与测试；服务端图事件转换、取消和终态仍按后续小节理解，不把未提供的整套网关代码当作本章已实现。
+**知识点**　流式传输把一轮响应拆成有边界的事件。本章在01.4图上实现事件转换、事件边界取消检查、最终回调和终态回调；真实HTTP路由与客户端断线重连仍由后续章节负责。
 
 **动手观察**　跑流式用例并画出 delta、done 及错误；想一想客户端从同一游标重连时应该在哪一层跳过已显示事件。
 
@@ -11,7 +11,7 @@
 
 ### 功能
 
-目标体验是一轮聊天「先出字、可中断、有终态」。本章空目录练习目前只实现事件对象和 SSE 序列化；下列其他行为是接入设计，尚未由本章代码实现：
+目标体验是一轮聊天「先出字、可中断、有终态」。本章练习实现图事件到SSE的转换、取消和收尾回调；HTTP路由、数据库 run registry 和客户端重连仍需后续集成：
 
 1. **流式**：`graph.astream_events(version="v2")` → `on_chat_model_stream` 转 `token` 事件，`on_tool_end` 转 `tool` 事件。
 2. **收敛**：成功发 `done`，异常发 `error`，取消发 `cancelled`；每个事件带递增 `seq`。
@@ -24,13 +24,13 @@
 | 知识点 | 在本功能里体现为 | 可观察证据 |
 |---|---|---|
 | 流要可排序 | 每帧 `id: seq` + JSON 里的 `seq` | 前端可按 seq 去重 |
-| 事件类型固定 | token/tool/done/error/cancelled | 网关按流阶段调用 `EventStream.emit` |
-| 取消是信号不是强杀 | `cancel()` 只 set 标志，收尾由执行方做 | 集成设计；本节不含可运行实现 |
-| 取消检查在事件边界 | 每处理一个 raw 事件前查一次 | 集成设计；本节不含可运行实现 |
-| 取消过的 run 不许报成功 | `finish(status="finished")` 应自动改 `cancelled` | 设计要求，练习未实现 |
-| 客户端断开也要终态 | 生成器 `finally` 里 `finish(cancelled)` | `chat.py` 的 `gen()` |
+| 事件类型固定 | token/tool/done/error/cancelled | `stream_graph` 按图事件调用 `EventStream.emit` |
+| 取消是信号不是强杀 | 回调只标记取消，生成器在下一事件边界收尾 | 取消集成用例 |
+| 取消检查在事件边界 | 每处理一个 raw 事件前查一次 | 取消集成用例 |
+| 取消过的 run 不许报成功 | 终态回调收到 `cancelled`，不发 `done` | 取消集成用例 |
+| 落库失败不报成功 | `on_final` 失败时发 `error` 并落 `error` 终态 | final callback 失败用例 |
 
-**本章验收**：事件序号递增，SSE 的 `id` 与 JSON `seq` 一致。假模型流、取消和 run 终态不在当前练习中实现或验收。
+**本章验收**：图产出的最终回答可转为 `done` SSE；取消和最终回调失败分别转 `cancelled`、`error`，且不会错误发成功事件。run registry 的数据库持久化仍不在当前练习中。
 
 ## 2. 最小调用链
 
@@ -85,26 +85,90 @@ class EventStream:
 
 ### 2.2 取消的两段式
 
+在同一项目新增完整 `streaming.py`。生成器每处理一个图事件前检查 `should_cancel`；取消回调负责标记 run，生成器发 `cancelled` 并返回，不强杀模型或工具线程。
+
 my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
 ```python
-if should_cancel is not None and should_cancel():
-    if on_cancel is not None:
-        on_cancel()
-    yield stream.emit("cancelled").to_sse()
-    return
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from myagentflow.runtime.events import EventStream
+
+
+def _text(value: Any) -> str:
+    value = getattr(value, "content", value)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(str(part.get("text", "")) for part in value if isinstance(part, Mapping))
+    return ""
+
+
+async def stream_graph(
+    graph, inputs: dict[str, Any], *, config=None,
+    should_cancel: Callable[[], bool] | None = None,
+    on_cancel: Callable[[], None] | None = None,
+    on_final: Callable[[str], None] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
+    on_terminal: Callable[[str], None] | None = None,
+):
+    stream = EventStream()
+    text_parts: list[str] = []
+
+    def finish(status: str) -> None:
+        if on_terminal is not None:
+            on_terminal(status)
+
+    try:
+        async for raw in graph.astream_events(inputs, config=config, version="v2"):
+            if should_cancel is not None and should_cancel():
+                if on_cancel is not None:
+                    on_cancel()
+                finish("cancelled")
+                yield stream.emit("cancelled").to_sse()
+                return
+
+            event_name = raw.get("event")
+            data = raw.get("data") or {}
+            if event_name == "on_chat_model_stream":
+                text = _text(data.get("chunk"))
+                if text:
+                    text_parts.append(text)
+                    yield stream.emit("token", text=text).to_sse()
+            elif event_name == "on_tool_end":
+                yield stream.emit("tool", text=_text(data.get("output"))).to_sse()
+            elif event_name == "on_chain_end":
+                output = data.get("output")
+                messages = output.get("messages") if isinstance(output, Mapping) else None
+                if messages:
+                    final = next((message for message in reversed(messages)
+                                  if getattr(message, "type", "") == "ai"), None)
+                    if final is not None:
+                        text_parts = [_text(final)]
+
+        final_text = "".join(text_parts)
+        if should_cancel is not None and should_cancel():
+            if on_cancel is not None:
+                on_cancel()
+            finish("cancelled")
+            yield stream.emit("cancelled").to_sse()
+            return
+        if on_final is not None:
+            on_final(final_text)
+        finish("finished")
+        yield stream.emit("done", text=final_text).to_sse()
+    except Exception as exc:
+        if on_error is not None:
+            on_error(exc)
+        finish("error")
+        yield stream.emit("error", message=f"{type(exc).__name__}: {exc}").to_sse()
 ```
 
-这段是接入既有 `stream_graph` 时的关键判断，不是本节独立练习中的完整模块。第一段是「发信号」（路由层 `/chat/cancel`）；第二段是「执行方看到信号后收尾」。没有强杀线程，避免把 SQLite 连接直接掐断。
+`on_terminal` 是持久化层的接点；本练习用列表验证状态值。真实 HTTP `/chat/cancel` 路由只需设置取消标志，再由流生成器在下一个事件边界收尾。
 
 ### 2.3 终态保护
 
-my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-```python
-if rec.cancelled.is_set() and status == "finished":
-    status = "cancelled"
-```
-
-这是 `RunRegistry.finish` 应执行的状态保护，需与取消登记和流生成器一起集成；本节的独立练习只验证事件对象，不声称实现了该注册表。取消和正常结束可能同时发生；只要取消标记在，最终状态必须是 `cancelled`，不能因为生成器跑完了就报成功。
+路由层应保证同一个 run 的取消标志在 `on_terminal("finished")` 前仍可读；若取消和正常结束同时发生，事件边界上的取消检查优先发 `cancelled`，不可再发 `done`。数据库 run registry 和状态冲突锁属于后续服务层。
 
 ## 3. 验证事件顺序与SSE格式
 
@@ -113,8 +177,12 @@ if rec.cancelled.is_set() and status == "finished":
 my-agent-flow/backend/tests/runtime/test_ch01_06_events.py
 ```python
 import json
+import asyncio
 
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.runtime.events import EventStream
+from myagentflow.runtime.streaming import stream_graph
 
 
 def test_sse_id_matches_payload_sequence():
@@ -130,6 +198,68 @@ def test_sequence_increases_for_each_event():
     first = stream.emit("token", text="a")
     second = stream.emit("done")
     assert (first.seq, second.seq) == (1, 2)
+
+
+def frames_of_type(frames):
+    return [frame.split("\n", 2)[1].removeprefix("event: ") for frame in frames]
+
+
+class EchoModel:
+    def invoke(self, messages):
+        return AIMessage(content="echo: " + messages[-1].content)
+
+
+def test_graph_final_answer_becomes_done_and_terminal():
+    graph = build_graph(EchoModel())
+    terminal = []
+    saved = []
+    frames = asyncio.run(_collect(stream_graph(
+        graph, {"messages": [HumanMessage(content="你好")]},
+        on_final=saved.append, on_terminal=terminal.append,
+    )))
+    assert frames_of_type(frames) == ["done"]
+    assert saved == ["echo: 你好"]
+    assert terminal == ["finished"]
+
+
+async def _collect(stream):
+    return [frame async for frame in stream]
+
+
+def test_cancel_at_event_boundary_does_not_report_done():
+    class FakeGraph:
+        async def astream_events(self, *args, **kwargs):
+            yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="a")}}
+            yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="b")}}
+
+    checks = iter([False, True])
+    terminal = []
+    cancelled = []
+    frames = asyncio.run(_collect(stream_graph(
+        FakeGraph(), {}, should_cancel=lambda: next(checks),
+        on_cancel=lambda: cancelled.append(True), on_terminal=terminal.append,
+    )))
+    assert frames_of_type(frames) == ["token", "cancelled"]
+    assert cancelled == [True]
+    assert terminal == ["cancelled"]
+
+
+def test_final_callback_failure_emits_error_not_done():
+    class EmptyGraph:
+        async def astream_events(self, *args, **kwargs):
+            if False:
+                yield {}
+
+    terminal = []
+
+    def fail(_text):
+        raise OSError("save failed")
+
+    frames = asyncio.run(_collect(stream_graph(
+        EmptyGraph(), {}, on_final=fail, on_terminal=terminal.append,
+    )))
+    assert frames_of_type(frames) == ["error"]
+    assert terminal == ["error"]
 ```
 
 在练习根目录运行：
@@ -139,7 +269,7 @@ mkdir -p backend/packages/harness/myagentflow/runtime backend/tests/runtime
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
 ```
 
-预期 `2 passed`。这两个断言验证本章提供的可运行核心；网关落库、断线重连和取消流程要在具备对应运行服务后再集成测试，本练习没有实现它们。
+预期 `5 passed`。除事件序号外，测试还从01.4真实图读取最终回答并检查 `done` 与 `finished`；另验证事件边界取消只产生 `cancelled`，以及最终保存回调失败只产生 `error`。
 
 ### 3.1 为什么在流层做取消检查
 
@@ -147,25 +277,15 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch0
 
 ### 3.2 `on_final` 失败不等于回答成功
 
-my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
-```python
-try:
-    on_final(final_text)
-except Exception as exc:
-    on_error(str(exc))
-    yield stream.emit("error", message=f"final callback failed: {exc}").to_sse()
-    return
-```
-
-落库失败时不能发 `done`：用户会以为回答已保存，实际没有。宁可报错，也不静默成功。
+`stream_graph()` 将 `on_final(final_text)` 放在 `done` 之前；回调抛错会进入统一错误分支，发 `error` 并记录 `error` 终态。测试用故意失败的保存回调确认不会误报成功。
 
 ### 3.3 上游对照
 
-当前练习只做事件对象与 SSE 序列化。断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、模型流、取消和心跳均未实现。
+当前练习已覆盖图事件到最终 SSE、事件边界取消和终态回调。断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、心跳与真实 HTTP 路由仍未实现。
 
 ## 4. 本章实现边界
 
-本章从空目录验证事件对象及序号，不运行仓库内端到端测试。取消检查、落库收尾和HTTP路由属于上方调用链设计说明；它们需要前文的图、持久化和Gateway实现，当前练习未提供这些完整文件。
+本章从空目录复用01.4图并验证事件对象、成功收尾、事件边界取消和保存失败；不运行仓库内端到端测试。HTTP路由、数据库 run registry 与跨请求取消标志仍由服务层补齐。
 
 ## 5. 完整化
 
@@ -176,7 +296,7 @@ except Exception as exc:
 5. **取消即时性**：现在下一个事件才生效；工具执行中要能中断，需要工具层配合（03.4）。
 6. **错误分级**：`error` 事件只有 message，前端无法区分「模型失败」「落库失败」「工具失败」。
 
-每项都要有独立测试；当前只完成事件格式与序号测试。
+每项都要有独立测试；当前正文测试覆盖事件格式、图成功收尾、取消边界和回调失败，不覆盖 HTTP 与持久化服务。
 
 ## 6. 边界与验收
 
@@ -189,7 +309,7 @@ except Exception as exc:
 
 ### 验收
 
-按第3节命令运行，预期 `2 passed`。本结果只覆盖事件格式与序号，不表示取消、落库或真实模型流已通过集成测试。
+按第3节命令运行，预期 `5 passed`。其中图成功收尾使用01.4正文中的离线模型；取消由可控异步事件源模拟。真实模型供应商、HTTP路由和数据库仍未集成。
 
 ### 下一章依赖
 

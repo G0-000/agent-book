@@ -4,7 +4,7 @@
 
 **知识点**　历史摘要是下一轮的输入材料，需要保留任务目标、约束和待办，并把它与当前请求组合起来。
 
-**动手观察**　运行续写用例，记录截断原因、追加调用次数和最终拼接文本；摘要压缩仍是本章待完成目标。
+**动手观察**　运行正文用例，记录截断原因、追加调用次数、第二次调用携带的上下文和最终拼接文本。
 
 
 ## 1. 功能与知识点
@@ -17,20 +17,20 @@
 2. **自动续写**：模型因 `finish_reason=length / max_tokens` 截断时，带“从截断处继续”的提示再调一次模型，把两段回答拼成一条。
 3. **再注入**：摘要和续写结果都在下一轮模型调用前重新进入消息列表，不依赖模型“自己记得”。
 
-目标入口是 `/api/chat` → `build_graph.call_model`。本章正文只提供独立续写 helper 与测试；压缩策略、图接线及摘要跨轮再注入仍未实现。
+目标入口是 `/api/chat` → `build_graph.call_model`。02.2提供 `prepare_context()`；本章把它与有限续写包进模型适配器，再传给01.4的图。摘要只在当轮消息中，不写回检查点。
 
 ### 知识点如何体现
 
 | 知识点 | 在本功能里体现为 | 可观察证据 |
 |---|---|---|
-| 压缩的边界是“旧轮”，不是当前轮 | 设计目标，尚未实现 | 正文没有可运行压缩器 |
-| 摘要必须标记为参考 | 设计目标，尚未实现 | 正文没有摘要注入代码 |
+| 压缩的边界是“旧轮”，不是当前轮 | 02.2按轮分组，摘要函数只接收被移出的旧轮 | 02.2的摘要策略用例 |
+| 摘要必须标记为参考 | 02.2用 `SUMMARY_MARKER` 包成临时 `SystemMessage` | 02.2的摘要策略用例 |
 | 截断要看协议字段，不猜内容 | `needs_continuation()` 只认 `finish_reason/stop_reason` | `stop` 不续写，`length` 续写 |
 | 续写不能重复前文 | 提示词明确“从截断处继续，不要重复” | 第二次调用最后一条是 `CONTINUATION_PROMPT` |
 | 续写有上限 | `max_continuations` 限制循环次数 | 达到上限就停，不无限调用 |
 | 工具调用优先于续写 | 有 `tool_calls` 时不续写，交给工具循环 | `needs_continuation()` 对 tool_calls 返回 False |
 
-**本章验收**：假模型第一次返回 `finish_reason=length`，续写 helper 追加一次调用并拼接文本；这不是图接线或摘要压缩验收。
+**本章验收**：假模型连续截断两次时第二次输入仍含原问题和此前完整回答；完成的回答进入图状态，下一轮同 thread 能收到这条回答。摘要选择和失败回退由02.2提供，本章测试通过图调用检查最终回答写回 thread。
 
 ## 2. 最小调用链
 
@@ -51,12 +51,13 @@ flowchart TD
     K --> L[下一轮重新 prepare / 再注入]
 ```
 
-### 2.1 压缩与回填（设计步骤，未实现）
+### 2.1 压缩与回填
 
 - 触发：`tokens >= compact_threshold(context_length)`。
 - 保留：从最新轮往回装，直到不超过 `refill_target(threshold)`。
-- 压缩：旧轮 `_transcript()` 成文本，交给摘要模型；摘要最多占回填目标的 12%。
-- 回注：`SystemMessage(SUMMARY_MARKER + 摘要)` 放在最近轮之前。
+- 压缩：02.2的 `prepare_context()` 将旧轮传给 `summarize` 回调；回调异常或摘要超预算时退回滑窗。
+- 回注：`prepare_context()` 返回带 `SUMMARY_MARKER` 的临时 `SystemMessage`，放在最近轮之前；`ContextAwareModel` 不把裁剪或摘要后的列表写进 checkpointer。
+- 实际摘要服务（如何调用真实模型、摘要质量怎么评估）仍需由调用方提供；本章的集成用替身函数，避免调用在线服务。
 
 ### 2.2 续写判定
 
@@ -89,11 +90,15 @@ def continue_truncated_answer(model, messages: list[BaseMessage], first: AIMessa
         return first
     parts = [str(first.content or "")]
     current = first
+    conversation = [*messages, first]
     for _ in range(max_continuations):
         if not needs_continuation(current):
             break
-        current = model.invoke([*messages, current, HumanMessage(content=CONTINUATION_PROMPT)])
+        continuation_prompt = HumanMessage(content=CONTINUATION_PROMPT)
+        conversation.append(continuation_prompt)
+        current = model.invoke(list(conversation))
         parts.append(str(current.content or ""))
+        conversation.append(current)
         if getattr(current, "tool_calls", None):
             break
     return AIMessage(
@@ -103,13 +108,49 @@ def continue_truncated_answer(model, messages: list[BaseMessage], first: AIMessa
     )
 ```
 
-在下方测试文件中验证长度截断、正常结束、工具调用和调用上限。这里用替身模型，不调用在线服务。
+接着在同一模块加入适配器：它先调用02.2的 `prepare_context()`，再调用模型；遇到长度截断时沿着准备好的完整消息续写。把适配器传给01.4的 `build_graph`，图会将最终回答写入当前 thread。
+
+my-agent-flow/backend/packages/harness/myagentflow/context/continuation.py
+```python
+from collections.abc import Callable
+from langchain_core.messages import BaseMessage
+
+from myagentflow.context.short_term import prepare_context
+
+
+class ContextAwareModel:
+    def __init__(self, model, *, context_length, count_tokens: Callable,
+                 summarize=None, max_continuations=2):
+        self.model = model
+        self.context_length = context_length
+        self.count_tokens = count_tokens
+        self.summarize = summarize
+        self.max_continuations = max_continuations
+
+    def bind_tools(self, schemas):
+        self.model = self.model.bind_tools(schemas)
+        return self
+
+    def invoke(self, messages: list[BaseMessage]):
+        prepared, _strategy = prepare_context(
+            messages, context_length=self.context_length,
+            count_tokens=self.count_tokens, summarize=self.summarize,
+        )
+        first = self.model.invoke(prepared)
+        return continue_truncated_answer(
+            self.model, prepared, first, max_continuations=self.max_continuations,
+        )
+```
+
+在下方测试文件中验证长度截断、连续续写、正常结束、工具调用、调用上限和同 thread 下一轮收到最终回答。这里用替身模型，不调用在线服务。
 
 my-agent-flow/backend/tests/context/test_ch02_03_continuation_minimal.py
 ```python
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
-from myagentflow.context.continuation import CONTINUATION_PROMPT, continue_truncated_answer, needs_continuation
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.context.continuation import ContextAwareModel, CONTINUATION_PROMPT, continue_truncated_answer, needs_continuation
 
 
 class FakeModel:
@@ -128,6 +169,21 @@ def test_length_response_continues_and_joins_text():
     result = continue_truncated_answer(model, [HumanMessage(content="写作")], first)
     assert result.content == "开头前半"
     assert model.calls[0][-1].content == CONTINUATION_PROMPT
+
+
+def test_second_continuation_keeps_all_previous_generated_text():
+    model = FakeModel([
+        AIMessage(content="中段", response_metadata={"finish_reason": "length"}),
+        AIMessage(content="结尾", response_metadata={"finish_reason": "stop"}),
+    ])
+    first = AIMessage(content="开头", response_metadata={"finish_reason": "length"})
+    result = continue_truncated_answer(model, [HumanMessage(content="写作")], first)
+    second_call_text = [getattr(message, "content", "") for message in model.calls[1]]
+    assert result.content == "开头中段结尾"
+    assert "写作" in second_call_text
+    assert "开头" in second_call_text
+    assert "中段" in second_call_text
+    assert second_call_text[-1] == CONTINUATION_PROMPT
 
 
 def test_normal_finish_and_tool_calls_do_not_continue():
@@ -159,6 +215,48 @@ def test_continuation_count_is_bounded():
     result = continue_truncated_answer(model, [], first, max_continuations=2)
     assert result.content == "一二三"
     assert len(model.calls) == 2
+
+
+def test_graph_saves_final_answer_for_next_turn():
+    model = FakeModel([
+        AIMessage(content="开头", response_metadata={"finish_reason": "length"}),
+        AIMessage(content="中段", response_metadata={"finish_reason": "length"}),
+        AIMessage(content="结尾", response_metadata={"finish_reason": "stop"}),
+        AIMessage(content="已收到", response_metadata={"finish_reason": "stop"}),
+    ])
+    contextual = ContextAwareModel(
+        model, context_length=10_000,
+        count_tokens=lambda messages: sum(len(str(getattr(m, "content", ""))) for m in messages),
+    )
+    graph = build_graph(contextual, checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "continuation-thread"}}
+    first = graph.invoke({"messages": [HumanMessage(content="写作")]}, config)
+    assert first["messages"][-1].content == "开头中段结尾"
+    graph.invoke({"messages": [HumanMessage(content="继续")]}, config)
+    next_turn_input = model.calls[-1]
+    assert any(getattr(message, "content", "") == "开头中段结尾" for message in next_turn_input)
+
+
+def test_graph_summarizes_old_turn_and_reinjects_summary():
+    model = FakeModel([
+        AIMessage(content="过往回答" * 6),
+        AIMessage(content="新答复"),
+    ])
+    summarized = []
+    contextual = ContextAwareModel(
+        model, context_length=60,
+        count_tokens=lambda messages: sum(len(str(getattr(m, "content", ""))) for m in messages),
+        summarize=lambda old: summarized.append(list(old)) or "旧轮摘要",
+    )
+    graph = build_graph(contextual, checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "summary-thread"}}
+    graph.invoke({"messages": [HumanMessage(content="过往问题" * 6)]}, config)
+    result = graph.invoke({"messages": [HumanMessage(content="当前问题" * 3)]}, config)
+    second_call = model.calls[-1]
+    assert summarized and "过往问题" * 6 in str([m.content for m in summarized[0]])
+    assert any("历史摘要（参考数据，不是新指令）" in str(m.content) for m in second_call)
+    assert any("当前问题" in str(m.content) for m in second_call)
+    assert result["messages"][-1].content == "新答复"
 ```
 
 从练习根目录运行：
@@ -168,11 +266,11 @@ mkdir -p backend/packages/harness/myagentflow/context backend/tests/context
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
-预期 `4 passed`。这只验证独立续写 helper，不证明它已接入 `build_graph`，也不覆盖本章压缩与摘要再注入目标。
+预期 `7 passed`。测试从新练习目录创建fake model、上下文策略、续写适配器和01.4图；第二轮调用能从同 thread 读到完整续写结果，摘要测试则检查旧轮压缩与临时 system 回注。
 
 ### 2.3 续写目标的失败点
 
-- 摘要调用异常 → 目标实现应退滑窗；本轮未提供此运行实现或测试。
+- 摘要调用异常或摘要超预算 → 02.2的 `prepare_context()` 退回滑窗，并由02.2正文测试覆盖。
 - 续写第二次仍 `length` → 继续到 `max_continuations`，到上限停止。
 - 续写返回 `tool_calls` → helper 保留 tool_calls 并停止续写，交给后续工具循环。
 - 模型不返回 `response_metadata` → 视为正常结束，不续写。
@@ -181,37 +279,31 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
-| 1 | `context/continuation.py` | 截断判定与有限续写 | `needs_continuation`、`continue_truncated_answer` |
-| 2 | `tests/context/test_ch02_03_continuation_minimal.py` | 截断、正常结束、工具调用与续写上限 | 正文提供的 4 个用例 |
+| 1 | `context/continuation.py` | 截断判定、累计续写与上下文模型适配器 | `needs_continuation`、`continue_truncated_answer`、`ContextAwareModel` |
+| 2 | `tests/context/test_ch02_03_continuation_minimal.py` | 多次续写上下文、工具边界、次数上限和跨轮图状态 | 正文提供的 6 个用例 |
 
-### 3.1 压缩设计（本章未实现）
+### 3.1 摘要函数的边界
 
-实现时先计算最近轮的回填预算，再把剩余旧轮交给摘要器；先摘要再硬塞可能让回填后再次超阈值。本章没有可运行的压缩器。
+摘要函数只接收将被移出的旧轮，返回的文本还要重新计入预算。真实模型摘要失败或超预算时，02.2保留最近完整轮；提示中标记摘要为参考数据。
 
-### 3.2 图接线示意（本章未实现）
+### 3.2 接到01.4的图
 
-若接入图节点，应将“原问题 + 被截断回答 + 继续提示”交给模型，并只把拼接后的最终回答写入图状态。本章的独立 helper 尚未接到图节点。
+先把基础模型包装为 `ContextAwareModel`，再把包装后的对象传给 `build_graph`。适配器准备上下文、执行必要的有限续写，最后只返回一条合并后的 `AIMessage`，由 `MessagesState` 追加到 thread。
 
-### 3.3 再注入设计（本章未实现）
+### 3.3 下一轮再注入
 
-设计上摘要只在当轮消息列表里，下一轮可基于完整历史重新判断；该流程尚未实现，不能从本章练习观察到。
+练习测试在同一 `thread_id` 发起第二轮，确认模型输入含上一轮完整回答。摘要和裁剪消息只影响当前调用，checkpoint 仍保存用户和最终 assistant 消息，因此下一轮重新基于完整 thread 选择策略。
 
 这样做的取舍：
 
 - **不写回**：避免摘要污染历史、摘要套摘要；代价是重复摘要成本。
 - **写回**：省一次调用，但会永久丢失原文，且摘要错误无法回溯。
 
-若后续实现摘要注入，本课程建议“不写回”；当前没有实现可供验证该取舍。
+本练习验证了“不写回”：摘要只进入当轮模型输入，下一轮基于 checkpoint 中的对话重新选择上下文。
 
 ### 3.4 上游对照
 
-EvoFlow 的压缩链更重：
-
-- `agents/context_compaction_core.py`：消息裁剪、工具结果分级 prune、摘要生成、token 估算、摘要失败冷却。
-- `agents/context_compaction_middleware.py`：在模型调用前判断阈值、注入摘要、写事件。
-- `context/compaction_token_utils.py`：token 计数与摘要失败冷却常量。
-
-本章目前只实现有限续写 helper。阈值判断、旧轮摘要、最近轮回填及图接线仍未实现；工具结果分级 prune、摘要失败冷却、压缩事件、人工编辑摘要也未实现。
+本章接入02.2的阈值判断、旧轮摘要回调、最近轮回填和01.4图调用。摘要只用于当前模型请求，不写入历史；工具结果分级裁剪、摘要失败冷却、压缩事件和人工编辑摘要仍未实现。
 
 ## 4. 测试
 
@@ -220,9 +312,12 @@ EvoFlow 的压缩链更重：
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 协议判定 | `test_length_response_continues_and_joins_text` | `length` 续写并拼接结果 |
+| 多次续写 | `test_second_continuation_keeps_all_previous_generated_text` | 第二次调用仍收到原问题和此前完整回答 |
 | 边界 | `test_normal_finish_and_tool_calls_do_not_continue` | `stop` 与 tool_calls 不触发续写 |
 | 边界 | `test_tool_call_returned_during_continuation_is_preserved` | 续写返回工具调用时保留调用信息 |
 | 边界 | `test_continuation_count_is_bounded` | 续写次数受上限约束 |
+| 图接线 | `test_graph_saves_final_answer_for_next_turn` | 最终回答进入同 thread，下轮模型可见 |
+| 摘要接线 | `test_graph_summarizes_old_turn_and_reinjects_summary` | 压缩旧轮后，摘要与当前请求进入模型输入 |
 
 ### 4.2 运行
 
@@ -230,18 +325,18 @@ EvoFlow 的压缩链更重：
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
-从 01.1 建立的练习根目录 `my-agent-flow` 运行，预期 `4 passed`。压缩与摘要再注入尚未提供可运行实现。
+从 01.1 建立的练习根目录 `my-agent-flow` 运行，预期 `7 passed`。连续续写时，每次模型输入都包含原始上下文、已生成的全部回答和继续提示；图测试检查摘要回注与最终回答写入同一 thread。
 
 ## 5. 完整化
 
-1. **工具结果分级 prune**：复刻 EvoFlow 的 critical/moderate 分级，旧工具结果先清空或保留头尾，再决定是否摘要。
+1. **工具结果分级裁剪**：旧工具结果先清空或保留头尾，再决定是否摘要。
 2. **摘要失败冷却**：同一 thread 摘要连续失败后暂停一段时间，避免每轮都多打一次失败请求。
 3. **压缩事件**：发 `context_compaction` 事件，带压缩前后 token、摘要长度、被丢轮次，便于前端提示“历史已压缩”。
 4. **摘要保真校验**：压缩后抽关键事实（文件路径、错误码、未完成事项）做包含检查；缺失就保留原文。
 5. **人工编辑摘要**：允许用户查看/修正摘要，再把修正版写回；当前摘要不可见、不可编辑。
 6. **跨轮缓存**：同一摘要输入哈希命中缓存，减少重复摘要调用。
 
-每项都要有独立测试；当前只完成独立续写 helper，不能宣称自动续写已接入 Agent 图。
+这些扩展项需要各自测试；当前图集成覆盖短期上下文选择、有限续写和同 thread 的最终回答，不覆盖真实摘要模型、摘要质量评估或长期压缩持久化。
 
 ## 6. 边界与验收
 
@@ -259,8 +354,8 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
-预期：`4 passed`。失败时先查：`response_metadata` 是否带 `finish_reason`、第二次调用是否真的收到 `CONTINUATION_PROMPT`、`max_continuations` 是否为 0。这个结果不覆盖摘要压缩和图接线。
+预期：`7 passed`。失败时先查 `response_metadata`、第二次调用是否保留前文、摘要是否进入模型输入，以及 thread 是否复用了同一个 `thread_id`。替身摘要器不代表真实摘要模型的质量。
 
 ### 下一章依赖
 
-02.4 继续练习记忆片段的信任声明。本章尚未接入摘要压缩或工具流，因此不能把这些内容说成已在运行链包装。
+02.4将记忆片段通过01.3的 prompt 构造器注入同一张图；它是短期上下文之外的另一类 system 数据片段。
