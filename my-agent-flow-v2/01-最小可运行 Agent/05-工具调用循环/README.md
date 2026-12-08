@@ -12,7 +12,7 @@
 
 **本章结束后你能**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -21,10 +21,10 @@
     │       └── myagentflow/
     │           └── agents/
     │               └── lead_agent/
-    │                   └── graph.py    ← 本章新建/修改
+    │                   └── graph.py ← 本章新建/修改
     └── tests/
         └── agents/
-            └── test_ch01_05_tool_loop_minimal.py    ← 本章测试
+            └── test_ch01_05_tool_loop_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -249,6 +249,7 @@ def test_max_tool_rounds_stops_repeated_calls():
 从同一练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```
 
@@ -277,6 +278,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 从与 01.1 相同的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```
 
@@ -293,6 +295,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 从与 01.1 相同的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```
 
@@ -301,6 +304,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
 ```

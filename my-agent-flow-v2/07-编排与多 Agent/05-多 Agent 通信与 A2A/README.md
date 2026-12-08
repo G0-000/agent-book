@@ -14,7 +14,7 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -22,7 +22,7 @@
         └── harness/
             └── myagentflow/
                 └── subagents/
-                    └── adapter.py    ← 本章新建/修改
+                    └── adapter.py ← 本章新建/修改
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -81,6 +81,7 @@ def to_summary(agent: ExternalAgent, raw: dict[str, Any]) -> str:
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 本节命令：3. 内嵌测试。
 uv run python - <<'PYTHON'
 from myagentflow.subagents.adapter import ExternalAgent, to_request, to_summary
 

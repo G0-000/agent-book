@@ -12,18 +12,23 @@
 
 **本章结束后你能**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
+    ├── app/
+    │   └── gateway/
+    │       ├── routers/
+    │       │   └── cua.py ← 本章新建/修改
+    │       └── main.py ← 本章新建/修改
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
     │           └── cua/
-    │               └── session.py    ← 本章新建/修改
+    │               └── session.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch03_05_cua.py    ← 本章测试
+            └── test_ch03_05_cua.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -76,6 +81,7 @@ flowchart TD
 先安装 HTTP 测试依赖，再创建完整的动作协议与会话表。先校验动作，再执行并计步，因此非法坐标不会消耗步数。
 
 ```bash
+# 初始化本练习环境并安装本节所需依赖。
 uv add fastapi httpx
 ```
 
@@ -339,6 +345,7 @@ def close(session_id: str, x_bridge_token: str | None = Header(default=None)) ->
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
+# 文件职责：main.py；本段实现“2.2 HTTP 路由与最小应用”涉及的输入、输出和边界处理。
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 
@@ -354,6 +361,7 @@ def create_app() -> FastAPI:
 把以上三个文件保存到同一 `my-agent-flow` 工程，在项目根目录运行内嵌用例。它同时走会话层和 HTTP 路由，不会访问真实桌面。
 
 ```bash
+# 本节命令：2.3 复现步骤。
 完成会话、路由与最小应用后，按 §3.2 运行四项正文测试。
 ```
 
@@ -397,6 +405,7 @@ def create_app() -> FastAPI:
 从 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_05_cua.py -q
 ```
 

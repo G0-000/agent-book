@@ -12,7 +12,7 @@
 
 **本章结束后你能**：创建 token 能解析到 `t1`；乱码 token 为 `missing`；revoke 后变 `revoked`；ttl 到期变 `expired`。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,11 +20,11 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── collab/
-    │               └── shares.py    ← 本章新建/修改
+    │               └── shares.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch02_04_shares.py    ← 本章测试
-            └── test_ch04_04_shares_api.py    ← 本章测试
+            ├── test_ch02_04_shares.py ← 本章正文测试
+            └── test_ch04_04_shares_api.py ← 本章正文测试
 ```
 
 > **复现状态**：ShareStore 的3项正文存储测试已在同一练习工程复现；HTTP快照、导出脱敏及应用挂载尚未闭环。
@@ -205,6 +205,7 @@ class ShareStore:
 在 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_04_shares.py -q
 ```
 

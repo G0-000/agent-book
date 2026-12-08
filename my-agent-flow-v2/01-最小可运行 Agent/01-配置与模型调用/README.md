@@ -10,19 +10,24 @@
 
 **本章结束后你能**：从 `config.yaml` 读出一个模型条目，用 `create_chat_model()` 得到一个能 `invoke()` 的模型对象；离线时得到替身，不花 token 就能跑通后面所有章节。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
-└── backend/
-    ├── packages/harness/myagentflow/
-    │   ├── config/
-    │   │   ├── model_config.py    ← 本章新建：ModelConfig
-    │   │   └── app_config.py      ← 本章新建：AppConfig + load_app_config
-    │   └── models/
-    │       └── factory.py         ← 本章新建：StubChatModel + create_chat_model
-├── config.yaml                    ← 本章新建：模型清单
-└── tests/
-    └── test_ch01_01_config.py     ← 本章测试
+├── backend/
+│   ├── packages/
+│   │   └── harness/
+│   │       └── myagentflow/
+│   │           ├── config/
+│   │           │   ├── __init__.py ← 本章新建/修改
+│   │           │   ├── app_config.py ← 本章新建/修改
+│   │           │   └── model_config.py ← 本章新建/修改
+│   │           ├── models/
+│   │           │   ├── __init__.py ← 本章新建/修改
+│   │           │   └── factory.py ← 本章新建/修改
+│   │           └── __init__.py ← 本章新建/修改
+│   └── tests/
+│       └── test_ch01_01_config.py ← 本章正文测试
+└── config.yaml ← 本章新建/修改
 ```
 
 ## 1. 功能与知识点
@@ -41,6 +46,7 @@
 ### 2.1 建目录与配置文件
 
 ```bash
+# 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p backend/packages/harness/myagentflow/{config,models} backend/tests
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/config/__init__.py backend/packages/harness/myagentflow/models/__init__.py
 ```
@@ -48,6 +54,7 @@ touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/
 `config.yaml`（放在练习根目录）：
 
 ```yaml
+# 配置说明：声明本章要读取的模型与默认参数。
 log_level: info
 models:
   - name: offline
@@ -224,6 +231,7 @@ def test_unknown_vendor(tmp_path):
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_ch01_01_config.py -q
 ```

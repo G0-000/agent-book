@@ -12,16 +12,18 @@
 
 **本章结束后你能**：一条飞书文本事件能走完「验签 → 解析 → Agent → 发回」，且重复推送不重复回答。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── app/
     │   └── channels/
-    │       └── feishu.py    ← 本章新建/修改
+    │       ├── feishu.py ← 本章新建/修改
+    │       ├── message_bus.py ← 本章新建/修改
+    │       └── service.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch09_03_channels.py    ← 本章测试
+            └── test_ch09_03_channels.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -76,6 +78,7 @@ flowchart TD
 
 my-agent-flow/backend/app/channels/feishu.py
 ```python
+# 文件职责：feishu.py；本段实现“2.1 入站解析”涉及的输入、输出和边界处理。
 raw = json.loads(message["content"])          # content 是字符串，不是对象
 text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
 ```
@@ -130,6 +133,7 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
 
 my-agent-flow/backend/app/channels/message_bus.py
 ```python
+# 文件职责：message_bus.py；本段实现“2.3 thread 映射”涉及的输入、输出和边界处理。
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -160,6 +164,7 @@ class InboundMessage:
 
 my-agent-flow/backend/app/channels/feishu.py
 ```python
+# 文件职责：feishu.py；本段实现“2.4 出站”涉及的输入、输出和边界处理。
 data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
     "receive_id": chat_id,
     "msg_type": "text",
@@ -191,6 +196,7 @@ data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
 
 my-agent-flow/backend/app/channels/message_bus.py
 ```python
+# 文件职责：message_bus.py；本段实现“2.6 总线分发”涉及的输入、输出和边界处理。
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -240,6 +246,7 @@ handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就�
 
 my-agent-flow/backend/app/channels/service.py
 ```python
+# 文件职责：service.py；本段实现“2.7 复用主链路”涉及的输入、输出和边界处理。
 graph = build_graph(model, get_checkpointer(), tools=tools, tool_executor=executor,
                     system_prompt=build_system_prompt(memory_block=memory_block),
                     context_manager=ContextManager(model=model), max_continuations=2)
@@ -413,6 +420,7 @@ def test_feishu_api_token_cache_and_payload():
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch09_03_channels.py -q
 ```
@@ -436,6 +444,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 **验收命令与预期**：执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
 uv run pytest -q                                            # 191 passed
 ```

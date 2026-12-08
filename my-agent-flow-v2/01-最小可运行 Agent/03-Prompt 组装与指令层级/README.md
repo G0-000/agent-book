@@ -12,7 +12,7 @@
 
 **本章结束后你能**：不传记忆时四段齐全；传记忆时出现「只是参考数据」；低优先级片段超预算被丢而高优先级仍在。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -21,12 +21,14 @@
     │       └── myagentflow/
     │           └── agents/
     │               ├── lead_agent/
-    │               │   ├── graph.py    ← 本章新建/修改
-    │               │   └── prompt.py    ← 本章新建/修改
-    │               └── persona.py    ← 本章新建/修改
+    │               │   ├── __init__.py ← 本章新建/修改
+    │               │   ├── graph.py ← 本章新建/修改
+    │               │   └── prompt.py ← 本章新建/修改
+    │               ├── __init__.py ← 本章新建/修改
+    │               └── persona.py ← 本章新建/修改
     └── tests/
         └── agents/
-            └── test_ch01_03_prompt_minimal.py    ← 本章测试
+            └── test_ch01_03_prompt_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -195,6 +197,7 @@ def build_graph(model: Any, checkpointer: Any = None, *, system_prompt: str = ""
 沿用 01.1 的练习根目录，不要重新初始化项目。创建缺少的包目录并安装本章依赖：
 
 ```bash
+# 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p backend/packages/harness/myagentflow/agents/lead_agent backend/tests/agents
 touch backend/packages/harness/myagentflow/agents/__init__.py backend/packages/harness/myagentflow/agents/lead_agent/__init__.py
 uv add langchain-core langgraph
@@ -270,6 +273,7 @@ def test_system_prompt_is_added_per_call_not_saved_in_thread():
 从与 01.1 相同的练习根目录运行本章测试；`PYTHONPATH` 指向同一个包目录：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```
 
@@ -309,6 +313,7 @@ Jinja 这类模板能拼，但「超预算丢整段」需要运行时感知每�
 沿用 01.1 的练习根目录运行；测试模块已在 2.3 给出：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```
 
@@ -327,6 +332,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_03_prompt_minimal.py -q
 ```

@@ -12,7 +12,7 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,11 +20,11 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── runtime/
-    │               ├── events.py    ← 本章新建/修改
-    │               └── streaming.py    ← 本章新建/修改
+    │               ├── events.py ← 本章新建/修改
+    │               └── streaming.py ← 本章新建/修改
     └── tests/
         └── runtime/
-            └── test_ch01_06_events.py    ← 本章测试
+            └── test_ch01_06_events.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -319,6 +319,7 @@ def test_final_callback_failure_emits_error_not_done():
 在练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/runtime backend/tests/runtime
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
 ```
@@ -344,6 +345,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch0
 ### 4.5 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
 ```

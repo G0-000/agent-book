@@ -12,19 +12,22 @@
 
 **本章结束后你能**：同 thread 两次入队 → 一条 item、`due_at` 顺延；到期后 `flush_queue` 抽 2 条、只写 1 条（一条空内容被丢），且可用关键词召回。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── memory/
-    │               └── queue.py    ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch05_04_updater.py    ← 本章测试
-            └── test_ch05_04_worker.py    ← 本章测试
+├── backend/
+│   ├── packages/
+│   │   └── harness/
+│   │       └── myagentflow/
+│   │           └── memory/
+│   │               ├── queue.py ← 本章新建/修改
+│   │               ├── updater.py ← 本章新建/修改
+│   │               └── worker.py ← 本章新建/修改
+│   └── tests/
+│       └── chapters/
+│           ├── test_ch05_04_updater.py ← 本章正文测试
+│           └── test_ch05_04_worker.py ← 本章正文测试
+└── config.yaml ← 前文已建/本章复用
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -76,6 +79,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 ```python
+# 文件职责：queue.py；本段实现“2.1 防抖合并”涉及的输入、输出和边界处理。
 item = self._items.get(key)
 if item is None:
     item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
@@ -111,6 +115,7 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
 ```python
+# 文件职责：updater.py；本段实现“2.3 抽取协议”涉及的输入、输出和边界处理。
 reply = model.invoke([
     SystemMessage(content=_EXTRACT_PROMPT),
     HumanMessage(content=f"对话记录：\n{body}"),
@@ -158,6 +163,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
@@ -446,6 +452,7 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch05_04_updater.py backend/tests/chapters/test_ch05_04_worker.py -q
 ```

@@ -12,19 +12,21 @@
 
 **本章结束后你能**：同一路径的产物两次归一得到同一 id；事项创建/查询/更新/删除走通；非法状态抛 `ValidationError`；`resolve_class` 对不匹配基类抛错。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
-    │           └── artifacts/
-    │               └── chat_artifact.py    ← 本章新建/修改
+    │           ├── artifacts/
+    │           │   └── chat_artifact.py ← 本章新建/修改
+    │           └── items/
+    │               └── service.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch04_03_assets.py    ← 本章测试
-            └── test_ch05_05_artifacts.py    ← 本章测试
+            ├── test_ch04_03_assets.py ← 本章正文测试
+            └── test_ch05_05_artifacts.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -75,6 +77,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 ```python
+# 文件职责：chat_artifact.py；本段实现“2.1 稳定 id”涉及的输入、输出和边界处理。
 if path:
     key = f"path:{path.replace(chr(92), '/')}"
 elif url:
@@ -107,6 +110,7 @@ def artifact_state_key(item: dict[str, Any]) -> str:
 
 my-agent-flow/backend/packages/harness/myagentflow/items/service.py
 ```python
+# 文件职责：service.py；本段实现“2.3 事项过滤”涉及的输入、输出和边界处理。
 if status_f and str(item.status) != status_f: continue
 if not include_done and item.status == ItemStatus.DONE: continue
 if tag_f and tag_f not in (item.tags or []): continue
@@ -156,6 +160,7 @@ if query and query not in blob.lower(): continue
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
@@ -356,6 +361,7 @@ def test_graph_registers_artifacts(monkeypatch, tmp_path):
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_03_assets.py backend/tests/chapters/test_ch05_05_artifacts.py -q
 ```

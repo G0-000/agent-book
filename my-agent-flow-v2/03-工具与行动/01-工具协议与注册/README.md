@@ -12,7 +12,7 @@
 
 **本章结束后你能**：注册 `echo`，把 registry 传给01.5的工具图；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,10 +20,15 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── tools/
-    │               └── registry.py    ← 本章新建/修改
+    │               ├── builtins/
+    │               │   ├── __init__.py ← 本章新建/修改
+    │               │   └── echo.py ← 本章新建/修改
+    │               ├── __init__.py ← 本章新建/修改
+    │               └── registry.py ← 本章新建/修改
     └── tests/
-        └── chapters/
-            └── test_ch03_01_registry_body.py    ← 本章测试
+        └── tools/
+            ├── __init__.py ← 本章新建/修改
+            └── test_ch03_01_registry_body.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -71,6 +76,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 ```python
+# 文件职责：registry.py；本段实现“2.1 schema 生成”涉及的输入、输出和边界处理。
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -110,6 +116,7 @@ class ToolRegistry:
 按 2.1 在 `tools/registry.py` 新建 `ToolSpec` 与 `ToolRegistry`，包含注册、schema 转换和调用。再创建 echo 模块目录和 `tools/builtins/echo.py`，让 `register_echo` 把 schema 与执行函数注册到 registry：
 
 ```bash
+# 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p backend/packages/harness/myagentflow/tools/builtins backend/tests/tools
 touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/harness/myagentflow/tools/builtins/__init__.py backend/tests/tools/__init__.py
 ```
@@ -122,6 +129,7 @@ touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/ha
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
 ```python
+# 文件职责：echo.py；本段实现“2.3 调用”涉及的输入、输出和边界处理。
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 def register_echo(registry: ToolRegistry) -> None:
@@ -136,6 +144,7 @@ def register_echo(registry: ToolRegistry) -> None:
 
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
+# 测试目的：验证test_echo_schema_and_call对应的行为；边界断言与本节最小验收一致。
 import pytest
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.builtins.echo import register_echo
@@ -220,6 +229,7 @@ def test_echo_runs_through_the_01_5_graph():
 从 `my-agent-flow` 运行正文测试：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q
 ```
 

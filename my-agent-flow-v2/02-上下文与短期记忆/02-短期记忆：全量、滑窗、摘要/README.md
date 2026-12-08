@@ -12,7 +12,7 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,10 +20,10 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── context/
-    │               └── short_term.py    ← 本章新建/修改
+    │               └── short_term.py ← 本章新建/修改
     └── tests/
         └── context/
-            └── test_ch02_02_short_term_minimal.py    ← 本章测试
+            └── test_ch02_02_short_term_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -306,6 +306,7 @@ def test_summary_budget_does_not_subtract_reserve_twice():
 从练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/context backend/tests/context
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```
@@ -363,6 +364,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 3.2 运行
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```
 
@@ -379,6 +381,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 从 01.1 建立的练习根目录 `my-agent-flow` 运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```
 
@@ -387,6 +390,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_02_short_term_minimal.py -q
 ```

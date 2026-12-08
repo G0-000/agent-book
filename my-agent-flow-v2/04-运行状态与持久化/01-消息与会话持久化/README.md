@@ -12,19 +12,23 @@
 
 **本章结束后你能**：同会话追加 3 条 → `seq` 1/2/3、`count=3`、`limit=2` 取到第 2/3 条；删会话返回 3，重复删返回 0。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
+    ├── app/
+    │   └── gateway/
+    │       └── routers/
+    │           └── chat.py ← 本章新建/修改
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
     │           └── persistence/
-    │               └── chat_message_repositories.py    ← 本章新建/修改
+    │               └── chat_message_repositories.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch01_03_messages.py    ← 本章测试
-            └── test_ch04_01_readback.py    ← 本章测试
+            ├── test_ch01_03_messages.py ← 本章正文测试
+            └── test_ch04_01_readback.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -75,6 +79,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
+# 文件职责：chat_message_repositories.py；本段实现“2.1 入库”涉及的输入、输出和边界处理。
 with db_connection_lock():
     seq = _next_seq(db, thread_id)
     db.execute("INSERT INTO chat_messages ... VALUES (?, ?, ?, ?, ?)",
@@ -117,6 +122,7 @@ def _initial_state(graph, config, thread_id: str, text: str, table_history: list
 
 my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
 ```python
+# 文件职责：chat_message_repositories.py；本段实现“2.3 读取语义”涉及的输入、输出和边界处理。
 rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall()[::-1]
 ```
 
@@ -170,6 +176,7 @@ rows = db.execute("... ORDER BY seq DESC LIMIT ?", (thread_id, limit)).fetchall(
 在 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_03_messages.py backend/tests/chapters/test_ch04_01_readback.py -q
 ```
 

@@ -12,19 +12,28 @@
 
 **本章结束后你能**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── mcp/
-    │               └── client.py    ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch03_06_mcp_assembly.py    ← 本章测试
-            └── test_ch03_06_mcp_skills.py    ← 本章测试
+├── backend/
+│   ├── packages/
+│   │   └── harness/
+│   │       └── myagentflow/
+│   │           ├── config/
+│   │           │   ├── app_config.py ← 本章新建/修改
+│   │           │   └── mcp_config.py ← 本章新建/修改
+│   │           ├── mcp/
+│   │           │   ├── assembly.py ← 本章新建/修改
+│   │           │   ├── bridge.py ← 本章新建/修改
+│   │           │   └── client.py ← 本章新建/修改
+│   │           └── skills/
+│   │               ├── loader.py ← 本章新建/修改
+│   │               └── registry.py ← 本章新建/修改
+│   └── tests/
+│       └── chapters/
+│           ├── test_ch03_06_mcp_assembly.py ← 本章正文测试
+│           └── test_ch03_06_mcp_skills.py ← 本章正文测试
+└── config.yaml ← 前文已建/本章复用
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -196,6 +205,7 @@ mcp=McpConfig(**data.get("mcp", {})),
 
 my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
 ```python
+# 文件职责：app_config.py；本段实现“2.2 给现有 AppConfig 增加 MCP 配置”涉及的输入、输出和边界处理。
 _CONFIG: AppConfig | None = None
 
 def get_app_config() -> AppConfig:
@@ -565,6 +575,7 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 执行目录：练习根目录（以下命令从 `my-agent-flow` 根目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_06_mcp_skills.py backend/tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 

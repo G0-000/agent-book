@@ -12,7 +12,7 @@
 
 **本章结束后你能**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 条目不会被删。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,10 +20,10 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── memory/
-    │               └── consolidate.py    ← 本章新建/修改
+    │               └── consolidate.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch04_02_consolidate.py    ← 本章测试
+            └── test_ch04_02_consolidate.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -72,6 +72,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
+# 文件职责：consolidate.py；本段实现“2.1 选 keep”涉及的输入、输出和边界处理。
 keep = live[0]
 for cand in live[1:]:
     keep = _keep_prefer(keep, cand)
@@ -107,6 +108,7 @@ def _keep_prefer(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py
 ```python
+# 文件职责：consolidate.py；本段实现“2.3 相似度”涉及的输入、输出和边界处理。
 def _similarity(a, b) -> float:
     import re
 
@@ -163,6 +165,7 @@ def _similarity(a, b) -> float:
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
@@ -301,6 +304,7 @@ def test_prompt_wraps_untrusted_and_compact_filters():
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
@@ -309,6 +313,7 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_02_consolidate.py -q
 ```

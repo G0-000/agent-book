@@ -12,18 +12,24 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §4 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── packages/
     │   └── harness/
+    │       ├── evoflow/
+    │       │   └── agents/
+    │       │       ├── middlewares/
+    │       │       │   └── context_compaction_middleware.py ← 前文已建/本章复用
+    │       │       ├── compaction_trigger.py ← 前文已建/本章复用
+    │       │       └── context_compaction_core.py ← 前文已建/本章复用
     │       └── myagentflow/
     │           └── context/
-    │               └── continuation.py    ← 本章新建/修改
+    │               └── continuation.py ← 前文已建/本章复用
     └── tests/
         └── context/
-            └── test_ch02_03_continuation_minimal.py    ← 本章测试
+            └── test_ch02_03_continuation_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -342,6 +348,7 @@ def test_tool_schema_reserve_reaches_context_adapter_before_graph_model_call():
 从练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/context backend/tests/context
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
@@ -397,6 +404,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 4.2 运行
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
@@ -411,6 +419,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 5.1 验收
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```
 
@@ -419,6 +428,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 5.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_03_continuation_minimal.py -q
 ```

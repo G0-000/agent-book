@@ -10,18 +10,21 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
-    │           └── knowledge/
-    │               └── chunker.py    ← 本章新建/修改
+    │           ├── knowledge/
+    │           │   ├── __init__.py ← 本章新建/修改
+    │           │   └── chunker.py ← 本章新建/修改
+    │           └── __init__.py ← 本章新建/修改
     └── tests/
         └── knowledge/
-            └── test_ch06_01_chunker_minimal.py    ← 本章测试
+            ├── __init__.py ← 本章新建/修改
+            └── test_ch06_01_chunker_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -51,6 +54,7 @@ flowchart TD
 在练习根目录创建包和测试目录。代码只依赖 Python 标准库，token 数按每 4 个字符约 1 个 token 估算。
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/knowledge backend/tests/knowledge
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/knowledge/__init__.py backend/tests/knowledge/__init__.py
 uv init --bare
@@ -146,6 +150,7 @@ def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> list[dict
 
 my-agent-flow/backend/tests/knowledge/test_ch06_01_chunker_minimal.py
 ```python
+# 测试目的：验证test_chunk_shape_and_offsets对应的行为；边界断言与本节最小验收一致。
 from myagentflow.knowledge.chunker import _count_tokens, _make_chunk, chunk_text
 
 def test_chunk_shape_and_offsets():
@@ -188,6 +193,7 @@ def test_overlap_preserves_budget_and_source_offsets():
 从练习根目录运行完整的本章测试：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
@@ -212,6 +218,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_c
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```

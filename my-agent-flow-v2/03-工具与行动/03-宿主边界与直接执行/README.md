@@ -12,7 +12,7 @@
 
 **本章结束后你能**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,12 +20,16 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── tools/
+    │               ├── builtins/
+    │               │   ├── shell.py ← 本章新建/修改
+    │               │   └── workspace_files.py ← 本章新建/修改
     │               └── host_direct/
-    │                   └── workspace_path_guard.py    ← 本章新建/修改
+    │                   ├── bridge_auth.py ← 本章新建/修改
+    │                   └── workspace_path_guard.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch03_01_guard.py    ← 本章测试
-            └── test_ch03_03_host_tools.py    ← 本章测试
+            ├── test_ch03_01_guard.py ← 本章正文测试
+            └── test_ch03_03_host_tools.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -174,6 +178,7 @@ def verify_bridge_token(provided: str | None) -> bool:
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/shell.py
 ```python
+# 文件职责：shell.py；本段实现“2.2 同步执行与文件工具”涉及的输入、输出和边界处理。
 from __future__ import annotations
 
 import os
@@ -313,6 +318,7 @@ def register_workspace_files(registry: ToolRegistry) -> None:
 从 `my-agent-flow` 项目根目录运行内嵌测试：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
@@ -363,6 +369,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 从 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
 ```
 

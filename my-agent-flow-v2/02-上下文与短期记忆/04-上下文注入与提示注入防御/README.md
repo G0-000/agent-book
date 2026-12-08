@@ -12,20 +12,18 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
-    │           ├── memory/
-    │           │   └── facade.py    ← 本章新建/修改
-    │           └── 复用01.3 `prompt.py` /
-    │               └──  01.4 `graph.py    ← 本章新建/修改
+    │           └── memory/
+    │               └── facade.py ← 本章新建/修改
     └── tests/
         └── context/
-            └── test_ch02_04_memory_boundary_minimal.py    ← 本章测试
+            └── test_ch02_04_memory_boundary_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -145,6 +143,7 @@ def test_empty_memory_creates_no_fragment():
 从 01.1 建立的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/tests/context
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_04_memory_boundary_minimal.py -q
 ```
@@ -195,6 +194,7 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 ### 3.2 运行
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_04_memory_boundary_minimal.py -q
 ```
 
@@ -209,6 +209,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 4.1 验收
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_04_memory_boundary_minimal.py -q
 ```
 
@@ -217,6 +218,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_04_memory_boundary_minimal.py -q
 ```

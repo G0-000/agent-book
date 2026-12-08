@@ -12,18 +12,24 @@
 
 **本章结束后你能**：按洋葱顺序包调用；让01.5图把echo工具请求交给ToolExecutor，记录成功审计并回灌ToolMessage。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
-    ├── packages/harness/myagentflow/
-    │   ├── agents/middlewares/
-    │   │   ├── chain.py    ← 本章新建/修改
-    │   │   └── audit.py    ← 本章新建/修改
-    │   └── tools/
-    │       └── executor.py    ← 本章新建/修改
-    └── tests/tools/
-        └── test_ch03_02_chain_body.py    ← 本章测试
+    ├── packages/
+    │   └── harness/
+    │       └── myagentflow/
+    │           ├── agents/
+    │           │   ├── lead_agent/
+    │           │   │   └── graph.py ← 本章新建/修改
+    │           │   └── middlewares/
+    │           │       ├── audit.py ← 本章新建/修改
+    │           │       └── chain.py ← 本章新建/修改
+    │           └── tools/
+    │               └── executor.py ← 本章新建/修改
+    └── tests/
+        └── tools/
+            └── test_ch03_02_chain_body.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -73,6 +79,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 ```python
+# 文件职责：chain.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
 from typing import Any, Callable, Iterable, Protocol
 
 class Middleware(Protocol):
@@ -188,6 +195,7 @@ class ToolExecutor:
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/audit.py
 ```python
+# 文件职责：audit.py；本段实现“2.1 链组装与执行器”涉及的输入、输出和边界处理。
 import json
 import logging
 import time
@@ -218,6 +226,7 @@ class AuditMiddleware:
 
 my-agent-flow/backend/tests/tools/test_ch03_02_chain_body.py
 ```python
+# 测试目的：验证test_chain_enters_forward_and_exits_reverse对应的行为；边界断言与本节最小验收一致。
 import logging
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph
@@ -308,6 +317,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 从 `my-agent-flow` 运行正文链测试：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_02_chain_body.py -q
 ```
 

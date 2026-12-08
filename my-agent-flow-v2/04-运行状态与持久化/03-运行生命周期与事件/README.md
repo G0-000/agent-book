@@ -12,7 +12,7 @@
 
 **本章结束后你能**：同 thread 第二次 start 抛错，finish 后可再开；cancel 后 finish 仍是 cancelled；取消别的 thread 的 run 不受影响。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,10 +20,10 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── session_execution/
-    │               └── lifecycle.py    ← 本章新建/修改
+    │               └── lifecycle.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch02_02_lifecycle.py    ← 本章测试
+            └── test_ch02_02_lifecycle.py ← 本章正文测试
 ```
 
 > **复现状态**：RunRegistry 正文模块与4项状态测试已在同一练习工程复现；HTTP 路由及数据库持久化尚未接入。
@@ -78,6 +78,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
+# 文件职责：lifecycle.py；本段实现“2.1 run 注册、单活与取消”涉及的输入、输出和边界处理。
 from __future__ import annotations
 
 import threading
@@ -190,6 +191,7 @@ class RunRegistry:
 在 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 

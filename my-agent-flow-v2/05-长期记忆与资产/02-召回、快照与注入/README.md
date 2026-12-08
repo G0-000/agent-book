@@ -12,7 +12,7 @@
 
 **本章结束后你能**：thread A 写入偏好 → thread B 用 query 召回 → 生成 archival 块 → 快照记录该轮命中；全程不需要 LLM。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,11 +20,13 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── memory/
-    │               └── injection.py    ← 本章新建/修改
+    │               ├── facade.py ← 本章新建/修改
+    │               ├── injection.py ← 本章新建/修改
+    │               └── recall_snapshot.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch04_01_memory.py    ← 本章测试
-            └── test_ch04_02_consolidate.py    ← 本章测试
+            ├── test_ch04_01_memory.py ← 本章正文测试
+            └── test_ch04_02_consolidate.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -232,6 +234,7 @@ def record_thread_recall(
 
 my-agent-flow/backend/tests/chapters/test_ch04_01_memory.py
 ```python
+# 测试目的：验证test_archival_recall_formats_and_snapshots对应的行为；边界断言与本节最小验收一致。
 def test_archival_recall_formats_and_snapshots(data_dir):
     ns = user_ns("u1")
     atom_id = facade.remember(
@@ -266,6 +269,7 @@ def test_archival_recall_formats_and_snapshots(data_dir):
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
@@ -557,6 +561,7 @@ def test_prompt_wraps_untrusted_and_compact_filters():
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
@@ -565,6 +570,7 @@ uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch04_02_
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_01_memory.py backend/tests/chapters/test_ch04_02_consolidate.py -q
 ```

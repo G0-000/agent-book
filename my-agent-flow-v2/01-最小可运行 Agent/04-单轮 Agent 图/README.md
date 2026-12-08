@@ -12,7 +12,7 @@
 
 **本章结束后你能**：单轮调用返回新 `AIMessage`；同 thread 第二轮模型输入有 3 条（首轮 user、首轮 assistant、第二轮 user），图状态返回 4 条（再加第二轮 assistant）。随后用工厂创建的离线模型接入 Prompt 和图，验证完整调用链。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -21,10 +21,10 @@
     │       └── myagentflow/
     │           └── agents/
     │               └── lead_agent/
-    │                   └── graph.py    ← 本章新建/修改
+    │                   └── graph.py ← 本章新建/修改
     └── tests/
         └── agents/
-            └── test_ch01_04_graph_minimal.py    ← 本章测试
+            └── test_ch01_04_graph_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -123,6 +123,7 @@ else:
 在与 01.1 相同的练习根目录创建测试目录：
 
 ```bash
+# 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p backend/tests/agents
 ```
 
@@ -198,6 +199,7 @@ def test_factory_prompt_and_graph_work_together_offline():
 从与 01.1 相同的练习根目录运行；依赖已由 01.3 安装：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
@@ -239,6 +241,7 @@ return graph.compile(checkpointer=checkpointer)
 从与 01.1 相同的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
@@ -255,6 +258,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 从 01.1 建立的练习根目录运行；`PYTHONPATH` 和测试路径均相对于该目录：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```
 
@@ -263,6 +267,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_04_graph_minimal.py -q
 ```

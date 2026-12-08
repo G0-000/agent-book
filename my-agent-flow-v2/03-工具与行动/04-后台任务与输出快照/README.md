@@ -12,19 +12,24 @@
 
 **本章结束后你能**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
+    │           ├── runtime/
+    │           │   ├── background_run_links.py ← 本章新建/修改
+    │           │   └── chat_run.py ← 本章新建/修改
     │           └── tools/
-    │               └── builtins/
-    │                   └── shell.py    ← 本章新建/修改
+    │               ├── builtins/
+    │               │   └── shell.py ← 本章新建/修改
+    │               └── host_direct/
+    │                   └── background_bash.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch03_02_host_direct.py    ← 本章测试
+            └── test_ch03_02_host_direct.py ← 本章正文测试
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -402,6 +407,7 @@ def register_shell(registry: ToolRegistry) -> None:
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/background_run_links.py
 ```python
+# 文件职责：background_run_links.py；本段实现“2.3 把后台任务接到 run 取消”涉及的输入、输出和边界处理。
 from __future__ import annotations
 
 import re
@@ -435,6 +441,7 @@ class BackgroundRunLinks:
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/chat_run.py
 ```python
+# 文件职责：chat_run.py；本段实现“2.3 把后台任务接到 run 取消”涉及的输入、输出和边界处理。
 from myagentflow.runtime.background_run_links import BackgroundRunLinks
 from myagentflow.runtime.streaming import stream_graph
 from myagentflow.tools.builtins.shell import stop_background_command
@@ -456,6 +463,7 @@ async def stream_run(run_id: str, thread_id: str, inputs: dict, config: dict,
 
 my-agent-flow/backend/tests/chapters/test_ch03_02_host_direct.py
 ```python
+# 测试目的：验证test_cancelled_graph_run_stops_its_background_task对应的行为；边界断言与本节最小验收一致。
 import asyncio
 from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.agents.lead_agent.graph import build_graph
@@ -558,6 +566,7 @@ def test_cancelled_graph_run_stops_its_background_task(tmp_path):
 从 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_02_host_direct.py -q
 ```
 

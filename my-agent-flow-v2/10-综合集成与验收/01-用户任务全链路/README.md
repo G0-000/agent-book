@@ -14,18 +14,18 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── (未找到相对目标路径)    ← 本章新建/修改
+    ├── app/
+    │   └── gateway/
+    │       └── routers/
+    │           └── chat.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            ├── test_ch01_02_r0_e2e.py    ← 本章测试
-            └── test_ch13_01_e2e.py    ← 本章测试
+            ├── test_ch01_02_r0_e2e.py ← 本章正文测试
+            └── test_ch13_01_e2e.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -109,6 +109,7 @@ def test_full_chain(monkeypatch, tmp_path):
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
@@ -292,6 +293,7 @@ def test_full_chain(monkeypatch, tmp_path):
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_02_r0_e2e.py backend/tests/chapters/test_ch13_01_e2e.py -q
 ```

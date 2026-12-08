@@ -12,7 +12,7 @@
 
 **本章结束后你能**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -21,11 +21,13 @@
     │       └── myagentflow/
     │           └── agents/
     │               └── checkpointer/
-    │                   └── provider.py    ← 本章新建/修改
+    │                   ├── omit_transcript.py ← 本章新建/修改
+    │                   └── provider.py ← 本章新建/修改
     └── tests/
-        └── chapters/
-            ├── test_ch01_02_r0_e2e.py    ← 本章测试
-            └── test_ch02_01_checkpointer.py    ← 本章测试
+        ├── chapters/
+        │   ├── test_ch01_02_r0_e2e.py ← 本章正文测试
+        │   └── test_ch02_01_checkpointer.py ← 本章正文测试
+        └── test_omit_transcript_minimal.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -76,6 +78,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py
 ```python
+# 文件职责：provider.py；本段实现“2.1 构建”涉及的输入、输出和边界处理。
 if backend == "sqlite":
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -144,6 +147,7 @@ def omit_transcript_channels(checkpoint: dict[str, Any]) -> dict[str, Any]:
 
 my-agent-flow/backend/tests/test_omit_transcript_minimal.py
 ```python
+# 测试目的：验证test_safe_checkpoint_is_copied_and_cleared对应的行为；边界断言与本节最小验收一致。
 from types import SimpleNamespace
 
 from myagentflow.agents.checkpointer.omit_transcript import omit_transcript_channels
@@ -207,6 +211,7 @@ def test_unpaired_tool_call_is_kept():
 在 `my-agent-flow` 项目根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_omit_transcript_minimal.py -q
 ```
 

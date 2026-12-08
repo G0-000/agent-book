@@ -12,7 +12,7 @@
 
 **本章结束后你能**：写一条 `subject_key=response_style` 的偏好 → 再写同键新值 → 只留一行、`revision=2`、召回得到新值；低置信度噪声 `remember` 返回 `None`。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -20,10 +20,12 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── memory/
-    │               └── facade.py    ← 本章新建/修改
+    │               ├── facade.py ← 本章新建/修改
+    │               ├── namespaces.py ← 本章新建/修改
+    │               └── store.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch04_01_memory.py    ← 本章测试
+            └── test_ch04_01_memory.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -73,6 +75,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
 ```python
+# 文件职责：facade.py；本段实现“2.1 噪声过滤”涉及的输入、输出和边界处理。
 if (conf < 0.55 and not pin and not subject_key
         and source not in {"user", "manual", "migrate"}):
     return None
@@ -105,6 +108,7 @@ if subject_key:
 my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py
 
 ```python
+# 文件职责：namespaces.py；本段实现“2.4 本章实现步骤”涉及的输入、输出和边界处理。
 def agent_ns(agent_code: str | None) -> str:
     code = (agent_code or "").strip()
     if not code:
@@ -146,6 +150,7 @@ def agent_ns(agent_code: str | None) -> str:
 执行目录：`my-agent-flow/backend`
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
@@ -315,6 +320,7 @@ def test_recall_snapshot_trims_and_copies(data_dir):
 执行目录：`my-agent-flow/backend`
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
@@ -323,6 +329,7 @@ uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_01_memory.py -q
 ```

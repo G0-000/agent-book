@@ -14,7 +14,7 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -22,10 +22,10 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── automation/
-    │               └── store.py    ← 本章新建/修改
+    │               └── store.py ← 本章新建/修改
     └── tests/
         └── chapters/
-            └── test_ch08_01_automation.py    ← 本章测试
+            └── test_ch08_01_automation.py ← 本章正文测试
 ```
 
 > **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
@@ -48,6 +48,7 @@
 my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 
 ```python
+# 文件职责：store.py；本段实现“2.1 本章实现步骤”涉及的输入、输出和边界处理。
     def begin_run(self, automation_id: str) -> str:
         ident = uuid.uuid4().hex[:8]
         self._conn.execute("INSERT INTO runs VALUES (?, ?, ?, ?, NULL)",
@@ -65,6 +66,7 @@ my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch08_01_automation.py -q
 ```
 
@@ -107,6 +109,7 @@ def test_history_and_disable(tmp_path):
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch08_01_automation.py -q
 ```

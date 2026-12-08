@@ -12,19 +12,29 @@
 
 **本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── sandbox/
-    │               └── policy.py    ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch03_07_policy.py    ← 本章测试
-            └── test_ch06_03_approvals.py    ← 本章测试
+├── backend/
+│   ├── app/
+│   │   └── gateway/
+│   │       ├── routers/
+│   │       │   └── approvals.py ← 本章新建/修改
+│   │       └── main.py ← 本章新建/修改
+│   ├── packages/
+│   │   └── harness/
+│   │       └── myagentflow/
+│   │           ├── agents/
+│   │           │   └── middlewares/
+│   │           │       └── policy.py ← 本章新建/修改
+│   │           └── sandbox/
+│   │               ├── approvals.py ← 本章新建/修改
+│   │               └── policy.py ← 本章新建/修改
+│   └── tests/
+│       └── chapters/
+│           ├── test_ch03_07_policy.py ← 本章正文测试
+│           └── test_ch06_03_approvals.py ← 本章正文测试
+└── config.yaml ← 前文已建/本章复用
 ```
 
 > **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
@@ -417,6 +427,7 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
+# 文件职责：main.py；本段实现“2.7 审批 HTTP 入口”涉及的输入、输出和边界处理。
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 from app.gateway.routers.approvals import router as approvals_router
@@ -449,6 +460,7 @@ def create_app() -> FastAPI:
 从课程练习根目录、在已初始化的 my-agent-flow 工程中执行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd my-agent-flow
 PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_07_policy.py backend/tests/chapters/test_ch06_03_approvals.py -q
 ```

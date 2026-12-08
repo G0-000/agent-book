@@ -10,7 +10,7 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
@@ -18,14 +18,18 @@
     │   └── harness/
     │       └── myagentflow/
     │           ├── context/
-    │           │   ├── budget.py    ← 本章新建/修改
-    │           │   └── tool_tokens.py    ← 本章新建/修改
-    │           └── tools/
-    │               ├── large_result_store.py    ← 本章新建/修改
-    │               └── tool_output_truncation.py    ← 本章新建/修改
+    │           │   ├── __init__.py ← 本章新建/修改
+    │           │   ├── budget.py ← 本章新建/修改
+    │           │   └── tool_tokens.py ← 本章新建/修改
+    │           ├── tools/
+    │           │   ├── __init__.py ← 本章新建/修改
+    │           │   ├── large_result_store.py ← 本章新建/修改
+    │           │   └── tool_output_truncation.py ← 本章新建/修改
+    │           └── __init__.py ← 本章新建/修改
     └── tests/
         └── context/
-            └── test_ch02_01_budget.py    ← 本章测试
+            ├── __init__.py ← 本章新建/修改
+            └── test_ch02_01_budget.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -44,6 +48,7 @@
 在01.1创建的练习根目录补齐包、模块和测试目录；重复执行 `mkdir -p` 与 `touch` 不会重建工程。以下命令都从 `my-agent-flow` 运行。
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/context backend/packages/harness/myagentflow/tools backend/tests/context
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/context/__init__.py backend/packages/harness/myagentflow/tools/__init__.py backend/tests/context/__init__.py
 uv add pytest
@@ -282,6 +287,7 @@ def test_large_output_is_saved_once(tmp_path, monkeypatch):
 从空练习目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_01_budget.py -q
 ```
 
@@ -290,6 +296,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch0
 ### 4.1 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/context/test_ch02_01_budget.py -q
 ```

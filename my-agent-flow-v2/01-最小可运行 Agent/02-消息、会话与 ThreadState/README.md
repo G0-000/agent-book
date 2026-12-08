@@ -12,17 +12,26 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；带「←」的是本章要动的文件）：
+**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
 ```text
 └── backend/
+    ├── app/
+    │   └── gateway/
+    │       └── routers/
+    │           └── chat.py ← 本章新建/修改
     ├── packages/
     │   └── harness/
     │       └── myagentflow/
+    │           ├── agents/
+    │           │   └── checkpointer/
+    │           │       └── thread_state_reader.py ← 本章新建/修改
     │           └── persistence/
-    │               └── chat_message_repositories.py    ← 本章新建/修改
+    │               ├── __init__.py ← 本章新建/修改
+    │               ├── chat_message_repositories.py ← 本章新建/修改
+    │               └── session_repositories.py ← 本章新建/修改
     └── tests/
-        └── test_messages_minimal.py    ← 本章测试
+        └── test_messages_minimal.py ← 本章正文测试
 ```
 
 ## 1. 功能与知识点
@@ -109,6 +118,7 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
 接续 01.1 初始化的练习根目录，不要重新建项目。创建仓储和测试目录，再按下方代码块顺序追加到同一个仓储文件；最后保存本章测试。测试验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
 
 ```bash
+# 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p backend/packages/harness/myagentflow/persistence backend/tests
 touch backend/packages/harness/myagentflow/persistence/__init__.py
 ```
@@ -265,6 +275,7 @@ def _safe_append(thread_id: str, role: str, content: str) -> None:
 从与 01.1 相同的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
 
@@ -285,6 +296,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_mi
 从与 01.1 相同的练习根目录运行：
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
 
@@ -293,6 +305,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_mi
 ### 4.2 空目录验收命令
 
 ```bash
+# 运行本节给出的正文测试，确认当前步骤的行为。
 cd <练习根目录>
 PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
 ```
