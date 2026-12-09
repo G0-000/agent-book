@@ -12,27 +12,38 @@
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章目录结构**（相对练习根目录 `AgentFlowBot/`；✅ 是 01.1 已有的，⏩ 是本章要动的）
 
 ```text
+AgentFlowBot/
 └── backend/
-    ├── app/
-    │   └── gateway/
-    │       └── routers/
-    │           └── chat.py ← 本章新建/修改
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── agents/
-    │           │   └── checkpointer/
-    │           │       └── thread_state_reader.py ← 本章新建/修改
-    │           └── persistence/
-    │               ├── __init__.py ← 本章新建/修改
-    │               ├── chat_message_repositories.py ← 本章新建/修改
-    │               └── session_repositories.py ← 本章新建/修改
-    └── tests/
-        └── test_messages_minimal.py ← 本章正文测试
+    ├── packages/harness/agentflowbot/
+    │   ├── persistence/
+    │   │   ├── ✅ __init__.py
+    │   │   ├── ⏩ db.py                      连接 + 写锁（本章新建）
+    │   │   ├── ⏩ chat_message_repositories.py  消息表读写（本章新建）
+    │   │   └── ⏩ session_repositories.py    会话表 upsert / 列表（本章新建）
+    │   ├── agents/checkpointer/
+    │   │   ├── ✅ __init__.py
+    │   │   └── ⏩ thread_state_reader.py    快照读取（本章新建）
+    │   └── cli/main.py                      加 --thread / history
+    └── tests/persistence/
+        ├── ⏩ test_ch01_02_messages.py
+        ├── ⏩ test_ch01_02_sessions.py
+        └── ⏩ test_ch01_02_thread_state.py
 ```
+
+**本章只动 5 个文件 + 3 个测试**
+
+| # | 文件 | 干什么 | 对应 EvoFlow |
+|---|---|---|---|
+| 1 | `persistence/db.py` | 单连接 + 一把可重入写锁 | `persistence/db.py` |
+| 2 | `persistence/chat_message_repositories.py` | 建表、追加、读、计数、删 | `persistence/chat_message_repositories.py` |
+| 3 | `persistence/session_repositories.py` | 会话 upsert（标题只写一次）、列表 | `persistence/session_repositories.py` |
+| 4 | `agents/checkpointer/thread_state_reader.py` | checkpoint → 三个字段 | `agents/checkpointer/thread_state_reader.py` |
+| 5 | `cli/main.py` | `ask --thread` 落库、`history` 回读 | `cli/main.py` |
+
+`app/gateway/routers/chat.py` 的双写属于 01.6 接 FastAPI 时再做，本章不建。
 
 ## 1. 功能与知识点
 
@@ -54,7 +65,7 @@
 | seq 必须由库算 | `MAX(seq)+1` 与插入在同一把锁里 | 并发插入不重号 |
 | 「最近 N 条」要先倒序 | `ORDER BY seq DESC LIMIT ?` 再翻转 | `list_messages(limit=2)` 是最新两条 |
 | 会话标题不覆盖 | `title` 只在非空时更新 | 第二轮不把标题改成第二句 |
-| 两份事实源要分清 | 检查点给模型，消息表给人 | 本章只实现消息表读写；检查点快照为后续接线说明 |
+| 两份事实源要分清 | 检查点给模型，消息表给人 | 消息表有 `list_messages`，检查点有 `get_thread_state_snapshot`，两条读路径互不替代 |
 
 **本章验收**：同 thread 追加三条 → `seq` 为 1/2/3，`list_messages(limit=2)` 返回第 2、3 条；图历史接线不属于本章已实现验收。
 
@@ -72,11 +83,36 @@ flowchart TD
     H --> I[checkpoint_id / values / metadata]
 ```
 
+### 2.0 先看 EvoFlow 里对应哪几段
+
+本章的每个函数都能在 EvoFlow 找到原型。先照着读到「知道它在干什么」，再自己写。
+
+| 本章要写的东西 | EvoFlow 文件 | 具体符号（行号按 v1.3.70） |
+|---|---|---|
+| 连接与写锁 | `backend/packages/harness/evoflow/persistence/db.py` | `get_db()`（763）、`run_db_transaction()`（441） |
+| seq 递增 | `persistence/chat_message_repositories.py` | `_next_seq()`（87）：`SELECT COALESCE(MAX(seq),0)`，锁内加 1 |
+| 追加消息 | 同上 | `append_message()`（889）：签名带 `role / content / conn / seq` |
+| 读消息 | 同上 | `list_messages()`（1146）：`ORDER BY seq DESC LIMIT ?` 再 `reversed()` |
+| 计数 | 同上 | `count_messages()`（685） |
+| 删整会话 | 同上 | `delete_messages_for_session()`（598） |
+| 会话 upsert | `persistence/session_repositories.py` | `upsert_session_row()`（1038）、`resolve_session_title_for_upsert()`（118） |
+| 会话列表 | 同上 | `list_sessions_for_ui()`（1806） |
+| 线程状态结构 | `agents/thread_state.py` | `class ThreadState(AgentState)`（77） |
+| 快照读取 | `agents/checkpointer/thread_state_reader.py` | `get_thread_state_snapshot()`（124）、`json_safe_channel_values()`（100） |
+
+**三处故意不一样**（后面某章会补回来，先记着）
+
+| EvoFlow 做法 | 本章做法 | 为什么 | 哪章补 |
+|---|---|---|---|
+| 表名 `evoflow_chat_messages`，键是 `session_key` | 表名 `chat_messages`，键是 `thread_id` | 先把「一条消息归哪个会话」讲清；`session_key` 与 `thread_id` 的一对多关系在 02 篇才需要 | 02 篇 |
+| `db.py` 有 `run_db_transaction`（BEGIN IMMEDIATE + 重试 + SAVEPOINT） | 一把 `RLock` + 立即 `commit()` | 单进程练习不需要重试；锁的语义先讲透 | 08 篇 |
+| `read_thread_state` 叫 `get_thread_state_snapshot` | 本章同 EvoFlow 用 `get_thread_state_snapshot` | 名字照抄，避免自己发明 | — |
+
 ### 2.1 追加与读取
 
-my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+persistence/chat_message_repositories.py
 ```python
-# 文件：myagentflow/persistence/chat_message_repositories.py
+# 文件：agentflowbot/persistence/chat_message_repositories.py
 # 作用：把一个 thread（会话）的消息按到达顺序存进 SQLite，供回读、计数、删除。
 # 设计要点：
 #   - (thread_id, seq) 是主键：同一会话内 seq 单调递增，天然保证顺序，不需要时间戳排序。
@@ -119,11 +155,11 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
 
 ```bash
 # 创建或准备本节目录与文件，然后再写入实现。
-mkdir -p backend/packages/harness/myagentflow/persistence backend/tests
-touch backend/packages/harness/myagentflow/persistence/__init__.py
+mkdir -p backend/packages/harness/agentflowbot/persistence backend/tests
+touch backend/packages/harness/agentflowbot/persistence/__init__.py
 ```
 
-my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+persistence/chat_message_repositories.py
 
 ```python
 def append_message(
@@ -147,7 +183,7 @@ def append_message(
 
 读取、计数和删除也放在同一模块：
 
-my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
+persistence/chat_message_repositories.py
 ```python
 def list_messages(thread_id: str, limit: int | None = None, *, conn: sqlite3.Connection | None = None) -> list[dict]:
     """按 seq 升序返回消息字典列表；给了 limit 就只取最后 limit 条（但仍按升序返回）。
@@ -179,13 +215,13 @@ def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | No
         return cur.rowcount
 ```
 
-my-agent-flow/backend/tests/test_messages_minimal.py
+tests/persistence/test_ch01_02_messages.py
 ```python
-# 文件：backend/tests/test_messages_minimal.py
+# 文件：backend/tests/persistence/test_ch01_02_messages.py
 # 验证点：消息按 thread 隔离、seq 连续、limit 取最后 N 条、计数与整会话删除。
 import sqlite3
 
-from myagentflow.persistence.chat_message_repositories import (
+from agentflowbot.persistence.chat_message_repositories import (
     append_message, count_messages, create_message_table,
     delete_messages_for_session, list_messages,
 )
@@ -207,7 +243,7 @@ def test_message_repository_is_scoped_by_thread():
 
 ### 2.3 标题只更新一次
 
-my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py
+persistence/session_repositories.py
 ```python
 # 会话表的「有则更新标题、无则新建」：row 是已查到的会话行（None 表示不存在）。
 if row is None:
@@ -220,7 +256,7 @@ else:
 
 ### 2.4 检查点快照刻意收窄
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py
+agents/checkpointer/thread_state_reader.py
 ```python
 # 从 LangGraph checkpoint 里只取回读需要的三个字段：检查点 id、图状态各 channel 的值、元数据。
 return {
@@ -237,13 +273,13 @@ return {
 | 1 | `persistence/db.py` | 单连接 + 事务锁 | `get_db`、`db_connection_lock` |
 | 2 | `persistence/chat_message_repositories.py` | 建表、追加/读取/计数/清理 | `create_message_table`、`append_message`、`list_messages`、`count_messages`、`delete_messages_for_session` |
 | 3 | `persistence/session_repositories.py` | 会话列表与标题 | `upsert_session_row`、`list_sessions_for_ui` |
-| 4 | `agents/checkpointer/thread_state_reader.py` | 只读线程快照 | `read_thread_state` |
-| 5 | `app/gateway/routers/chat.py` | 生产路由的双写接线（本章未在空目录实现） | `_safe_append` |
-| 6 | `backend/tests/test_messages_minimal.py` | 仓储行为 | 1 个用例，代码见 2.1 |
+| 4 | `agents/checkpointer/thread_state_reader.py` | 只读线程快照 | `get_thread_state_snapshot`（EvoFlow 同名） |
+| 5 | `app/gateway/routers/chat.py` | 生产路由的双写接线（01.6 才建，本章只读不写） | `_safe_append` |
+| 6 | `tests/persistence/test_ch01_02_messages.py` | 消息仓储行为 | 2 个用例，代码见 2.1 |
 
 ### 2.5 失败隔离
 
-my-agent-flow/backend/app/gateway/routers/chat.py
+app/gateway/routers/chat.py（01.6 才建，这里只作对照）
 ```python
 # 网关层的兜底：写消息表失败不能让聊天请求整体失败，所以只记日志不抛出。
 def _safe_append(thread_id: str, role: str, content: str) -> None:
@@ -266,51 +302,48 @@ def _safe_append(thread_id: str, role: str, content: str) -> None:
 
 ### 3.1 覆盖矩阵
 
-| 类型 | 用例 | 验证什么 |
+| 文件 | 用例 | 验证什么 |
 |---|---|---|
-| 正常 | `test_message_repository_is_scoped_by_thread` | seq 连续、不同会话从 1 开始、limit 取最近、计数与按会话删除 |
+| `tests/persistence/test_ch01_02_messages.py` | `test_message_repository_is_scoped_by_thread` | seq 连续、不同会话从 1 开始、limit 取最近、计数与按会话删除 |
+| 同上 | `test_limit_keeps_ascending_order` | `limit=2` 拿到的是第 2、3 条且仍升序 |
+| `tests/persistence/test_ch01_02_sessions.py` | `test_title_kept_after_first_message` | 第二轮传新标题不覆盖旧的，`updated_at` 变新 |
+| `tests/persistence/test_ch01_02_thread_state.py` | `test_snapshot_only_three_keys` | 只回 `checkpoint_id` / `values` / `metadata`，`values` 里的消息被转成可 JSON 的 dict |
 
 ### 3.2 运行
 
-从与 01.1 相同的练习根目录运行：
+在 `AgentFlowBot/backend` 下运行：
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
+make test                                  # 全量
+.venv/bin/python3.12 -m pytest tests/persistence -q   # 只看本章
 ```
 
-该练习只测试本节创建的消息表，不依赖尚未教学的会话仓储或图检查点。
+本章测试不依赖图，也不依赖真实模型。
 
-### 3.3 历史编号说明
+### 3.3 测试文件为什么叫 ch01_02
 
-测试文件名沿用早期章号（`test_ch01_03_messages.py` 是「消息仓储」，不是 v2 的 01.3 Prompt）。读文档时以本章 §2 给出的完整路径为准。
-
-### 3.4 完整测试文件（可直接保存后运行）
-
-`backend/tests/test_messages_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
+沿用 01.1 的命名：`test_ch<篇>_<章>_<主题>.py`。改章号时一起改文件名，别留在旧编号里。
 
 ## 4. 验收
 
-### 4.1 验收
-
-从与 01.1 相同的练习根目录运行：
-
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
+cd /Users/main/AgentFlowBot/backend
+make test        # 期望 15 passed（01.1 的 11 + 本章 4）
+make lint        # All checks passed!
 ```
 
-预期：`1 passed`。失败时先查是否按顺序粘贴了同一路径下的多个代码块，以及 `limit` 是否按最新 N 条读取后再恢复正序。
-
-### 4.2 空目录验收命令
+再手动走一遍回读：
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_messages_minimal.py -q
+.venv/bin/python3.12 -m agentflowbot ask "你好"          # 不传 --thread 就不落库，跟 01.1 一样 echo
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+失败先查两处：
+
+| 症状 | 先查 |
+|---|---|
+| `limit=2` 拿到第 1、2 条 | SQL 里是不是只写了 `DESC LIMIT`，忘了外层再 `ORDER BY seq` |
+| 两个 thread 的 seq 互相影响 | `_next_seq` 的 `WHERE` 是不是漏了 `thread_id` |
 
 ## 5. 完整化与边界
 
