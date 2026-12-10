@@ -108,174 +108,57 @@ flowchart TD
 | `db.py` 有 `run_db_transaction`（BEGIN IMMEDIATE + 重试 + SAVEPOINT） | 一把 `RLock` + 立即 `commit()` | 单进程练习不需要重试；锁的语义先讲透 | 08 篇 |
 | `read_thread_state` 叫 `get_thread_state_snapshot` | 本章同 EvoFlow 用 `get_thread_state_snapshot` | 名字照抄，避免自己发明 | — |
 
-### 2.1 追加与读取
+### 2.1 五个文件，各管一件事
 
-persistence/chat_message_repositories.py
-```python
-# 文件：agentflowbot/persistence/chat_message_repositories.py
-# 作用：把一个 thread（会话）的消息按到达顺序存进 SQLite，供回读、计数、删除。
-# 设计要点：
-#   - (thread_id, seq) 是主键：同一会话内 seq 单调递增，天然保证顺序，不需要时间戳排序。
-#   - 模块级 _db 是默认连接（内存库，仅用于练习）；测试可通过 conn= 参数传入自己的连接。
-#   - SQLite 连接默认不允许跨线程使用，这里用 check_same_thread=False + 一把可重入锁自己保证串行。
-import sqlite3
-import threading
-import time
+代码不堆在这一节，每个文件有自己的施工页（含完整代码、调用关系、知识点、常见错误）：
 
-# 默认连接：内存库，进程退出即消失。真实项目换成文件库或 Postgres。
-_db = sqlite3.connect(":memory:", check_same_thread=False)
-# 建表语句：thread_id 会话 id，seq 会话内序号，role 角色，content 文本，created_at 写入时间（秒）。
-_db.execute("CREATE TABLE chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
-_db.commit()
-# 可重入锁：append/delete 这类「读最大 seq 再写入」的两步操作必须在锁内完成，否则并发会拿到同一个 seq。
-_lock = threading.RLock()
+| 顺序 | 文件 | 施工页 | 一句话职责 |
+|---|---|---|---|
+| 1 | `persistence/db.py` | [01 数据库连接与写锁](./01-数据库连接与写锁) | 一个连接 + 一把写锁 |
+| 2 | `persistence/chat_message_repositories.py` | [02 消息表](./02-消息表-建表追加回读删除) | 建表、追加、回读、删除 |
+| 3 | `persistence/session_repositories.py` | [03 会话表](./03-会话表-标题只写一次) | 标题只写一次、列表排序 |
+| 4 | `agents/checkpointer/thread_state_reader.py` | [04 线程快照](./04-线程快照-只回三个键) | checkpoint → 三个键 |
+| 5 | `cli/main.py` | [05 命令行](./05-命令行-落库与回读) | `ask --thread`、`history` |
 
-def create_message_table(db: sqlite3.Connection) -> None:
-    """在给定连接上建消息表（已存在则跳过）。测试里对临时连接调用它。"""
-    db.execute("CREATE TABLE IF NOT EXISTS chat_messages (thread_id TEXT, seq INTEGER, role TEXT, content TEXT, created_at REAL, PRIMARY KEY(thread_id, seq))")
-    db.commit()
+测试单独一页：[06 测试](./06-测试-六个用例各挡什么错)。
 
-def get_db() -> sqlite3.Connection:
-    """返回模块默认连接。调用方不传 conn 时都用它。"""
-    return _db
-
-def db_connection_lock():
-    """返回全局写锁；对外暴露是为了让 append/delete 共用同一把锁。"""
-    return _lock
-
-def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
-    """查当前会话最大 seq 并加 1；没有消息时从 1 开始。"""
-    row = db.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
-    return int(row[0]) + 1
-```
+**必须记住的一条**：本章的库是**文件库**，不是 `:memory:`。CLI 跑一次就退出，内存库会随进程消失，`history` 读不到 `ask` 写的东西。测试里才用 `:memory:`，因为测试是同一个进程。
 
 ### 2.2 本章实现步骤
 
-接续 01.1 初始化的练习根目录，不要重新建项目。创建仓储和测试目录，再按下方代码块顺序追加到同一个仓储文件；最后保存本章测试。测试验证不同 thread 的 seq 独立、limit 取最近消息以及删除只影响目标 thread。
+先按《学习卡 01.2》的九步走，每一步写到哪个文件、对应 EvoFlow 哪个函数，卡里都有。顺序是固定的：
 
-```bash
-# 创建或准备本节目录与文件，然后再写入实现。
-mkdir -p backend/packages/harness/agentflowbot/persistence backend/tests
-touch backend/packages/harness/agentflowbot/persistence/__init__.py
+```text
+读 EvoFlow 三段 → db.py → 消息表 → 会话表 → 快照 → 测试 → CLI → 验收 → 记差异
 ```
 
-persistence/chat_message_repositories.py
+不要先写 CLI：CLI 依赖四个模块的函数名，先写会反复改名。
 
-```python
-def append_message(
-    thread_id: str,
-    role: str,
-    content: str,
-    *,
-    conn: sqlite3.Connection | None = None,
-) -> int:
-    """追加一条消息并返回它的 seq；role 只允许 user/assistant/tool（由调用方保证）。"""
-    db = conn or get_db()          # 没传连接就用模块默认连接
-    with db_connection_lock():     # 「取 seq → 插入」必须原子，锁内完成
-        seq = _next_seq(db, thread_id)
-        db.execute(
-            "INSERT INTO chat_messages (thread_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            (thread_id, seq, role, content, time.time()),  # created_at 用 Unix 秒，便于排序和展示
-        )
-        db.commit()                # 立即提交：练习里不做事务合并
-        return seq
-```
-
-读取、计数和删除也放在同一模块：
-
-persistence/chat_message_repositories.py
-```python
-def list_messages(thread_id: str, limit: int | None = None, *, conn: sqlite3.Connection | None = None) -> list[dict]:
-    """按 seq 升序返回消息字典列表；给了 limit 就只取最后 limit 条（但仍按升序返回）。
-
-    limit 的实现是「子查询倒序取 N 条，再外层正序排回来」：SQLite 没有 BOTTOM N 语法。
-    """
-    db = conn or get_db()
-    sql = "SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq"
-    params: tuple = (thread_id,)
-    if limit is not None:
-        sql = "SELECT seq, role, content, created_at FROM (SELECT seq, role, content, created_at FROM chat_messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq"
-        params = (thread_id, limit)
-    rows = db.execute(sql, params).fetchall()
-    # 行 -> 字典：上层只认字段名，不认列位置
-    return [dict(zip(("seq", "role", "content", "created_at"), row)) for row in rows]
-
-def count_messages(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
-    """返回会话的消息条数（做预算/统计用）。"""
-    db = conn or get_db()
-    row = db.execute("SELECT COUNT(*) FROM chat_messages WHERE thread_id = ?", (thread_id,)).fetchone()
-    return int(row[0])
-
-def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | None = None) -> int:
-    """删除整个会话的消息，返回删掉的行数。"""
-    db = conn or get_db()
-    with db_connection_lock():
-        cur = db.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
-        db.commit()
-        return cur.rowcount
-```
-
-tests/persistence/test_ch01_02_messages.py
-```python
-# 文件：backend/tests/persistence/test_ch01_02_messages.py
-# 验证点：消息按 thread 隔离、seq 连续、limit 取最后 N 条、计数与整会话删除。
-import sqlite3
-
-from agentflowbot.persistence.chat_message_repositories import (
-    append_message, count_messages, create_message_table,
-    delete_messages_for_session, list_messages,
-)
-
-def test_message_repository_is_scoped_by_thread():
-    db = sqlite3.connect(":memory:")     # 每个测试自己的临时库，互不影响
-    create_message_table(db)
-    assert append_message("a", "user", "one", conn=db) == 1       # 第一条 seq=1
-    assert append_message("a", "assistant", "two", conn=db) == 2  # 同会话递增
-    assert append_message("b", "user", "other", conn=db) == 1     # 另一会话从 1 开始 → 按 thread 隔离
-    assert [m["content"] for m in list_messages("a", conn=db)] == ["one", "two"]  # 升序
-    assert [m["content"] for m in list_messages("a", limit=1, conn=db)] == ["two"]  # limit 取最后一条
-    assert count_messages("a", conn=db) == 2
-    assert delete_messages_for_session("a", conn=db) == 2         # 删 a 不影响 b
-    assert list_messages("b", conn=db)[0]["content"] == "other"
-```
-
-锁 + `MAX(seq)+1` 一起做：两个请求同时追加同 thread 时，第二个会等第一个提交，不会都拿到 2。
 
 ### 2.3 标题只更新一次
 
-persistence/session_repositories.py
+`persistence/session_repositories.py`，只有一行是关键：
+
 ```python
-# 会话表的「有则更新标题、无则新建」：row 是已查到的会话行（None 表示不存在）。
-if row is None:
-    INSERT(title or "", now, now)      # 新会话：标题为空就用空串，创建时间=更新时间
-else:
-    new_title = title if title else row[0]   # 已存在：没传新标题就保留旧标题
+# 旧标题非空就永远保留；只有旧标题还是空的时候才补写
+new_title = row[0] if row[0] else clipped
 ```
 
-首条消息决定标题；后续消息只刷新 `updated_at`。否则会话列表会随最后一句乱跳。
+首条消息决定标题；后续消息只刷新 `updated_at`。否则会话列表会随最后一句乱跳。完整代码与踩坑见 [03 会话表](./03-会话表-标题只写一次)。
 
 ### 2.4 检查点快照刻意收窄
 
-agents/checkpointer/thread_state_reader.py
+`agents/checkpointer/thread_state_reader.py`：
+
 ```python
-# 从 LangGraph checkpoint 里只取回读需要的三个字段：检查点 id、图状态各 channel 的值、元数据。
 return {
     "checkpoint_id": checkpoint.get("id"),
-    "values": checkpoint.get("channel_values", {}),   # 例如 messages 列表就放在这里
-    "metadata": dict(tup.metadata or {}),              # metadata 可能为 None，统一成 dict
+    "values": _json_safe(checkpoint.get("channel_values") or {}),  # messages 就在这儿
+    "metadata": _json_safe(checkpoint.get("metadata") or {}),
 }
 ```
 
-检查点里没有完整对话，这是设计选择：要正文去消息表。读路径不 compile 图，避免刷新页面变成秒级。
-
-| 顺序 | 文件 | 本章职责 | 关键符号 |
-|---|---|---|---|
-| 1 | `persistence/db.py` | 单连接 + 事务锁 | `get_db`、`db_connection_lock` |
-| 2 | `persistence/chat_message_repositories.py` | 建表、追加/读取/计数/清理 | `create_message_table`、`append_message`、`list_messages`、`count_messages`、`delete_messages_for_session` |
-| 3 | `persistence/session_repositories.py` | 会话列表与标题 | `upsert_session_row`、`list_sessions_for_ui` |
-| 4 | `agents/checkpointer/thread_state_reader.py` | 只读线程快照 | `get_thread_state_snapshot`（EvoFlow 同名） |
-| 5 | `app/gateway/routers/chat.py` | 生产路由的双写接线（01.6 才建，本章只读不写） | `_safe_append` |
-| 6 | `tests/persistence/test_ch01_02_messages.py` | 消息仓储行为 | 2 个用例，代码见 2.1 |
+检查点里没有完整对话，这是设计选择：要正文去消息表。读路径不 compile 图，避免刷新页面变成秒级。`_json_safe` 为什么必须存在，见 [04 线程快照](./04-线程快照-只回三个键)§5.2。
 
 ### 2.5 失败隔离
 
@@ -307,7 +190,11 @@ def _safe_append(thread_id: str, role: str, content: str) -> None:
 | `tests/persistence/test_ch01_02_messages.py` | `test_message_repository_is_scoped_by_thread` | seq 连续、不同会话从 1 开始、limit 取最近、计数与按会话删除 |
 | 同上 | `test_limit_keeps_ascending_order` | `limit=2` 拿到的是第 2、3 条且仍升序 |
 | `tests/persistence/test_ch01_02_sessions.py` | `test_title_kept_after_first_message` | 第二轮传新标题不覆盖旧的，`updated_at` 变新 |
+| `tests/persistence/test_ch01_02_sessions.py` | `test_empty_title_keeps_old_one` | 完全不带标题时不把已有标题清空 |
 | `tests/persistence/test_ch01_02_thread_state.py` | `test_snapshot_only_three_keys` | 只回 `checkpoint_id` / `values` / `metadata`，`values` 里的消息被转成可 JSON 的 dict |
+| 同上 | `test_none_returns_none` | 空 checkpoint 返回 `None`，不是空 dict |
+
+合计 6 个用例，加 01.1 的 11 个 → `make test` 应为 **17 passed**。每个用例挡什么错，见 [06 测试](./06-测试-六个用例各挡什么错)。
 
 ### 3.2 运行
 
@@ -328,14 +215,18 @@ make test                                  # 全量
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test        # 期望 15 passed（01.1 的 11 + 本章 4）
+make test        # 期望 17 passed（01.1 的 11 + 本章 6）
 make lint        # All checks passed!
 ```
 
 再手动走一遍回读：
 
 ```bash
-.venv/bin/python3.12 -m agentflowbot ask "你好"          # 不传 --thread 就不落库，跟 01.1 一样 echo
+export AGENTFLOWBOT_DB_PATH=/tmp/t.db                    # 别污染真实库
+.venv/bin/python3.12 -m agentflowbot ask "你好" --thread t1
+.venv/bin/python3.12 -m agentflowbot ask "再说一句" --thread t1
+.venv/bin/python3.12 -m agentflowbot history t1          # seq=1..4
+.venv/bin/python3.12 -m agentflowbot ask "你好"           # 不传 --thread：不落库，同 01.1
 ```
 
 失败先查两处：
