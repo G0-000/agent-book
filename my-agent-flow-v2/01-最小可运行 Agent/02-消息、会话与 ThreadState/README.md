@@ -219,6 +219,24 @@ make test        # 期望 17 passed（01.1 的 11 + 本章 6）
 make lint        # All checks passed!
 ```
 
+### 4.1 手工施工进度（按盘上文件核对，2026-12-11）
+
+| 文件 | 状态 | 证据 / 缺什么 |
+|---|---|---|
+| `persistence/db.py` | ✅ | 文件库 + 懒连接 + RLock，跨进程读写通过 |
+| `persistence/chat_message_repositories.py` | ✅ | 5 个函数齐全 |
+| `persistence/session_repositories.py` | ✅ | 标题 `row[0] if row[0] else clipped` |
+| `persistence/__init__.py` | ✅ | `init_schema()` + 统一导出；`from agentflowbot.persistence import init_schema` 可用 |
+| `cli/main.py` | ✅ | `--thread` / `history` / `--limit` 全部可用，端到端跑通 seq 1..4 |
+| `agents/checkpointer/thread_state_reader.py` | ⬜ 0 字节 | 缺 `_json_safe`、`get_thread_state_snapshot` |
+| `tests/persistence/test_ch01_02_messages.py` | ◐ 1 / 2 个用例 | 缺 `test_limit_keeps_ascending_order` |
+| `tests/persistence/test_ch01_02_sessions.py` | ⬜ 0 字节 | 缺 2 个用例 |
+| `tests/persistence/test_ch01_02_thread_state.py` | ⬜ 0 字节 | 缺 2 个用例 |
+
+按此刻盘面跑 `make test` 是 **12 passed**（01.1 的 11 + messages 的 1）。补齐上面四行才到 17。
+
+> 口径：「✅」= 文件写完且我按本章命令实际跑过；「◐」= 写了一半；「⬜」= 0 字节。不要凭文件名判断完成。
+
 再手动走一遍回读：
 
 ```bash
