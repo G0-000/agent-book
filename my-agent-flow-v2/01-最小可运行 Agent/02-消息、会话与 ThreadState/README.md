@@ -231,11 +231,11 @@ make lint        # All checks passed!
 | `cli/main.py` | ✅ | `--thread` / `history` / `--limit` 全通，端到端 seq 1..4 |
 | `agents/checkpointer/thread_state_reader.py` | ✅ | `_json_safe` + `get_thread_state_snapshot`；`AIMessage` 能 json.dumps |
 | `agents/checkpointer/__init__.py` | ✅ | 空文件，存在即可 |
-| `tests/persistence/test_ch01_02_messages.py` | ◐ 1 / 2 个用例 | 缺 `test_limit_keeps_ascending_order` |
-| `tests/persistence/test_ch01_02_sessions.py` | ⬜ 0 字节 | 缺 2 个用例 |
-| `tests/persistence/test_ch01_02_thread_state.py` | ⬜ 0 字节 | 缺 2 个用例 |
+| `tests/persistence/test_ch01_02_messages.py` | ✅ | 2 个用例：thread 隔离 + limit 取尾部仍升序 |
+| `tests/persistence/test_ch01_02_sessions.py` | ✅ | 2 个用例：标题不被覆盖、空标题保留旧值 |
+| `tests/persistence/test_ch01_02_thread_state.py` | ✅ | 2 个用例：精确三键、`None` → `None` |
 
-按此刻盘面跑 `make test` 是 **12 passed**（01.1 的 11 + messages 的 1），`make lint` 全绿。补齐三个测试文件才到 17。
+**2026-12-12 实测：`make test` 17 passed（01.1 的 11 + 本章 6），`make lint` All checks passed。01.2 收口。**
 
 > 口径：「✅」= 文件写完且我按本章命令实际跑过；「◐」= 写了一半；「⬜」= 0 字节。不要凭文件名判断完成。
 
