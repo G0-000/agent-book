@@ -1,6 +1,6 @@
 # 第 01.3 章　Prompt 组装与指令层级
 
-[章节目录](../README.md#章节) · 上一章：[01.2 消息、会话与 ThreadState](../02-消息、会话与%20ThreadState/README.md) · 下一章：[01.4 单轮 Agent 图](../04-单轮%20Agent%20图/README.md)
+[章节目录](../README.md#章节) · **开始学习从这里进 → [学习卡 01.3](./学习卡-01.3.md)** · 上一章：[01.2 消息、会话与 ThreadState](../02-消息、会话与%20ThreadState/README.md) · 下一章：[01.4 单轮 Agent 图](../04-单轮%20Agent%20图/README.md)
 
 **一句话**：system prompt 不是一整段字符串，而是五段按优先级装进固定字符预算；预算不够时整段丢，绝不截半句。system 每次调用临时插入，不写进消息历史。
 
