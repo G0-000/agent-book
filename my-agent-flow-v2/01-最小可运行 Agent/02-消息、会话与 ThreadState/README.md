@@ -19,7 +19,7 @@ AgentFlowBot/
 └── backend/
     ├── packages/harness/agentflowbot/
     │   ├── persistence/
-    │   │   ├── ✅ __init__.py
+    │   │   ├── ⏩ __init__.py                加 init_schema() 并统一导出（本章改）
     │   │   ├── ⏩ db.py                      连接 + 写锁（本章新建）
     │   │   ├── ⏩ chat_message_repositories.py  消息表读写（本章新建）
     │   │   └── ⏩ session_repositories.py    会话表 upsert / 列表（本章新建）
@@ -33,7 +33,7 @@ AgentFlowBot/
         └── ⏩ test_ch01_02_thread_state.py
 ```
 
-**本章只动 5 个文件 + 3 个测试**
+**本章动 6 个文件 + 3 个测试**
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
 |---|---|---|---|
@@ -42,6 +42,7 @@ AgentFlowBot/
 | 3 | `persistence/session_repositories.py` | 会话 upsert（标题只写一次）、列表 | `persistence/session_repositories.py` |
 | 4 | `agents/checkpointer/thread_state_reader.py` | checkpoint → 三个字段 | `agents/checkpointer/thread_state_reader.py` |
 | 5 | `cli/main.py` | `ask --thread` 落库、`history` 回读 | `cli/main.py` |
+| 6 | `persistence/__init__.py` | 加 `init_schema()`，统一导出仓储函数 | `persistence/__init__.py` 的 `init_schema` |
 
 `app/gateway/routers/chat.py` 的双写属于 01.6 接 FastAPI 时再做，本章不建。
 
@@ -90,7 +91,7 @@ flowchart TD
 | 本章要写的东西 | EvoFlow 文件 | 具体符号（行号按 v1.3.70） |
 |---|---|---|
 | 连接与写锁 | `backend/packages/harness/evoflow/persistence/db.py` | `get_db()`（763）、`run_db_transaction()`（441） |
-| seq 递增 | `persistence/chat_message_repositories.py` | `_next_seq()`（87）：`SELECT COALESCE(MAX(seq),0)`，锁内加 1 |
+| seq 递增 | `persistence/chat_message_repositories.py` | `append_message()`：一条 `INSERT ... SELECT COALESCE(MAX(seq),0)+1 ... RETURNING seq`，不拆两步 |
 | 追加消息 | 同上 | `append_message()`（889）：签名带 `role / content / conn / seq` |
 | 读消息 | 同上 | `list_messages()`（1146）：`ORDER BY seq DESC LIMIT ?` 再 `reversed()` |
 | 计数 | 同上 | `count_messages()`（685） |
@@ -219,21 +220,22 @@ make test        # 期望 17 passed（01.1 的 11 + 本章 6）
 make lint        # All checks passed!
 ```
 
-### 4.1 手工施工进度（按盘上文件核对，2026-12-11）
+### 4.1 手工施工进度（按盘上文件核对，2026-12-12）
 
 | 文件 | 状态 | 证据 / 缺什么 |
 |---|---|---|
-| `persistence/db.py` | ✅ | 文件库 + 懒连接 + RLock，跨进程读写通过 |
-| `persistence/chat_message_repositories.py` | ✅ | 5 个函数齐全 |
-| `persistence/session_repositories.py` | ✅ | 标题 `row[0] if row[0] else clipped` |
-| `persistence/__init__.py` | ✅ | `init_schema()` + 统一导出；`from agentflowbot.persistence import init_schema` 可用 |
-| `cli/main.py` | ✅ | `--thread` / `history` / `--limit` 全部可用，端到端跑通 seq 1..4 |
-| `agents/checkpointer/thread_state_reader.py` | ⬜ 0 字节 | 缺 `_json_safe`、`get_thread_state_snapshot` |
+| `persistence/db.py` | ✅ | 文件库 + 懒连接 + RLock；`get_db()` 两次返回同一连接 |
+| `persistence/chat_message_repositories.py` | ✅ | 5 个函数齐全；`append_message` 已合成一条 `INSERT ... SELECT ... RETURNING seq`，10 进程 × 40 条 = 400/400 无重号 |
+| `persistence/session_repositories.py` | ✅ | 标题 `row[0] if row[0] else clipped`；8 进程并发 upsert 未撞主键 |
+| `persistence/__init__.py` | ✅ | `init_schema()` + 统一导出 |
+| `cli/main.py` | ✅ | `--thread` / `history` / `--limit` 全通，端到端 seq 1..4 |
+| `agents/checkpointer/thread_state_reader.py` | ✅ | `_json_safe` + `get_thread_state_snapshot`；`AIMessage` 能 json.dumps |
+| `agents/checkpointer/__init__.py` | ✅ | 空文件，存在即可 |
 | `tests/persistence/test_ch01_02_messages.py` | ◐ 1 / 2 个用例 | 缺 `test_limit_keeps_ascending_order` |
 | `tests/persistence/test_ch01_02_sessions.py` | ⬜ 0 字节 | 缺 2 个用例 |
 | `tests/persistence/test_ch01_02_thread_state.py` | ⬜ 0 字节 | 缺 2 个用例 |
 
-按此刻盘面跑 `make test` 是 **12 passed**（01.1 的 11 + messages 的 1）。补齐上面四行才到 17。
+按此刻盘面跑 `make test` 是 **12 passed**（01.1 的 11 + messages 的 1），`make lint` 全绿。补齐三个测试文件才到 17。
 
 > 口径：「✅」= 文件写完且我按本章命令实际跑过；「◐」= 写了一半；「⬜」= 0 字节。不要凭文件名判断完成。
 
@@ -252,7 +254,7 @@ export AGENTFLOWBOT_DB_PATH=/tmp/t.db                    # 别污染真实库
 | 症状 | 先查 |
 |---|---|
 | `limit=2` 拿到第 1、2 条 | SQL 里是不是只写了 `DESC LIMIT`，忘了外层再 `ORDER BY seq` |
-| 两个 thread 的 seq 互相影响 | `_next_seq` 的 `WHERE` 是不是漏了 `thread_id` |
+| 两个 thread 的 seq 互相影响 | `INSERT ... SELECT` 的 `WHERE` 是不是漏了 `thread_id` |
 
 ## 5. 完整化与边界
 
