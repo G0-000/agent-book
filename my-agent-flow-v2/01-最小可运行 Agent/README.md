@@ -8,15 +8,23 @@
 
 ## 运行与验收
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
+本篇的验收对象是手写工程 `AgentFlowBot`（`/Users/main/AgentFlowBot`），基准是 `EvoFlow`（v1.3.70，只读）。01.1–01.3 已落地，01.4–01.6 待写。
 
-执行目录：`my-agent-flow/backend`
+执行目录：`AgentFlowBot/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_graph.py tests/chapters/test_ch01_05_tool_loop.py tests/chapters/test_ch01_06_e2e.py -q
+make test    # 当前 25 passed（01.1 11 + 01.2 6 + 01.3 8）
+make lint    # All checks passed!
 ```
 
-这个实验验证工具注册、执行、结果回灌和停止。流式事件和真实模型选工具能力需要各自的用例。
+| 章 | 验收看到什么 | 状态 |
+|---|---|---|
+| 01.1 | `make test` 11 passed；`make ask q="你好"` 打 `echo: 你好` | ✅ |
+| 01.2 | 17 passed；`ask --thread t1` 两次后 `history t1` 出 seq 1..4 | ✅ |
+| 01.3 | 25 passed；`build_system_prompt()` 484 字符、带记忆 543 字符 | ✅ |
+| 01.4–01.6 | 工具注册 → 执行 → 结果回灌 → 停止 | ⬜ |
+
+每章都以「能跑出上表那一行」为过关线；数字对不上就别进下一章。
 
 ## 章节
 
