@@ -148,6 +148,16 @@ AgentFlowBot/
 | 超预算：整段丢 vs 截断 | 整段丢 | 某段彻底消失 | 换成按 token 算预算时重评（第 09 篇） |
 | system：每轮重拼 vs 存进 state | 每轮重拼、调用时插 | 每轮 token 多算一次 | 长会话 + 稳定 prompt 时可以缓存（EvoFlow 用指纹做缓存） |
 
+### 2.5 常量分三层，别都塞进 config
+
+| 类型 | 判断 | 放哪 | 本章实例 |
+|---|---|---|---|
+| 配置 | 换部署才变，改完不用重跑测试 | `config.yaml` + `AppConfig` | Agent 名字（01.4 接线） |
+| 代码常量 | 改完必须重跑测试，改的是算法结构 | 源码模块 | `PROMPT_MAX_CHARS`、`PRIORITY_*` |
+| 文案 | 改完必须重跑测试，改的是措辞/安全语义 | `prompt_blocks.py` | 四段规则块、`MEMORY_BOUNDARY_PREFIX` |
+
+EvoFlow 同款分法：`agent_name` 在 `config/agents_config.py`，TIER 预算在 `assets/injection_budget.py`，记忆边界硬编码在 `prompt.py`。
+
 ## 3. 内嵌测试
 
 ### 3.1 覆盖矩阵（8 个用例）
