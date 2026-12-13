@@ -60,6 +60,9 @@ AgentFlowBot/
 
 `END` 是 LangGraph 的保留节点名，表示「没有下一步」。
 
+两个词要先分清：`Annotated[T, f]` 是「类型 T + 附注 f」，运行时 f 不校验任何东西；LangGraph 只约定一件事——键写成 `Annotated[T, f]` 时 `f` 是 reducer，写成裸 `T` 就没 reducer、节点返回值直接覆盖。`add_messages` 就是 `messages` 的 reducer，签名 `(旧值, 更新) -> 新值`：新 id 追加、已存在的 id 原地替换。详见 §4.1。
+
+
 ### 1.2 本章的图
 
 ```text
