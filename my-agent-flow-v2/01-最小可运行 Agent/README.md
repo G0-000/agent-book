@@ -8,12 +8,12 @@
 
 ## 运行与验收
 
-本篇的验收对象是手写工程 `AgentFlowBot`（`/Users/main/AgentFlowBot`），基准是 `EvoFlow`（v1.3.70，只读）。01.1–01.3 已落地，01.4–01.6 待写。
+本篇的验收对象是手写工程 `AgentFlowBot`（`/Users/main/AgentFlowBot`），基准是 `EvoFlow`（v1.3.70，只读）。01.1–01.6 全部落地（最小闭环收口，48 passed）。
 
 执行目录：`AgentFlowBot/backend`
 
 ```bash
-make test    # 当前 25 passed（01.1 11 + 01.2 6 + 01.3 8）
+make test    # 当前 48 passed（01.1 11 + 01.2 6 + 01.3 8 + 01.4 7 + 01.5 6 + 01.6 10）
 make lint    # All checks passed!
 ```
 
@@ -22,7 +22,9 @@ make lint    # All checks passed!
 | 01.1 | `make test` 11 passed；`make ask q="你好"` 打 `echo: 你好` | ✅ |
 | 01.2 | 17 passed；`ask --thread t1` 两次后 `history t1` 出 seq 1..4 | ✅ |
 | 01.3 | 25 passed；`build_system_prompt()` 484 字符、带记忆 543 字符 | ✅ |
-| 01.4–01.6 | 工具注册 → 执行 → 结果回灌 → 停止 | ⬜ |
+| 01.4 | 32 passed；`make run q="你好"` 走图打 `echo: 你好`，state 只有 human/ai | ✅ |
+| 01.5 | 38 passed；工具结果回灌成 `human/ai/tool/ai`，2 轮上限收手 | ✅ |
+| 01.6 | 48 passed；`make stream q="你好"` 打 start/delta/end 三条 SSE | ✅ |
 
 每章都以「能跑出上表那一行」为过关线；数字对不上就别进下一章。
 

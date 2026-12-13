@@ -1,340 +1,235 @@
 # 第 01.5 章　工具调用循环
 
-[章节目录](../README.md#章节) · [agent_learning · Function Calling 与调用 ID](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/02_function_calling.md)
+[章节目录](../README.md#章节) · **开始学习从这里进 → [学习卡 01.5](./学习卡-01.5.md)** · 上一章：[01.4 单轮 Agent 图](../04-单轮%20Agent%20图/README.md) · 下一章：[01.6 流式输出、重试与中断](../06-流式输出、重试与中断/README.md)
 
-**知识点**　工具 schema 描述模型可以提出什么请求。应用完成执行后把原调用 ID 带回，模型才能关联观察结果。
+**一句话**：模型说「我要读 release.md」，图就去执行、把结果塞回去、再问模型一次；重复到模型不再要工具为止，最多 4 轮。
 
-**动手观察**　运行 01 篇实验，跟踪 c1 从 Call 到 Result；把注册名换掉观察错误回灌，再比较仿写项目中的 ToolMessage 断言。
+本章**改 1 个、新建 4 个代码文件 + 1 个测试文件**，收口线从 32 涨到 **38 passed**。
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习根目录与Python环境；本章只依赖01.4的 `build_graph`。工具注册表本章使用最小 `schemas()/call()` 接口，03.1再实现正式 `ToolRegistry`。
+**前置**：01.4 的 `build_graph()` / `run_once()`（本章整体覆盖 `graph.py`）、01.4 的 `fakes.py`。
 
-**本章结束后你能**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
+**本章结束后你能**：
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+- 说清 ReAct 循环的三条不变量：只认最后一条 AI 的 `tool_calls`、每条 call 必须有配对的 `ToolMessage`、工具异常不炸图
+- 看着图跑完 `ai → tool → ai` 三条消息，能指出哪条是模型要工具、哪条是工具结果
+- 用 `read_note` 读到文件，并知道为什么 `../` 读不出去
+- 造一个死循环的模型，看它 2 轮后被 `max_steps` 拦下
+
+**本章目录结构**（相对 `AgentFlowBot/`；✅ 已有，⏩ 新建，✏️ 追加/覆盖）
 
 ```text
+AgentFlowBot/
 └── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── agents/
-    │               └── lead_agent/
-    │                   └── graph.py ← 本章新建/修改
+    ├── packages/harness/agentflowbot/
+    │   ├── agents/
+    │   │   ├── ✏️ state.py                    加 tool_rounds / stopped 两个字段
+    │   │   └── lead_agent/
+    │   │       └── ✏️ graph.py                整体覆盖：双节点 + 两条条件边
+    │   ├── tools/
+    │   │   ├── ⏩ __init__.py                  空（包标记）
+    │   │   ├── ⏩ registry.py                  ToolSpec / ToolRegistry / default_registry
+    │   │   └── builtin/
+    │   │       ├── ⏩ __init__.py
+    │   │       └── ⏩ read_note.py             make_read_note：带边界检查的读文件
+    │   └── cli/
+    │       └── ✏️ main.py                      run_agent 传 tools=default_registry()
     └── tests/
         └── agents/
-            └── test_ch01_05_tool_loop_minimal.py ← 本章正文测试
+            └── ⏩ test_ch01_05_tools.py         6 个用例
 ```
+
+| # | 文件 | 干什么 | 对应 EvoFlow |
+|---|---|---|---|
+| 1 | `tools/registry.py` | 名字 → 描述 → schema → 实现的表；`schemas()` 给 `bind_tools` | `tools/__init__.py` 的 `get_available_tools(...)`（汇总 `BaseTool`） |
+| 2 | `tools/builtin/read_note.py` | 第一个工具：读笔记 + 目录穿越防护 + 截断 | `tools/builtins/*` 的文件类工具（resolve + root 校验 + 读取上限） |
+| 3 | `agents/lead_agent/graph.py`（覆盖） | model ↔ tools 双节点、两条条件边、`DEFAULT_MAX_STEPS=4` | `agents/lead_agent/agent.py:1517` 的 `create_agent(...)` 内部那张 ReAct 图 |
+| 4 | `agents/state.py`（+2 字段） | `tool_rounds`、`stopped` | `agents/thread_state.py::ThreadState` 里的控制字段 |
+| 5 | `tests/agents/test_ch01_05_tools.py` | 6 个用例，一条不变量一个 | 无 |
 
 ## 1. 功能与知识点
 
-### 功能
+### 1.1 循环长什么样
 
-模型不会自己执行工具，它只发 `tool_calls`；图负责执行并回灌：
+```text
+invoke({"messages":[Human("现在什么版本")]})
+        │
+        ▼
+   ┌─────────┐  最后一条 AI 没有 tool_calls
+   │  model  │ ──────────────────────────────→ END
+   └─────────┘
+        │ 最后一条 AI 有 tool_calls
+        ▼
+   ┌─────────┐  逐条执行 → 每条一个 ToolMessage
+   │  tools  │ ──→ model（除非 stopped）
+   └─────────┘
+```
 
-1. **模型发工具请求**：`AIMessage(tool_calls=[{name, args, id}])`。
-2. **图执行工具**：逐条调到 `ToolExecutor`（有中间件）或 `registry.call`（无中间件）。
-3. **结果回灌**：每条结果成为一个 `ToolMessage(content, tool_call_id)`，回到模型。
-4. **路由判停**：还有 `tool_calls` 且未超轮次 → 回 `tools`；否则 → `END`。
+一次带工具的完整对话，state 里长这样：
 
-`max_tool_rounds` 默认 4，按 `ToolMessage` 数量计已用轮次。
+```text
+['human', 'ai', 'tool', 'ai']
+  问题     要工具   工具结果  最终回答
+```
 
-### 知识点如何体现
+### 1.2 三条不变量（本章真正的考点）
 
-| 知识点 | 在本功能里体现为 | 可观察证据 |
-|---|---|---|
-| 工具结果必须带 call_id | `ToolMessage(tool_call_id=call_id)` | 模型能对上「哪个请求的结果」 |
-| 工具失败也要回灌 | 异常转 `ERROR: Type: msg` 字符串 | `test_tool_error_is_fed_back` |
-| 轮次上限防死循环 | `used < max_tool_rounds` | 超限后直接 END |
-| 批内逐条执行 | 一个 `for` 遍历全部 `tool_calls` | 多个调用各有自己的结果 |
-| 执行器是唯一边界 | 有 `tool_executor` 就不再直接 `registry.call` | 审计/策略只在一处生效 |
+| # | 不变量 | 违反的后果 | 本章对应 |
+|---|---|---|---|
+| 1 | 只看**最后一条**消息、且必须是 `AIMessage` | 拿「任意一条 AI 有 tool_calls」判断 → 工具执行完又跳回 tools，死循环 | `route_after_model` |
+| 2 | 每条 `tool_call` 都要有一条 `ToolMessage`，`tool_call_id` 逐字对齐 | 厂商 400：`tool_call_id` 未配对；本地版直接报错 | `_tool_message`、上限分支也要应答 |
+| 3 | 工具异常转成错误文本，不抛出去 | 一个工具 bug 让整个请求 500；堆栈泄漏本地路径 | `call_tools` 的 `except` |
 
-**最小验收**：模型第一轮要求调 `echo`，第二轮看到 `ToolMessage` 后给最终回答；`model.calls == 2`。
+### 1.3 工具 schema 长什么样
+
+```json
+{
+  "name": "read_note",
+  "description": "读取笔记目录下某个 .md 文件的全文。需要查资料、引用笔记内容时用。",
+  "parameters": {
+    "type": "object",
+    "properties": {"path": {"type": "string", "description": "相对笔记目录的文件名，例：release.md；不要传绝对路径"}},
+    "required": ["path"]
+  }
+}
+```
+
+模型只看这三样，看不到 Python 函数。
+
+### 1.4 为什么错误也要回灌给模型
+
+工具失败有三种：点名不存在、参数不对、实现抛异常。三种都**不是程序 bug**，是模型该知道的事实：
+
+- 「没有 read_note 这个工具，可用的是 X、Y」→ 模型换工具
+- 「文件不存在：chapter9.md」→ 模型换文件名或直接答
+- 「已达最大工具轮次 4」→ 模型收手，给结论
+
+如果直接抛异常终止，前两种模型永远学不会；第三种直接超时。
 
 ## 2. 最小实现 {#implementation}
 
-```mermaid
-flowchart TD
-    A[call_model] --> B{最后一条有 tool_calls?}
-    B -- 否 --> C[END]
-    B -- 是 --> D{已用 ToolMessage < max?}
-    D -- 否 --> C
-    D -- 是 --> E[call_tools 逐条执行]
-    E --> F[ToolExecutor / registry.call]
-    F --> G[ToolMessage 回灌]
-    G --> A
-```
+**顺序不许换**：先加状态字段 → 再写工具表 → 再写一个工具 → 再改图 → 最后测试。
 
-### 2.1 执行与回灌
+### 2.1 六步
 
-my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py
-```python
-# 文件：myagentflow/agents/lead_agent/graph.py
-# 作用：在 01.4 的单轮图上加「工具循环」：模型要求调工具 -> 执行 -> 结果回灌 -> 模型再决定。
-# 三个节点/函数各管一件事：
-#   call_model        调模型（有工具时先把 schema 绑给模型）
-#   call_tools        执行模型要求的全部工具调用，产出 ToolMessage
-#   route_after_model 模型说完后决定：去 tools 还是 END（并限制最大轮数防死循环）
-from typing import Any
+| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
+|---|---|---|---|
+| 1 | `state.py` 加 `tool_rounds` / `stopped` | `graph.invoke` 不报 schema 错 | `agents/thread_state.py:77`（控制类字段怎么放） |
+| 2 | `tools/registry.py` | `registry.schemas()` 返回三个键 | `tools/__init__.py::get_available_tools` |
+| 3 | `tools/builtin/read_note.py` | 读得到文件、`../` 读不到 | `tools/builtins/` 的文件类工具 |
+| 4 | `graph.py` 加 `tools` 节点 | 一轮工具后 state 是 human/ai/tool/ai | `create_agent` 内部的 tools 节点 |
+| 5 | 加两条条件边 | 不要工具时第一轮就结束 | `create_agent` 内部的 `should_continue` 判定 |
+| 6 | 6 个用例 | `make test` 38 passed | — |
 
-from langchain_core.messages import SystemMessage, ToolMessage
-from langchain_core.runnables import RunnableConfig
-from langgraph.graph import END, START, MessagesState, StateGraph
+### 2.2 文件页
 
-def build_graph(model: Any, checkpointer: Any = None, *, tools: Any = None,
-                tool_executor: Any = None, on_tool_result: Any = None,
-                system_prompt: str = "", max_tool_rounds: int = 4):
-    """编译并返回带工具循环的图。
+| 文件 | 页 | 关键符号 |
+|---|---|---|
+| `tools/registry.py` | [01 工具表](./01-工具表.md) | `ToolSpec`、`ToolRegistry`、`default_registry` |
+| `tools/builtin/read_note.py` | [02 读笔记工具](./02-读笔记工具.md) | `make_read_note`、`MAX_NOTE_CHARS` |
+| `agents/state.py` + `graph.py` | [03 图加工具分支](./03-图加工具分支.md) | `build_graph`、两个路由、`DEFAULT_MAX_STEPS` |
+| `tests/agents/test_ch01_05_tools.py` | [04 测试-六个用例](./04-测试-六个用例.md) | 6 个用例 |
 
-    model: 需实现 invoke(messages)->AIMessage；有工具时还需支持 bind_tools(schemas)。
-    tools: 需实现 schemas() 与 call(name, args)；为 None 时退化为单轮图。
-    max_tool_rounds: 最多执行几轮工具，防止模型反复要求调用同一工具。
-    """
-    graph = StateGraph(MessagesState)
+### 2.3 三个取舍
 
-    def call_model(state: MessagesState):
-        messages = list(state["messages"])
-        if system_prompt:
-            messages = [SystemMessage(content=system_prompt), *messages]   # 临时注入，不进历史
-        # 有工具 → 把工具 schema 绑到模型上，模型才会在回复里给出 tool_calls
-        bound = model.bind_tools(tools.schemas()) if tools is not None else model
-        return {"messages": [bound.invoke(messages)]}
-
-    def call_tools(state: MessagesState, config: RunnableConfig):
-        # 只看最后一条 AI 消息里的 tool_calls（模型一次可以要求多个工具）。
-        conf = (config or {}).get("configurable", {})
-        thread_id = str(conf.get("thread_id") or "")
-        run_id = str(conf.get("run_id") or "")
-        approval_id = str(conf.get("approval_id") or "")
-        results = []
-        for call in getattr(state["messages"][-1], "tool_calls", None) or []:
-            name = str(call.get("name") or "")
-            args = call.get("args") or {}
-            call_id = str(call.get("id") or "")        # 必须原样带回，模型才能对上「这是哪次调用的结果」
-            try:
-                if tool_executor is not None:
-                    output = tool_executor.execute(
-                        name, args, tool_call_id=call_id, thread_id=thread_id,
-                        run_id=run_id,
-                        metadata={"approval_id": approval_id} if approval_id else None,
-                    )
-                else:
-                    output = tools.call(name, args)
-                content = str(output)
-                if on_tool_result is not None:
-                    on_tool_result(name, args, output, config)
-            except Exception as exc:
-                # 工具出错不抛出，而是把错误文本当结果回灌，让模型自己决定重试或解释
-                content = f"ERROR: {type(exc).__name__}: {exc}"
-            results.append(ToolMessage(content=content, tool_call_id=call_id))
-        return {"messages": results}
-
-    def route_after_model(state: MessagesState):
-        """条件边的路由函数：返回节点名或 END。"""
-        last = state["messages"][-1]
-        if not getattr(last, "tool_calls", None):
-            return END                                 # 模型不再要工具 → 对话结束
-        # 用历史里 ToolMessage 的数量近似「已执行的轮数」；达到上限就强制停止
-        used = sum(isinstance(message, ToolMessage) for message in state["messages"])
-        return "tools" if tools is not None and used < max_tool_rounds else END
-
-    graph.add_node("call_model", call_model)
-    graph.add_edge(START, "call_model")
-    if tools is not None:
-        graph.add_node("tools", call_tools)
-        # 条件边：route_after_model 返回 "tools" 就去工具节点，返回 END 就结束
-        graph.add_conditional_edges("call_model", route_after_model, {"tools": "tools", END: END})
-        graph.add_edge("tools", "call_model")           # 工具结果回灌 → 再调模型
-    else:
-        graph.add_edge("call_model", END)               # 没有工具：与 01.4 相同的单轮图
-    return graph.compile(checkpointer=checkpointer)
-```
-
-一个工具挂了，不影响同批其它调用；错误本身会作为带原调用 ID 的 `ToolMessage` 回灌。
-
-### 2.2 实现步骤
-
-01.4 已在同一练习项目创建单轮图。本章把上方完整 `build_graph` 实现放入同一 `graph.py`，再加入下面的最小工具对象和测试。工具对象提供 `schemas()` 与 `call(name, args)`。
-
-### 2.3 路由
-
-`route_after_model` 只检查最后一条消息；`ToolMessage` 总数达到 `max_tool_rounds` 就停。不要扫描整段历史里的旧 `tool_calls`，否则后续纯文本轮次也会误走工具节点。
-
-只看「最后一条 AI 消息」有没有工具请求。如果看整个历史，第一轮调过工具后，即使用户问的是纯文本，也会被误判成要继续调工具。
-
-### 2.4 失败点
-
-- 未知工具：`KeyError` 被捕获，回灌 `ERROR: KeyError`；模型下一轮通常会换工具或说明。
-- 参数不合法：工具函数自己抛错，同样回灌。
-- 模型反复调同一个工具：靠 `max_tool_rounds` 兜底，不靠 prompt 自觉。
-
-继续使用 01.1 初始化、01.3 安装 LangGraph 的练习根目录。保存下方测试文件：
-
-my-agent-flow/backend/tests/agents/test_ch01_05_tool_loop_minimal.py
-```python
-# 文件：backend/tests/agents/test_ch01_05_tool_loop_minimal.py
-# 验证点：① 工具结果带原 call_id 回灌；② 工具抛错时错误文本回灌而不是中断；③ 达到最大轮数后停止。
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-
-from myagentflow.agents.lead_agent.graph import build_graph
-
-def tool_call(call_id="call-1"):
-    """构造一个模型发起的工具调用（和 LangChain AIMessage.tool_calls 里的元素同构）。"""
-    return {"name": "echo", "args": {"text": "hello"}, "id": call_id, "type": "tool_call"}
-
-class ScriptedModel:
-    """按剧本依次回复的模型替身：第一次回 tool_calls，第二次回普通文本。"""
-
-    def __init__(self, responses):
-        self.responses = list(responses)
-        self.calls = []
-
-    def bind_tools(self, schemas):   # 图会调用 bind_tools；替身直接返回自身
-        return self
-
-    def invoke(self, messages):
-        self.calls.append(list(messages))
-        return self.responses.pop(0)  # 弹出下一条预设回复
-
-class EchoTools:
-    """最小工具集：只有一个 echo 工具，原样返回参数 text。"""
-
-    def __init__(self, fail=False):
-        self.fail = fail
-        self.calls = []
-
-    def schemas(self):
-        # 给模型看的工具说明：名字 + 描述（真实项目还有 JSON Schema 参数）
-        return [{"name": "echo", "description": "Echo text"}]
-
-    def call(self, name, args):
-        self.calls.append((name, args))
-        if self.fail:
-            raise KeyError(name)          # 模拟工具内部出错
-        if name != "echo":
-            raise KeyError(name)          # 未知工具
-        return args["text"]
-
-def test_tool_loop_executes_and_feeds_back_call_id():
-    # 剧本：第 1 次模型要求调 echo；第 2 次模型看到结果后回复 "done"
-    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="done")])
-    tools = EchoTools()
-    graph = build_graph(model, tools=tools)
-    result = graph.invoke({"messages": [HumanMessage(content="run echo")]})
-    # 第 2 次调模型时，消息里应有一条 ToolMessage，内容是工具返回值，id 等于发起时的 call_id
-    returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
-    assert returned.content == "hello"
-    assert returned.tool_call_id == "call-1"
-    assert result["messages"][-1].content == "done"
-
-def test_tool_error_is_fed_back():
-    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call()]), AIMessage(content="handled")])
-    graph = build_graph(model, tools=EchoTools(fail=True))
-    graph.invoke({"messages": [HumanMessage(content="run echo")]})
-    returned = next(message for message in model.calls[1] if isinstance(message, ToolMessage))
-    assert returned.content.startswith("ERROR: KeyError:")   # 错误被包装成文本回灌
-    assert returned.tool_call_id == "call-1"
-
-def test_max_tool_rounds_stops_repeated_calls():
-    # 剧本：模型连续两次都要求调工具；max_tool_rounds=1 → 只执行一次就停
-    model = ScriptedModel([AIMessage(content="", tool_calls=[tool_call("a")]), AIMessage(content="", tool_calls=[tool_call("b")])])
-    tools = EchoTools()
-    graph = build_graph(model, tools=tools, max_tool_rounds=1)
-    graph.invoke({"messages": [HumanMessage(content="keep calling")]})
-    assert len(model.calls) == 2       # 模型共被调 2 次（第 2 次后不再执行工具）
-    assert len(tools.calls) == 1       # 工具只执行 1 次
-```
-
-从同一练习根目录运行：
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
-```
-
-预期 `3 passed`。工具返回与异常都以原 `tool_call_id` 回灌；达到轮数上限后不再执行第二次调用。
-
-### 2.5 为什么不让节点直接调工具函数
-
-练习默认由图直接调用 `tools.call`。`build_graph` 同时留有可选 `tool_executor` 与 `on_tool_result` 接口：有执行器时，图把 `thread_id`、`run_id`、`tool_call_id` 和 `approval_id` 一并传入；03.2用它接入审计链，03.7接入审批，03.4用结果回调关联后台任务。
-
-### 2.6 为什么用 `ToolMessage` 而不是拼成一条 user 消息
-
-`ToolMessage` 带 `tool_call_id`，是协议层可对齐的结果；拼成自然语言会丢掉「这是哪个请求的返回值」，模型只能靠猜测。
+| 取舍 | 本章选择 | 代价 | 什么时候换 |
+|---|---|---|---|
+| 工具定义用 dataclass + dict vs `BaseTool` | dataclass + dict | 少了 `args_schema` 的类型校验、异步、回调 | 03 篇做真工具生态时换 `BaseTool` |
+| 轮次上限 4 | 硬编码常量 | 复杂任务不够用 | 02 篇做预算时按 token 动态算 |
+| 错误回灌成文本 | 文本 | 模型可能把错误当成「事实」引用 | 03 篇加 `error_recovery` 中间件 |
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵
+### 3.1 覆盖矩阵（6 个用例）
 
-| 类型 | 用例 | 验证什么 |
-|---|---|---|
-| 正常 | `test_tool_loop_executes_and_feeds_back_call_id` | schema 绑定、执行、ToolMessage、最终回答 |
-| 失败 | `test_tool_error_is_fed_back` | 未知工具错误回灌，模型仍能收尾 |
-| 边界 | `test_max_tool_rounds_stops_repeated_calls` | 达到上限停止，不无限循环 |
+| # | 用例 | 挡什么错 | 关键断言 |
+|---|---|---|---|
+| 1 | `test_tool_result_returns_to_model` | 工具结果没回灌 / id 没对齐 | `types == ['human','ai','tool','ai']`、`tool_call_id == 'call_1'`、内容含 `v1.3.70` |
+| 2 | `test_no_tool_call_ends_immediately` | 无工具时也走 tools 节点（空转） | 只有两条消息 |
+| 3 | `test_unknown_tool_becomes_error_message` | 点名不存在的工具就崩 | 错误文本以「错误：没有注册工具」开头，且列出 `read_note` |
+| 4 | `test_tool_exception_becomes_error_not_crash` | 工具抛异常炸图 / 泄漏堆栈 | 含 `执行失败`、`RuntimeError`；不含 `Traceback` |
+| 5 | `test_max_steps_stops_loop_with_answers` | 死循环 / 上限后有不配对的调用 | 执行恰好 2 轮；最后一条是「已达最大工具轮次 2」；ai_calls == tool 消息数 |
+| 6 | `test_schemas_are_bound_without_func` | 把 `func` 也绑给模型 / schema 键多 | `set(bound[0]) == {'name','description','parameters'}` |
 
-### 3.2 运行
-
-从与 01.1 相同的练习根目录运行：
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
-```
-
-本章测试代码已完整列在 3 节；预期 `3 passed`。
-
-### 3.3 完整测试文件（可直接保存后运行）
-
-`backend/tests/agents/test_ch01_05_tool_loop_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
+**32 + 6 = 38 passed**。
 
 ## 4. 验收
 
-### 4.1 验收
-
-从与 01.1 相同的练习根目录运行：
-
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
+cd /Users/main/AgentFlowBot/backend
+make test                                   # 48 passed（含 01.6 的用例；01.5 收口时是 38）
+make lint                                   # All checks passed!
+make run q="你好"                            # echo: 你好（默认 stub 不点工具）
 ```
 
-预期：`3 passed`。失败时先查：模型替身是否实现 `bind_tools`、`max_tool_rounds` 是否被传成 0（0 表示一次都不执行）、`ToolMessage.tool_call_id` 是否和请求一致。
-
-### 4.2 空目录验收命令
+手工走一次真工具（stub 不会点工具，所以用脚本驱动）：
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/agents/test_ch01_05_tool_loop_minimal.py -q
+cd /Users/main/AgentFlowBot/backend
+mkdir -p notes && printf 'v1.3.70\n' > notes/release.md
+.venv/bin/python3.12 -c "
+import sys; sys.path.insert(0, 'tests')
+from pathlib import Path
+from langchain_core.messages import AIMessage, HumanMessage
+from agents.fakes import ScriptedModel
+from agentflowbot.agents.lead_agent.graph import build_graph
+from agentflowbot.tools.builtin.read_note import make_read_note
+from agentflowbot.tools.registry import ToolRegistry
+reg = ToolRegistry(); reg.register(make_read_note(Path('notes')))
+m = ScriptedModel([AIMessage(content='', tool_calls=[{'name':'read_note','args':{'path':'release.md'},'id':'c1'}]), AIMessage(content='版本 v1.3.70')])
+g = build_graph(m, tools=reg)
+s = g.invoke({'messages':[HumanMessage(content='什么版本')]})
+print([x.type for x in s['messages']]); print(s['messages'][2].content)
+"
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+期望：`['human', 'ai', 'tool', 'ai']` / `v1.3.70`。
+
+### 4.1 施工进度
+
+| 步 | 状态 | 证据 |
+|---|---|---|
+| 1 状态字段 | ✅ | `state.py` 三个键 |
+| 2 工具表 | ✅ | `registry.py`；用例 6 |
+| 3 read_note | ✅ | `read_note.py`；用例 1、3、4 |
+| 4 tools 节点 | ✅ | `graph.py`；用例 1 |
+| 5 条件边 + 上限 | ✅ | 用例 2、5 |
+| 6 测试 | ✅ | 6 passed |
 
 ## 5. 完整化与边界
 
-1. **参数校验**：现在工具函数自己校验；应在执行器统一按 `input_schema` 校验并返回结构化错误。
-2. **并行执行**：同批独立工具可并发，但要处理「一个失败一个成功」的部分成功。
-3. **幂等键**：重试同一 `tool_call_id` 不应重复产生副作用。
-4. **结果截断/落盘**：长输出应走 `truncate_text_to_token_budget` + `maybe_persist`，不是原样塞回模型。
-5. **审批挂起**：ask 类工具应暂停图并等待批准，而不是抛异常结束本轮（03.7 已接最小版，恢复链路未做）。
-6. **工具选择质量**：多工具时模型选错，需要 schema 描述与示例优化，属于提示词/评测问题。
+### 5.1 坑：状态里没声明的键会被静默丢掉
 
-每项都要有独立测试；当前只完成顺序循环。
+第一版 `call_tools` 返回 `{"messages": [...], "stopped": True}`，但 `AgentState` 里没有 `stopped`。图不报错，`route_after_tools` 里 `state.get("stopped")` 永远 `None` → 永远回 model → 无限循环，直到 `GraphRecursionError`（上限 10000）。
 
-### 5.1 本章不做什么
+这条坑的修法只有一句：**return 里出现的每个键，先回 state.py 声明**。
 
-- 不做并行、不做参数 schema 校验、不做幂等。
-- 不做「审批通过后自动恢复」；本轮 ask 直接以错误结束。
-- 不限制单个工具的输出长度；截断在 03.2/03.4 的工具层做。
-- 不区分「工具调用被拒绝」与「工具执行失败」，两者都是 `ERROR` 文本。
+### 5.2 坑：`add_messages` 按 id 去重，同一条消息不能重发
 
-### 5.2 下一章依赖
+`ScriptedModel.repeat_last` 第一版直接返回 `self.replies[0]`（同一个 `AIMessage` 对象）。`add_messages` 认为「这是对已有消息的更新」，state 不增长 → `last` 永远是那条旧的 → 路由一直判「要工具」→ 同样跑到递归上限。修法：每次都新建 `AIMessage`。
 
-01.6 的流式层要把 `on_tool_end` 事件透出；如果工具循环在 SSE 里静默执行，用户只能看到长时间无输出。
+### 5.3 本章不做
 
-## 审计补充：历史工具回执配对 {#audit-receipt-pairs}
+| 不做 | 为什么 | 谁做 |
+|---|---|---|
+| 工具并发执行 | 单工具单线程够验证循环 | 03 篇 |
+| 工具结果落库 | state 只留内存 | 02 篇（持久化） |
+| `bind_tools` 失败重试 | 配置错误该早暴露 | 01.6（重试只覆盖瞬时错误） |
+| 中间件（权限、日志、预算） | 循环骨架都还没有 | 03.2 |
+| 非 `read_note` 的工具 | 一个就够证明循环 | 03 篇 |
 
-当前工具循环会保留本轮 `tool_call_id`，但不会修复从历史载入的孤立或错位回执。该历史清理步骤和对应验证见[04.2 恢复前的工具回执配对](../../04-运行状态与持久化/02-Checkpoint 与恢复/README.md#audit-receipt-pairs)。
+### 5.4 与 EvoFlow 的差异（记账）
 
-跨章阅读：[ 04.2 恢复前的工具回执配对 ](../../04-运行状态与持久化/02-Checkpoint 与恢复/README.md#audit-receipt-pairs)。
+| 项 | EvoFlow | 本章 | 何时补齐 |
+|---|---|---|---|
+| 图的装配 | `create_agent()` 预置（`agent.py:1517`） | 手写 `StateGraph` | 不补：本机 `langchain.agents` 导入失败（缺 `langgraph.runtime.ExecutionInfo`） |
+| 工具类型 | `BaseTool`（带 `args_schema`、可 `ainvoke`） | `dataclass` + dict schema | 03 篇 |
+| 工具数量 | 几十个，按能力分文件 | 1 个 `read_note` | 03 篇 |
+| 上限控制 | 中间件 + 预算 + 检查点 | `max_steps=4` | 01.6 只做重试；预算在 02 篇 |
+| 图缓存 | `graph_cache.py`（LRU 12） | 每次 `build_graph` | 09 篇 |
+| 状态字段 | `ThreadState` 十几个 | 三个（messages/tool_rounds/stopped） | 02 篇逐章加 |
+
+### 5.5 下一章依赖
+
+01.6 需要：`build_graph(...)` 能在「两个节点 + 条件边」上跑（流式事件要从这里冒出来）、`ScriptedModel`（要造「先要工具再答」的剧本）、`max_steps`（中断要能验证「停在半路」）。

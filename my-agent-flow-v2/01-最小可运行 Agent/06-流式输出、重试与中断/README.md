@@ -1,377 +1,215 @@
 # 第 01.6 章　流式输出、重试与中断
 
-[章节目录](../README.md#章节) · [agent_learning · SSE、结束、取消](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/04_streaming_concurrency.md)
+[章节目录](../README.md#章节) · **开始学习从这里进 → [学习卡 01.6](./学习卡-01.6.md)** · 上一章：[01.5 工具调用循环](../05-工具调用循环/README.md) · 下一章：[第 02 篇](../../02-上下文与短期记忆/README.md)
 
-**知识点**　流式传输把一轮响应拆成有边界的事件。本章在01.4图上实现事件转换、事件边界取消检查、最终回调和终态回调；真实HTTP路由与客户端断线重连仍由后续章节负责。
+**一句话**：图还是那张图，外面加三样东西——把「吐了一个字」变成事件、把「瞬时失败」重试、把「用户点了停止」变成一次干净的收尾。
 
-**动手观察**　跑流式用例并画出 delta、done 及错误；想一想客户端从同一游标重连时应该在哪一层跳过已显示事件。
+本章**新建 3 个代码文件 + 1 个测试文件**，CLI 加 `stream` 子命令，收口线从 38 涨到 **48 passed**。
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.4建立的最小图及01.5的工具循环；本章为图事件增加流式序列化、终态和取消回调。
+**前置**：01.5 的 `build_graph()`（签名不变）、01.4 的 `fakes.py`（加一个 `StreamingModel`）。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章结束后你能**：
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+- `make stream q="你好"` 打出 `event: start` / `event: delta` / `event: end` 三条 SSE 报文
+- 说清「模型不支持流式时，为什么仍然要有一条 delta」
+- 说清「中断时为什么不能用最终答案冒充已吐出的部分」
+- 说清「哪些错能重试、哪些错一重试就是烧钱」
+
+**本章目录结构**（相对 `AgentFlowBot/`；✅ 已有，⏩ 新建，✏️ 追加）
 
 ```text
+AgentFlowBot/
 └── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── runtime/
-    │               ├── events.py ← 本章新建/修改
-    │               └── streaming.py ← 本章新建/修改
+    ├── packages/harness/agentflowbot/
+    │   ├── runtime/
+    │   │   ├── ⏩ __init__.py
+    │   │   ├── ⏩ events.py         StreamEvent + to_sse（四种事件）
+    │   │   ├── ⏩ retry.py          瞬时错误 + 指数退避
+    │   │   └── ⏩ stream.py         run_stream：双订阅 + 退化 + 中断
+    │   └── cli/
+    │       └── ✏️ main.py           加 stream 子命令与 run_stream_cli
+    ├── Makefile                     ✏️ 加 run / stream 目标
     └── tests/
-        └── runtime/
-            └── test_ch01_06_events.py ← 本章正文测试
+        ├── runtime/
+        │   └── ⏩ test_ch01_06_stream.py     9 个用例
+        ├── agents/fakes.py          ✏️ 加 StreamingModel
+        └── config/
+            └── ✏️ test_ch01_04_06_cli.py    stream 用例 1 个
 ```
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+| # | 文件 | 干什么 | 对应 EvoFlow |
+|---|---|---|---|
+| 1 | `runtime/events.py` | `StreamEvent`：start/delta/end/error + `to_sse()` | `app/gateway/routers/events.py` 的 `StreamingResponse`（事件协议） |
+| 2 | `runtime/retry.py` | `invoke_with_retry`：只重试 `TransientError`，指数退避 | `models/` 的 fallback / 凭证池（第 09 篇） |
+| 3 | `runtime/stream.py` | `run_stream`：`stream_mode=["messages","updates"]`，退化与中断 | `astream` / `astream_events` + 网关翻译 |
+| 4 | `cli/main.py` 的 `stream` | 把事件打成 SSE 到 stdout | 网关的 `text/event-stream` 响应 |
+| 5 | `tests/runtime/test_ch01_06_stream.py` | 9 个用例 | 无 |
 
 ## 1. 功能与知识点
 
-### 功能
+### 1.1 三种能力，三个不变量
 
-目标体验是一轮聊天「先出字、可中断、有终态」。本章练习实现图事件到SSE的转换、取消和收尾回调；HTTP路由、数据库 run registry 和客户端重连仍需后续集成：
-
-1. **流式**：`graph.astream_events(version="v2")` → `on_chat_model_stream` 转 `token` 事件，`on_tool_end` 转 `tool` 事件。
-2. **收敛**：成功发 `done`，异常发 `error`，取消发 `cancelled`；每个事件带递增 `seq`。
-3. **中断**：`/api/chat/cancel` 给活跃 run 打取消标记；流每处理一个图事件前检查一次。
-4. **重试**：provider 层 `max_retries`（`ChatOpenAI` 构造参数），流层不做重试。
-5. **终态**：`RunRegistry` 把 run 从 `running` 落到 `finished/error/cancelled`。
-
-### 知识点如何体现
-
-| 知识点 | 在本功能里体现为 | 可观察证据 |
+| 能力 | 不变量 | 违反的后果 |
 |---|---|---|
-| 流要可排序 | 每帧 `id: seq` + JSON 里的 `seq` | 前端可按 seq 去重 |
-| 事件类型固定 | token/tool/done/error/cancelled | `stream_graph` 按图事件调用 `EventStream.emit` |
-| 取消是信号不是强杀 | 回调只标记取消，生成器在下一事件边界收尾 | 取消集成用例 |
-| 取消检查在事件边界 | 每处理一个 raw 事件前查一次 | 取消集成用例 |
-| 取消过的 run 不许报成功 | 终态回调收到 `cancelled`，不发 `done` | 取消集成用例 |
-| 落库失败不报成功 | `on_final` 失败时发 `error` 并落 `error` 终态 | final callback 失败用例 |
+| 流式 | 事件顺序永远是 start → delta* → end | 前端先收到 delta 再收到 start，气泡顺序全乱 |
+| 退化 | 模型不吐块时，仍要发**一条** delta（内容是全文） | 上层要写两套读法；某天换模型时 UI 空白 |
+| 中断 | `end` 里的 `text` 只能是**已经吐出去的部分** | 用户点了停止，界面上突然跳出一大段没见过的文字 |
 
-**本章验收**：图产出的最终回答可转为 `done` SSE；取消和最终回调失败分别转 `cancelled`、`error`，且不会错误发成功事件。run registry 的数据库持久化仍不在当前练习中。
+### 1.2 SSE 报文长什么样
+
+```text
+event: start
+data: {"prompt": "你好"}
+
+event: delta
+data: {"text": "你"}
+
+event: end
+data: {"text": "你好呀", "stopped": false}
+
+```
+
+三条规则：`event:` 一行、`data:` 一行、**空行结尾**。客户端靠空行判断「这条收完」。`ensure_ascii=False` 让中文原样出现，日志可读。
+
+### 1.3 为什么双订阅 `["messages","updates"]`
+
+| 只订 messages | 只订 updates | 两个都订（本章） |
+|---|---|---|
+| 模型不支持流式 → 一块都收不到，拿不到全文 | 节点整段返回 → 前端等整轮跑完才见字 | 有块就用块；没块用 updates 的最终文本退化成一条 |
+
+### 1.4 为什么中断不用「杀线程」
+
+`should_stop` 是一个无参回调，每收到一块文本问一次。返回 `True` 就 `break`，然后照常发 `end`。杀线程会留下半开的 sqlite 连接、半写的日志；`break` 只是提前退出循环，资源照常释放。
+
+### 1.5 哪些错误能重试
+
+| 能重试（`TransientError`） | 不能重试 |
+|---|---|
+| 网络抖动、429 限流、502 网关 | 密钥错、参数非法、模型名不存在、schema 不合法 |
+
+全都重试等于「把配置错误延迟 30 秒再报」，而且每次重试都真花钱。所以默认 `retry_on=(TransientError,)`，要重试别的错，调用方自己包一层再抛——「哪些错能重试」因此是可 review 的代码，不是猜的。
 
 ## 2. 最小实现 {#implementation}
 
-```mermaid
-flowchart TD
-    A[POST /api/chat] --> B[RunRegistry.start]
-    B --> C[stream_graph]
-    C --> D[astream_events v2]
-    D --> E{取消标志?}
-    E -- 是 --> F[emit cancelled + on_cancel]
-    E -- 否 --> G{事件类型}
-    G -- on_chat_model_stream --> H[emit token]
-    G -- on_tool_end --> I[emit tool]
-    H --> D
-    I --> D
-    D --> J[结束: on_final + emit done]
-    D --> K[异常: on_error + emit error]
-```
+**顺序不许换**：先有事件对象 → 再写流式 → 再写重试 → 最后接 CLI。
 
-### 2.1 事件序列化
+### 2.1 六步
 
-在01.1创建的练习根目录中，先运行 `mkdir -p backend/packages/harness/myagentflow/runtime backend/tests/runtime`，再把下方完整模块保存为 `backend/packages/harness/myagentflow/runtime/events.py`。它维护单调递增序号，并同时写入 SSE 的 `id` 和 JSON 的 `seq`。
+| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
+|---|---|---|---|
+| 1 | `runtime/events.py` | `StreamEvent.delta("你").to_sse()` 格式对 | 网关 `StreamingResponse` 的事件名 |
+| 2 | `runtime/retry.py` | 前两次失败第三次成功 | `models/` 的 fallback 分支 |
+| 3 | `runtime/stream.py` | 三条事件、多块 delta | `astream_events` 的 `on_chat_model_stream` |
+| 4 | 退化分支 | 不流式的模型也有一条 delta | 网关对「非流式」的兜底 |
+| 5 | 中断分支 | `should_stop` 后 `end.stopped=True` | 前端 stop 按钮 → 后端 cancel |
+| 6 | CLI `stream` + 测试 | `make test` 48 passed | — |
 
-my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py
-```python
-# 文件：myagentflow/runtime/events.py
-# 作用：定义流式输出的两条基础件 —— 单个事件 StreamEvent，和给它编号的 EventStream。
-# SSE（Server-Sent Events）帧格式固定为四行：
-#   id: 序号 / event: 类型 / data: JSON / 空行
-# 浏览器按空行切帧，按 event 分发，按 id 续传（断线后从最后一个 id 继续）。
-from dataclasses import dataclass, field
-import json
-from typing import Any
+### 2.2 文件页
 
-@dataclass(frozen=True)
-class StreamEvent:
-    """一条流式事件。frozen=True 保证发出后不会被改。"""
-    seq: int                                     # 本连接内的递增序号，从 1 开始
-    type: str                                    # 事件类型：token / tool / done / cancelled / error
-    data: dict[str, Any] = field(default_factory=dict)   # 事件附带的数据
+| 文件 | 页 | 关键符号 |
+|---|---|---|
+| `runtime/events.py` | [01 事件与 SSE](./01-事件与SSE.md) | `StreamEvent`、`to_sse`、四个类方法 |
+| `runtime/stream.py` | [02 流式跑图](./02-流式跑图.md) | `run_stream`、`should_stop` |
+| `runtime/retry.py` | [03 重试与退避](./03-重试与退避.md) | `invoke_with_retry`、`TransientError`、`RetryExhausted` |
+| `cli/main.py` | [04 命令行-stream](./04-命令行-stream.md) | `run_stream_cli`、完整 CLI 文件 |
+| `tests/runtime/test_ch01_06_stream.py` | [05 测试-十个用例](./05-测试-十个用例.md) | 9 + 1（CLI） |
 
-    def to_sse(self) -> str:
-        """序列化成一帧 SSE 文本。ensure_ascii=False 让中文原样输出。"""
-        payload = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False)  # seq 也放进 data，方便客户端校验
-        return f"id: {self.seq}\nevent: {self.type}\ndata: {payload}\n\n"
+### 2.3 三个取舍
 
-class EventStream:
-    """为一个连接分配事件序号：每 emit 一次 +1，保证客户端收到的 seq 单调递增。"""
-
-    def __init__(self) -> None:
-        self._seq = 0
-
-    def emit(self, event_type: str, **data: Any) -> StreamEvent:
-        self._seq += 1
-        return StreamEvent(self._seq, event_type, data)
-```
-
-`id` 与 payload 里的 `seq` 必须一致：浏览器重连用 `id`，前端解析用 `seq`。
-
-### 2.2 取消的两段式
-
-在同一项目新增完整 `streaming.py`。生成器每处理一个图事件前检查 `should_cancel`；取消回调负责标记 run，生成器发 `cancelled` 并返回，不强杀模型或工具线程。
-
-my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py
-```python
-# 文件：myagentflow/runtime/streaming.py
-# 作用：把 LangGraph 的 astream_events 翻译成 SSE 帧：token 增量、工具结束、最终答案、取消、异常。
-# 设计要点：
-#   - 异步生成器：调用方 async for 一帧一帧拿，不用先攒完。
-#   - 回调分离：on_final（持久化最终文本）/ on_terminal（写终态）/ on_error 由调用方决定做什么，
-#     本函数只保证「每种结局恰好触发一次」。
-#   - 取消只在事件边界检查（每个事件到来前查一次 should_cancel），不强行打断模型内部。
-from collections.abc import Callable, Mapping
-from typing import Any
-
-from myagentflow.runtime.events import EventStream
-
-def _text(value: Any) -> str:
-    """把消息/分块的 content 统一转成纯文本。
-
-    content 可能是：str（普通文本）、list（多段 [{"type":"text","text":...}]）、或其他对象。
-    """
-    value = getattr(value, "content", value)      # 传进来的是 Message 就取 .content
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        # 只认带 text 字段的映射段，图片/工具段跳过
-        return "".join(str(part.get("text", "")) for part in value if isinstance(part, Mapping))
-    return ""
-
-async def stream_graph(
-    graph, inputs: dict[str, Any], *, config=None,
-    should_cancel: Callable[[], bool] | None = None,     # 返回 True 表示用户要求取消
-    on_cancel: Callable[[], None] | None = None,         # 取消时的回调（例如标记任务）
-    on_final: Callable[[str], None] | None = None,       # 拿到最终文本时的回调（例如入库）
-    on_error: Callable[[Exception], None] | None = None, # 出错时的回调
-    on_terminal: Callable[[str], None] | None = None,    # 任何终态（finished/cancelled/error）都会调一次
-):
-    """异步生成器：逐帧 yield SSE 文本。"""
-    stream = EventStream()
-    text_parts: list[str] = []                  # 攒 token 增量，用于拼最终答案
-
-    def finish(status: str) -> None:
-        """统一写终态，保证只写一次。"""
-        if on_terminal is not None:
-            on_terminal(status)
-
-    try:
-        # version="v2"：LangChain 的事件流协议版本，字段为 event / data
-        async for raw in graph.astream_events(inputs, config=config, version="v2"):
-            # 取消检查放在每个事件前：不打断模型，但保证最多晚一个事件就停
-            if should_cancel is not None and should_cancel():
-                if on_cancel is not None:
-                    on_cancel()
-                finish("cancelled")
-                yield stream.emit("cancelled").to_sse()
-                return
-
-            event_name = raw.get("event")
-            data = raw.get("data") or {}
-            if event_name == "on_chat_model_stream":
-                # 模型增量 token：有文本才发，空块跳过
-                text = _text(data.get("chunk"))
-                if text:
-                    text_parts.append(text)
-                    yield stream.emit("token", text=text).to_sse()
-            elif event_name == "on_tool_end":
-                # 一个工具调用结束：把输出作为 tool 事件发给前端展示
-                yield stream.emit("tool", text=_text(data.get("output"))).to_sse()
-            elif event_name == "on_chain_end":
-                # 图结束：output.messages 是完整历史，取最后一条 ai 消息作为权威最终答案
-                output = data.get("output")
-                messages = output.get("messages") if isinstance(output, Mapping) else None
-                if messages:
-                    final = next((message for message in reversed(messages)
-                                  if getattr(message, "type", "") == "ai"), None)
-                    if final is not None:
-                        # 用图状态的最终消息覆盖 token 拼接结果（更可靠，例如模型没有流式输出时）
-                        text_parts = [_text(final)]
-
-        final_text = "".join(text_parts)
-        # 流结束前再查一次取消：避免「用户已取消但仍报完成」
-        if should_cancel is not None and should_cancel():
-            if on_cancel is not None:
-                on_cancel()
-            finish("cancelled")
-            yield stream.emit("cancelled").to_sse()
-            return
-        if on_final is not None:
-            on_final(final_text)                 # 例如：把最终回答写入消息表
-        finish("finished")
-        yield stream.emit("done", text=final_text).to_sse()
-    except Exception as exc:
-        # 任何异常（包括 on_final 抛出的）都转成 error 帧，不让连接无声断掉
-        if on_error is not None:
-            on_error(exc)
-        finish("error")
-        yield stream.emit("error", message=f"{type(exc).__name__}: {exc}").to_sse()
-```
-
-`on_terminal` 是持久化层的接点；本练习用列表验证状态值。真实 HTTP `/chat/cancel` 路由只需设置取消标志，再由流生成器在下一个事件边界收尾。
-
-### 2.3 终态保护
-
-路由层应保证同一个 run 的取消标志在 `on_terminal("finished")` 前仍可读；若取消和正常结束同时发生，事件边界上的取消检查优先发 `cancelled`，不可再发 `done`。数据库 run registry 和状态冲突锁属于后续服务层。
+| 取舍 | 本章选择 | 代价 | 什么时候换 |
+|---|---|---|---|
+| 事件协议自己定四个 | start/delta/end/error | 前端得跟着改 | 02 篇定协议后加 `tool_call` / `usage` |
+| 重试用同步 `sleep` | `time.sleep` | 阻塞线程 | 接 async 时换 `await asyncio.sleep`（03 篇） |
+| 中断靠轮询回调 | `should_stop()` | 只在块之间响应，长块无法打断 | 加 `CancellationToken`（03 篇） |
 
 ## 3. 内嵌测试
 
-### 3.1 完整测试文件（可直接保存后运行）
+### 3.1 覆盖矩阵（9 + 1 个用例）
 
-`backend/tests/runtime/test_ch01_06_events.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
+| 组 | # | 用例 | 挡什么错 |
+|---|---|---|---|
+| 事件 | 1 | `test_sse_frame_format` | 报文漏空行 / 中文被转义 / data 不是 JSON |
+| 事件 | 2 | `test_stream_order_start_first_end_last` | 顺序错乱 |
+| 流式 | 3 | `test_streaming_model_emits_multiple_deltas` | 把整段当一块吐 |
+| 流式 | 4 | `test_non_streaming_model_degrades_to_one_delta` | 不流式时零 delta |
+| 流式 | 5 | `test_should_stop_cuts_the_stream` | 中断后 `end` 冒充全文 |
+| 重试 | 6 | `test_retry_succeeds_after_transient_failures` | 退避不是指数 / 次数不对 |
+| 重试 | 7 | `test_retry_exhausted_keeps_last_error` | 丢原始异常，无法定位根因 |
+| 重试 | 8 | `test_retry_does_not_swallow_other_errors` | 把配置错误也重试（烧钱） |
+| 重试 | 9 | `test_retry_rejects_zero_attempts` | `max_attempts=0` 进死循环 |
+| CLI | 10 | `test_stream_prints_sse_frames` | 命令行打不出 SSE / 退出码不对 |
+
+**38 + 10 = 48 passed**。
 
 ## 4. 验收
 
-把下方测试保存为 `backend/tests/runtime/test_ch01_06_events.py`：
-
-my-agent-flow/backend/tests/runtime/test_ch01_06_events.py
-```python
-# 文件：backend/tests/runtime/test_ch01_06_events.py
-# 验证点：SSE 帧格式与 seq；图正常结束发 done 并触发 on_final/on_terminal；
-#         事件边界取消发 cancelled 而不是 done；on_final 抛错发 error 而不是 done。
-import json
-import asyncio
-
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
-from myagentflow.agents.lead_agent.graph import build_graph
-from myagentflow.runtime.events import EventStream
-from myagentflow.runtime.streaming import stream_graph
-
-def test_sse_id_matches_payload_sequence():
-    event = EventStream().emit("token", text="你好")
-    frame = event.to_sse()
-    # 帧头三行顺序固定：id / event / data
-    assert frame.startswith("id: 1\nevent: token\ndata: ")
-    payload = json.loads(frame.split("data: ", 1)[1])
-    assert payload == {"text": "你好", "seq": 1}     # data 里也带 seq，与 id 一致
-
-def test_sequence_increases_for_each_event():
-    stream = EventStream()
-    first = stream.emit("token", text="a")
-    second = stream.emit("done")
-    assert (first.seq, second.seq) == (1, 2)         # 同一连接内严格递增
-
-def frames_of_type(frames):
-    """从 SSE 帧里取出第二行 event: 后面的类型名。"""
-    return [frame.split("\n", 2)[1].removeprefix("event: ") for frame in frames]
-
-class EchoModel:
-    def invoke(self, messages):
-        return AIMessage(content="echo: " + messages[-1].content)
-
-def test_graph_final_answer_becomes_done_and_terminal():
-    graph = build_graph(EchoModel())
-    terminal = []
-    saved = []
-    frames = asyncio.run(_collect(stream_graph(
-        graph, {"messages": [HumanMessage(content="你好")]},
-        on_final=saved.append, on_terminal=terminal.append,
-    )))
-    # EchoModel 不支持流式 → 没有 token 帧，只有 done
-    assert frames_of_type(frames) == ["done"]
-    assert saved == ["echo: 你好"]          # on_final 收到最终文本
-    assert terminal == ["finished"]         # 终态恰好一次
-
-async def _collect(stream):
-    return [frame async for frame in stream]
-
-def test_cancel_at_event_boundary_does_not_report_done():
-    class FakeGraph:
-        # 假图：只吐两个 token 事件，不调真实模型
-        async def astream_events(self, *args, **kwargs):
-            yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="a")}}
-            yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="b")}}
-
-    checks = iter([False, True])            # 第 1 个事件前不取消，第 2 个事件前取消
-    terminal = []
-    cancelled = []
-    frames = asyncio.run(_collect(stream_graph(
-        FakeGraph(), {}, should_cancel=lambda: next(checks),
-        on_cancel=lambda: cancelled.append(True), on_terminal=terminal.append,
-    )))
-    assert frames_of_type(frames) == ["token", "cancelled"]   # 第 2 个 token 没发出，直接 cancelled
-    assert cancelled == [True]
-    assert terminal == ["cancelled"]       # 终态是 cancelled，不是 finished
-
-def test_final_callback_failure_emits_error_not_done():
-    class EmptyGraph:
-        async def astream_events(self, *args, **kwargs):
-            if False:                      # 让函数成为空异步生成器
-                yield {}
-
-    terminal = []
-
-    def fail(_text):
-        raise OSError("save failed")       # 模拟入库失败
-
-    frames = asyncio.run(_collect(stream_graph(
-        EmptyGraph(), {}, on_final=fail, on_terminal=terminal.append,
-    )))
-    assert frames_of_type(frames) == ["error"]   # 没有发 done
-    assert terminal == ["error"]
-```
-
-在练习根目录运行：
-
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-mkdir -p backend/packages/harness/myagentflow/runtime backend/tests/runtime
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
+cd /Users/main/AgentFlowBot/backend
+make test                        # 48 passed
+make lint                        # All checks passed!
+make stream q="你好"              # 三条 SSE 报文（stub 走退化路径）
 ```
 
-预期 `5 passed`。除事件序号外，测试还从01.4真实图读取最终回答并检查 `done` 与 `finished`；另验证事件边界取消只产生 `cancelled`，以及最终保存回调失败只产生 `error`。
+期望（stub 不支持流式，所以只有一条 delta）：
 
-### 4.1 为什么在流层做取消检查
+```text
+event: start
+data: {"prompt": "你好"}
 
-图内部没有「用户点了停止」这个输入；把检查放在流的循环里，是唯一不侵入图节点的位置。代价是取消延迟取决于下一个事件到达时间。
+event: delta
+data: {"text": "echo: 你好"}
 
-### 4.2 `on_final` 失败不等于回答成功
-
-`stream_graph()` 将 `on_final(final_text)` 放在 `done` 之前；回调抛错会进入统一错误分支，发 `error` 并记录 `error` 终态。测试用故意失败的保存回调确认不会误报成功。
-
-### 4.3 上游对照
-
-当前练习已覆盖图事件到最终 SSE、事件边界取消和终态回调。断线重连（`Last-Event-ID` 续传）、事件缓冲、背压、心跳与真实 HTTP 路由仍未实现。
-
-### 4.4 验收
-
-按第2节命令运行，预期 `5 passed`。其中图成功收尾使用01.4正文中的离线模型；取消由可控异步事件源模拟。真实模型供应商、HTTP路由和数据库仍未集成。
-
-### 4.5 空目录验收命令
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/runtime/test_ch01_06_events.py -q
+event: end
+data: {"text": "echo: 你好", "stopped": false}
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+### 4.1 施工进度
+
+| 步 | 状态 | 证据 |
+|---|---|---|
+| 事件对象 + SSE | ✅ | `events.py`；用例 1、2 |
+| 流式 + 退化 | ✅ | `stream.py`；用例 3、4 |
+| 中断 | ✅ | 用例 5 |
+| 重试 + 退避 | ✅ | `retry.py`；用例 6–9 |
+| CLI `stream` | ✅ | 用例 10 |
+| Makefile | ✅ | `make stream` |
 
 ## 5. 完整化与边界
 
-1. **断线续传**：事件缓冲 + `Last-Event-ID` 重放；现在重连只能从头再跑。
-2. **心跳**：长工具调用期间发 `ping`，避免网关判定空闲超时。
-3. **背压**：前端慢时不能无限攒事件；需要缓冲上限与降级（只发 done + 全文）。
-4. **流层重试**：provider 重试之外，模型中途断流是否需要「续写式重试」要单独设计。
-5. **取消即时性**：现在下一个事件才生效；工具执行中要能中断，需要工具层配合（03.4）。
-6. **错误分级**：`error` 事件只有 message，前端无法区分「模型失败」「落库失败」「工具失败」。
+### 5.1 坑：`stream_mode` 是列表时，每项产出的是 `(mode, payload)` 二元组
 
-每项都要有独立测试；当前正文测试覆盖事件格式、图成功收尾、取消边界和回调失败，不覆盖 HTTP 与持久化服务。
+写成 `for chunk in graph.stream(...)` 直接取 `chunk.content` 会报「tuple 没有 content」。必须 `for mode, payload in ...` 再分派。
 
-本章从空目录复用01.4图并验证事件对象、成功收尾、事件边界取消和保存失败；不运行仓库内端到端测试。HTTP路由、数据库 run registry 与跨请求取消标志仍由服务层补齐。
+### 5.2 坑：`messages` 模式的 payload 是 `(chunk, metadata)`
 
-### 5.1 本章不做什么
+不是 chunk 本身。`metadata["langgraph_node"]` 用来判断「这块是谁吐的」：tools 节点不产文本，但别的实现里可能产，不过滤就会把工具输出当回答流给用户。
 
-- 不做断线续传、心跳、背压。
-- 不做流层重试；重试只发生在 provider 的 HTTP 客户端。
-- 不做工具执行中的强制中断。
-- 不做事件持久化；刷新页面看不到历史流。
+### 5.3 坑：中断时 `final_text` 是脏的
 
-### 5.2 下一章依赖
+`updates` 里可能已经有上一轮（或本轮早先）的最终 AI 文本。中断分支必须用 `"".join(pieces)`，不能用 `final_text`——否则用户点了停止，界面却跳出一段没流出来的文字。
 
-第 02 篇要在「每轮模型调用前」做上下文裁剪；它必须发生在 `on_chat_model_stream` 之前，否则流里看到的是被裁剪后的历史，而 token 统计已经错过。
+### 5.4 本章不做
+
+| 不做 | 为什么 | 谁做 |
+|---|---|---|
+| 异步流式（`astream`） | CLI 是同步的，async 要整条链都改 | 03 篇（如果有 HTTP 入口） |
+| 工具调用的流式事件 | 本章只验文本流 | 02 篇 |
+| token / 用量事件 | 协议还没定 | 02 篇 |
+| 重试时换模型 / 换凭证 | 需要多模型配置 | 09 篇 |
+
+### 5.5 与 EvoFlow 的差异（记账）
+
+| 项 | EvoFlow | 本章 | 何时补齐 |
+|---|---|---|---|
+| 事件协议 | 网关定名，前端约定 | 四个自定事件 | 02 篇定协议 |
+| 流式入口 | `astream_events` + `StreamingResponse` | 同步 `graph.stream` + `print` | 03 篇 |
+| 重试 | fallback 链 + 凭证池 + 超时 | 固定次数 + 指数退避 | 09 篇 |
+| 中断 | 前端 stop → 后端 cancel | `should_stop` 回调 | 03 篇 |
+
+### 5.6 最小闭环收口
+
+六章结束后，`AgentFlowBot` 具备：配置与模型调用（01.1）、会话落库（01.2）、结构化 prompt（01.3）、图（01.4）、工具循环（01.5）、流式/重试/中断（01.6）。**48 passed**，`make run` / `make stream` / `make ask-t` 三条入口都能跑。
+
+第 02 篇从这里往上加：记忆要跨轮（`ThreadState` 的 `ui_messages`、检查点）、会话要真的按 thread 隔离、prompt 要按记忆预算裁剪。
