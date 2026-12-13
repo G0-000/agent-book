@@ -269,6 +269,23 @@ style     p=40 len=113
 | system 注入 | 中间件 `request.override(system_message=...)` | 纯函数 `messages_for_model()` | 01.4 之前没有图/中间件 |
 | 记忆处理 | `scan_content()` 扫描 + `<!-- memory: reference only -->` | 只加声明前缀 | 扫描属于 02 篇安全章 |
 
-### 5.3 下一章依赖
+### 5.3 这套组装算不算「AI 的最优处理」
+
+先纠正一个前提：**模型看不到我们的 `Fragment`**。它只收到 `compose()` 拼出来的那一段字符串。所以「结构化」的收益全在工程侧（可断言、可裁剪、可审计），模型侧唯一的收益是 XML 标签带来的段落边界感。
+
+分四层看，本章只在第一、四层达标：
+
+| 层 | 本章做法 | 更优的做法 | 为什么不现在做 |
+|---|---|---|---|
+| 结构 | 片段 + XML 标签包段 | 一样（按段落用标签是主流做法，Anthropic 官方就建议用 XML 标签分隔 prompt 的指令/上下文/示例） | 无 |
+| 预算 | 按字符算，超了整段丢 | 按 token 算；超了先换 compact 文案再丢（EvoFlow 有 `COMMUNICATION_STYLE_COMPACT_BLOCK`、`ROLE_BLOCK_CHAT_COMPACT_TEMPLATE`） | 要 tokenizer、要多写一套短文案，属 02.1/09 篇 |
+| 顺序 | 按优先级排（identity→safety→context→memory→style） | 按「稳定→易变」排，前缀稳定才吃得上 prompt cache | 与优先级顺序冲突，见下 |
+| 传输 | 一条 system 字符串 | 支持 system 多块、带 `cache_control` 的 API 可让每块独立缓存 | 绑模型厂商，本章要保持可换模型 |
+
+**已知冲突：优先级顺序 ≠ 缓存顺序。** 记忆每轮都变，它排在 style 前面，一变就把 style 的缓存前缀打掉。解法是把两套顺序分开：裁剪时按 `priority` 算，发送时按「identity / safety / context / style / memory」排——稳定段在前，易变段垫底。本章没做，记在这里，第 09 篇连缓存指纹一起做。
+
+**过度结构化的反面**：段不是越多越好。20 个小标签会让注意力被切碎，每段还白付 token。EvoFlow 分段多是因为业务真有那么多块（技能、画像、工具纪律、工作空间），不是因为好看。
+
+### 5.4 下一章依赖
 
 01.4 的单轮图必须调用 `messages_for_model(history, system_prompt)`，而不是把 `SystemMessage` 塞进 `state["messages"]`。一旦塞进状态，第二轮历史里会出现两条 system，本章最后一个用例会红。

@@ -170,7 +170,7 @@ EvoFlow 的等价做法更强：记忆块进 prompt 前先过 `scan_content()`�
 
 记忆每轮可能变、预算可能变，缓存要先解决失效判断。本章只有 2000 字符的拼接开销（微秒级），缓存是负收益。
 
-EvoFlow 缓存了 prompt，但它是按「组件 + 指纹」做的：`apply_prompt_template()` 会算 `fingerprint`，命中才复用。那属于第 09 篇的优化，本章不做。
+EvoFlow 确实缓存了拼装结果，但位置在中间件：`dynamic_system_prompt_middleware.py` 用 `_last_system_by_thread` 按 thread 记上一次的 system，再用「角色 SOUL + system_prompt 的文件 mtime / SQLite revision」算签名，签名变了才重建（`invalidate_dynamic_system_prompt_cache`，750 行附近）。那是第 09 篇的优化，本章不做。
 
 ### 4.5 和 EvoFlow 入口的差别
 
