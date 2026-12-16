@@ -4,7 +4,7 @@
 
 **一句话**：一条消息进图，过一个 `model` 节点，一次模型调用，出一条回答。system 仍然只在调用时临时插，state 里永不出现。
 
-本章新建 **2 个代码文件 + 2 个测试文件**，给 CLI 加一个 `run` 子命令，收口线 `make test` 从 25 涨到 **32 passed**。
+本章新建 **2 个代码文件 + 3 个测试文件**（替身、本章用例、CLI 用例），改 `cli/main.py` 加 `run` 子命令，收口线 `make test` 从 25 涨到 **32 passed**。
 
 ## 0. 前置与目录结构
 
@@ -161,7 +161,7 @@ def call_model(state):
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test                                        # 32 passed
+make test                                        # 现在整仓 48 passed（含 01.5、01.6）；只验本章用下一行
 make lint                                        # All checks passed!
 .venv/bin/python3.12 -m pytest tests/agents/test_ch01_04_graph.py -q   # 6 passed
 ```
@@ -177,7 +177,7 @@ make run q="你好"
 make lint
 ```
 
-期望：`32 passed` / `echo: 你好` / `All checks passed!`。
+期望：`make test` 现在是 **48 passed**（01.4 收口时为 32，之后 01.5 加 6、01.6 加 10）；`make run` 打 `echo: 你好`；`make lint` 打 `All checks passed!`。只验本章：`.venv/bin/python3.12 -m pytest tests/agents/test_ch01_04_graph.py tests/config/test_ch01_04_06_cli.py -q` → 8 个里 7 个属本章（另一个 `test_stream_prints_sse_frames` 属 01.6）。
 
 ### 4.2 手工看 state
 

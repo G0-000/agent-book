@@ -4,7 +4,7 @@
 
 **一句话**：模型说「我要读 release.md」，图就去执行、把结果塞回去、再问模型一次；重复到模型不再要工具为止，最多 4 轮。
 
-本章**改 1 个、新建 4 个代码文件 + 1 个测试文件**，收口线从 32 涨到 **38 passed**。
+本章**改 3 个文件**（`agents/state.py`、`agents/lead_agent/graph.py`、`cli/main.py`）、**新建 4 个代码文件 + 1 个测试文件**，收口线从 32 涨到 **38 passed**。
 
 ## 0. 前置与目录结构
 
@@ -77,7 +77,7 @@ invoke({"messages":[Human("现在什么版本")]})
 
 | # | 不变量 | 违反的后果 | 本章对应 |
 |---|---|---|---|
-| 1 | 只看**最后一条**消息、且必须是 `AIMessage` | 拿「任意一条 AI 有 tool_calls」判断 → 工具执行完又跳回 tools，死循环 | `route_after_model` |
+| 1 | 只看**最后一条**消息、且必须是 `AIMessage` | 拿「任意一条 AI 有 tool_calls」判断 → 早先已应答的调用被当成新请求，图反复进 tools | `route_after_model` |
 | 2 | 每条 `tool_call` 都要有一条 `ToolMessage`，`tool_call_id` 逐字对齐 | 厂商 400：`tool_call_id` 未配对；本地版直接报错 | `_tool_message`、上限分支也要应答 |
 | 3 | 工具异常转成错误文本，不抛出去 | 一个工具 bug 让整个请求 500；堆栈泄漏本地路径 | `call_tools` 的 `except` |
 
