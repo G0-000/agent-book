@@ -13,7 +13,7 @@
 执行目录：`AgentFlowBot/backend`
 
 ```bash
-make test    # 当前 48 passed（01.1 11 + 01.2 6 + 01.3 8 + 01.4 7 + 01.5 6 + 01.6 10）
+make test    # 01 篇收口 48 passed（01.1 11 + 01.2 6 + 01.3 8 + 01.4 7 + 01.5 6 + 01.6 10）；02 篇落地后 81
 make lint    # All checks passed!
 ```
 
