@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：同 thread 两次入队 → 一条 item、`due_at` 顺延；到期后 `flush_queue` 抽 2 条、只写 1 条（一条空内容被丢），且可用关键词召回。
 
@@ -23,6 +23,9 @@
 │   │               ├── queue.py ← 本章新建/修改
 │   │               ├── updater.py ← 本章新建/修改
 │   │               └── worker.py ← 本章新建/修改
+│   ├── app/
+│   │   ├── gateway/main.py ← 本章接 worker lifespan
+│   │   └── gateway/routers/chat.py ← 本章在 on_final 入队
 │   └── tests/
 │       └── chapters/
 │           ├── test_ch05_04_updater.py ← 本章正文测试
@@ -152,6 +155,582 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 内存队列零依赖、延迟低；重启丢任务，也无法多 worker 消费。当前选内存，持久化列进完整化。
 
+
+### 2.7 可直接保存的完整异步模块
+
+以下按顺序保存为完整文件；前文片段用于解释局部逻辑，复现时以这里的整文件为准。
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
+"""一、文件说明
+    长期记忆的异步更新队列：防抖合并，按时间到期出队。
+    为什么不让聊天请求里直接写记忆：抽取要额外调一次模型，放在回答链路上会拖慢首字；
+    而且同一 thread 连着几轮都在聊同一件事，逐轮抽取会写一堆重复 atom。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── store.py           atom 存储
+    ├── facade.py          对外的 remember/recall/consolidate
+    ├── consolidate.py     巩固与合并
+    ├── queue.py           ← 本文件：防抖队列
+    └── updater.py         抽取 + 写回
+
+三、关键方法
+    MemoryUpdateQueue.enqueue()  登记一段待抽取文本；同键合并、重置到期时间
+    MemoryUpdateQueue.due()      取出到期批次；不出队，等 ack 才删
+    MemoryUpdateQueue.ack()      抽取成功后出队；失败由调用方决定重试或丢弃
+"""
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+
+
+@dataclass
+class PendingUpdate:
+    """一段待抽取的文本；同 namespace + thread 合并成一条。"""
+
+    key: str
+    namespace: str
+    thread_id: str
+    text: str = ""
+    rounds: int = 0
+    attempts: int = 0
+    due_at: float = 0.0
+    extra: dict = field(default_factory=dict)
+
+
+class MemoryUpdateQueue:
+    """进程内防抖队列；跨进程需要换持久化实现。"""
+
+    def __init__(self, *, debounce_seconds: float = 3.0, max_batch: int = 20) -> None:
+        self.debounce_seconds = max(0.0, float(debounce_seconds))
+        self.max_batch = max(1, int(max_batch))
+        self._items: dict[str, PendingUpdate] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def make_key(namespace: str, thread_id: str) -> str:
+        # 同一线程在不同命名空间里可以分别更新记忆，合并待处理文本时两个维度都要匹配。
+        return f"{namespace}|{thread_id}"
+
+    def enqueue(
+        self,
+        namespace: str,
+        text: str,
+        *,
+        thread_id: str = "",
+        now: float | None = None,
+    ) -> PendingUpdate:
+        """登记文本；同键再入队只追加内容并顺延到期时间。"""
+        ns = (namespace or "").strip()
+        if not ns:
+            raise ValueError("namespace required")
+        body = (text or "").strip()
+        if not body:
+            raise ValueError("text required")
+        now = time.time() if now is None else float(now)
+        key = self.make_key(ns, thread_id)
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
+                self._items[key] = item
+            else:
+                item.text = f"{item.text}\n{body}" if item.text else body
+                item.rounds += 1
+            item.due_at = now + self.debounce_seconds
+            return item
+
+    def due(self, now: float | None = None) -> list[PendingUpdate]:
+        """取出到期批次；不删除，调用方 ack 后才出队。"""
+        now = time.time() if now is None else float(now)
+        with self._lock:
+            ready = [i for i in self._items.values() if i.due_at <= now]
+            ready.sort(key=lambda i: i.due_at)
+            return ready[: self.max_batch]
+
+    def ack(self, item: PendingUpdate) -> None:
+        """成功写回后出队；只删同一个对象，避免删掉新入队的同键内容。"""
+        with self._lock:
+            if self._items.get(item.key) is item:
+                del self._items[item.key]
+
+    def fail(self, item: PendingUpdate) -> None:
+        """抽取失败：计数加一，稍后再试；调用方用 retry_delay 控制节奏。"""
+        item.attempts += 1
+
+    def retry_later(self, item: PendingUpdate, *, delay: float = 5.0, now: float | None = None) -> None:
+        """失败退避：重新排期，仍留在队列里。"""
+        now = time.time() if now is None else float(now)
+        item.due_at = now + max(0.0, float(delay))
+
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py
+"""一、文件说明
+    记忆抽取与写回：把一段对话压成几条 atom，再交给 facade 落库。
+    为什么不让模型直接写 SQLite：模型只产出 JSON，字段校验和写库在代码里做，
+    低置信度噪声、超长内容、非法 layer 都不能进库。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── queue.py    ← 防抖队列
+    └── updater.py  ← 本文件：抽取 prompt + JSON 校验 + 写回
+
+三、关键方法
+    extract_atoms()  调模型抽 atom；容忍 ```json 围栏，解析失败返回空列表
+    apply_atoms()    逐条校验后写库，低置信度由 facade 自行丢弃
+    flush_queue()    取到期项 → 抽取 → 写回 → ack；失败退避
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from myagentflow.memory import facade
+from myagentflow.memory.queue import MemoryUpdateQueue
+
+_EXTRACT_PROMPT = (
+    "你是记忆抽取器。从对话里抽“以后还用得上”的稳定事实，不要抽寒暄和临时状态。\n"
+    "只输出 JSON 数组，每项字段：content（一句话事实）、layer（semantic/episodic）、"
+    "kind（fact/preference/decision）、importance（0~1）、confidence（0~1）、"
+    "subject_key（可选，同一主题的稳定键）。\n"
+    "没有可记内容就输出 []。不要解释，不要 Markdown 以外的东西。"
+)
+
+_VALID_LAYERS = {"semantic", "episodic", "procedural"}
+_VALID_KINDS = {"fact", "preference", "decision", "event", "task"}
+_MAX_CONTENT = 600
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+
+
+def _parse_json_array(text: str) -> list[dict[str, Any]]:
+    """先按围栏取，再退化到首个 [ ... ]；解析失败返回空列表。"""
+    raw = str(text or "").strip()
+    candidates = [m.strip() for m in _FENCE.findall(raw)]
+    if not candidates and raw:
+        start, end = raw.find("["), raw.rfind("]")
+        if start != -1 and end > start:
+            candidates.append(raw[start : end + 1])
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, list):
+            return [d for d in data if isinstance(d, dict)]
+    return []
+
+
+def _clamp01(value: Any, default: float) -> float:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return default
+    return min(1.0, max(0.0, f))
+
+
+def validate_atom(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """字段校验：缺 content 或 layer/kind 非法就丢弃，不做“猜一个”。"""
+    content = str(raw.get("content") or "").strip()
+    if not content:
+        return None
+    if len(content) > _MAX_CONTENT:
+        content = content[:_MAX_CONTENT]
+    layer = str(raw.get("layer") or "semantic").lower()
+    kind = str(raw.get("kind") or "fact").lower()
+    # 内容为空会在上面丢弃。这里处理的是有内容但分类未知的条目，分别回退到 semantic 和 fact。
+    if layer not in _VALID_LAYERS:
+        layer = "semantic"
+    if kind not in _VALID_KINDS:
+        kind = "fact"
+    return {
+        "content": content,
+        "layer": layer,
+        "kind": kind,
+        "importance": _clamp01(raw.get("importance"), 0.5),
+        "confidence": _clamp01(raw.get("confidence"), 0.7),
+        "subject_key": str(raw.get("subject_key") or "").strip()[:120],
+    }
+
+
+def extract_atoms(model: Any, text: str) -> list[dict[str, Any]]:
+    """调模型抽 atom；模型抛错由调用方处理，这里只做协议容错。"""
+    body = str(text or "").strip()
+    if not body:
+        return []
+    reply = model.invoke([
+        SystemMessage(content=_EXTRACT_PROMPT),
+        HumanMessage(content=f"对话记录：\n{body}"),
+    ])
+    content = getattr(reply, "content", reply)
+    if isinstance(content, list):
+        content = "".join(str(p) for p in content)
+    atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) if a]
+    return atoms
+
+
+def apply_atoms(namespace: str, atoms: list[dict[str, Any]], *, source: str = "extract") -> list[str]:
+    """写回 atom；返回真实落库的 id 列表，被 facade 判噪声的不会出现。"""
+    written: list[str] = []
+    for a in atoms:
+        atom_id = facade.remember(
+            namespace,
+            a["content"],
+            layer=a["layer"],
+            kind=a["kind"],
+            importance=a["importance"],
+            confidence=a["confidence"],
+            subject_key=a["subject_key"],
+            source=source,
+        )
+        if atom_id:
+            written.append(atom_id)
+    return written
+
+
+def flush_queue(
+    queue: MemoryUpdateQueue,
+    model: Any,
+    *,
+    now: float | None = None,
+    retry_delay: float = 5.0,
+) -> dict[str, Any]:
+    """跑一批到期项；一条失败不影响同批其它项。"""
+    batch = queue.due(now)
+    stats = {"processed": 0, "written": 0, "failed": 0, "skipped": 0}
+    for item in batch:
+        stats["processed"] += 1
+        try:
+            atoms = extract_atoms(model, item.text)
+        except Exception:
+            queue.fail(item)
+            queue.retry_later(item, delay=retry_delay, now=now)
+            stats["failed"] += 1
+            continue
+        if not atoms:
+            stats["skipped"] += 1
+            queue.ack(item)
+            continue
+        stats["written"] += len(apply_atoms(item.namespace, atoms))
+        queue.ack(item)
+    return stats
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
+"""一、文件说明
+    记忆抽取后台 worker：定时把到期批次交给 updater，失败退避。
+    为什么需要它：队列只是「待办清单」，没有 worker 就永远等不到下一次抽取；
+    放在聊天请求里又会把抽取延迟加给用户。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── queue.py    防抖队列
+    ├── updater.py  抽取 + 写回
+    └── worker.py   ← 本文件：进程内后台线程 + 聊天入队入口
+
+三、关键方法
+    enqueue_exchange()  一轮问答结束后入队；空回答不入队
+    MemoryWorker.start()  幂等启动；重复调用返回 False
+    MemoryWorker.stop()   停止并等待线程退出
+    MemoryWorker.tick()   跑一次到期批次；测试可直接调用，不必等线程
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from myagentflow.memory.queue import MemoryUpdateQueue
+from myagentflow.memory.updater import flush_queue
+
+logger = logging.getLogger(__name__)
+
+_queue: MemoryUpdateQueue | None = None
+_queue_lock = threading.Lock()
+_worker: MemoryWorker | None = None
+_worker_lock = threading.Lock()
+
+
+def get_queue() -> MemoryUpdateQueue:
+    """进程内单例队列；聊天与 worker 必须用同一个，否则入队后没人消费。"""
+    global _queue
+    with _queue_lock:
+        if _queue is None:
+            _queue = MemoryUpdateQueue()
+        return _queue
+
+
+def reset_queue() -> None:
+    """测试用：丢掉当前队列，避免用例之间串批次。"""
+    global _queue
+    with _queue_lock:
+        _queue = None
+
+
+def enqueue_exchange(
+    namespace: str,
+    thread_id: str,
+    user_text: str,
+    assistant_text: str,
+) -> Any | None:
+    """一轮问答结束后登记待抽取文本；空回答直接跳过，不产生空批次。"""
+    body = (assistant_text or "").strip()
+    if not body:
+        return None
+    text = f"用户：{(user_text or '').strip()}\n助手：{body}"
+    return get_queue().enqueue(namespace, text, thread_id=thread_id)
+
+
+class MemoryWorker:
+    """进程内 daemon 线程；跨进程需要换持久化队列与租约。"""
+
+    def __init__(
+        self,
+        model_factory: Callable[[], Any],
+        *,
+        interval: float | None = None,
+        queue: MemoryUpdateQueue | None = None,
+    ) -> None:
+        self._model_factory = model_factory
+        if interval is None:
+            from myagentflow.config.app_config import get_app_config
+
+            interval = get_app_config().memory.worker_interval
+        self.interval = max(0.1, float(interval))
+        self.queue = queue or get_queue()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._start_lock = threading.Lock()
+        self.last_stats: dict[str, Any] | None = None
+
+    def start(self) -> bool:
+        """幂等启动；已经在跑就返回 False，避免测试或热重载叠出多条线程。"""
+        with self._start_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run,
+                name="myaf-memory-worker",
+                daemon=True,
+            )
+            self._thread.start()
+            return True
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+        self._thread = None
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            try:
+                self.tick()
+            except Exception:  # 后台线程不能因为一次失败就死掉
+                logger.exception("memory worker tick failed")
+
+    def tick(self, now: float | None = None) -> dict[str, Any]:
+        """跑一次到期批次；模型建不起来时保留队列，等下一轮。"""
+        try:
+            model = self._model_factory()
+        except Exception:
+            logger.exception("memory worker: model unavailable")
+            return {"processed": 0, "written": 0, "failed": 0, "skipped": 0}
+        # tick 处理本轮到期的任务并保存统计；后台循环和直接调用 tick 的测试走同一条处理路径。
+        stats = flush_queue(self.queue, model, now=now)
+        self.last_stats = stats
+        return stats
+
+
+def start_worker(
+    model_factory: Callable[[], Any],
+    *,
+    interval: float | None = None,
+) -> MemoryWorker:
+    """取全局 worker 并启动；模型工厂延迟到 tick 时才调用。
+
+    interval 缺省读 config.yaml 的 ``memory.worker_interval``（部署可调，不硬编码）。
+    """
+    global _worker
+    with _worker_lock:
+        if _worker is None:
+            _worker = MemoryWorker(model_factory, interval=interval)
+        _worker.start()
+        return _worker
+
+
+def stop_worker() -> None:
+    global _worker
+    with _worker_lock:
+        if _worker is not None:
+            _worker.stop()
+            _worker = None
+```
+
+### 2.8 接入 04.3 聊天收尾与应用 lifespan
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/memory_config.py`
+```python
+"""后台记忆 worker 的运行配置。"""
+from pydantic import BaseModel, Field
+
+
+class MemoryConfig(BaseModel):
+    worker_interval: float = Field(default=5.0, gt=0)
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`（替换为完整配置文件）：
+```python
+"""根配置；MCP 与 memory 缺省均不启动外部进程。"""
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+from myagentflow.config.checkpointer_config import CheckpointerConfig
+from myagentflow.config.chat_config import ChatConfig
+from myagentflow.config.memory_config import MemoryConfig
+from myagentflow.config.mcp_config import McpConfig
+from myagentflow.config.storage_config import StorageConfig
+
+
+class ModelEntry(BaseModel):
+    name: str = "offline"
+    provider: str = "stub"
+    model: str = "offline"
+    api_key: str = ""
+    base_url: str = ""
+
+
+class AppConfig(BaseModel):
+    app: dict[str, Any] = Field(default_factory=dict)
+    checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    chat: ChatConfig = Field(default_factory=ChatConfig)
+    models: list[ModelEntry] = Field(default_factory=lambda: [ModelEntry()])
+    mcp: McpConfig = Field(default_factory=McpConfig)
+
+
+def load_app_config(path: str | Path = "config.yaml") -> AppConfig:
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return AppConfig.model_validate(data)
+
+
+_CONFIG: AppConfig | None = None
+
+
+def get_app_config() -> AppConfig:
+    global _CONFIG
+    if _CONFIG is None:
+        import os
+        config_path = Path(os.getenv("MYAGENTFLOW_CONFIG_PATH", "config.yaml"))
+        _CONFIG = load_app_config(config_path) if config_path.exists() else AppConfig()
+    return _CONFIG
+
+
+def set_app_config(config: AppConfig) -> None:
+    global _CONFIG
+    _CONFIG = config
+
+
+def reset_app_config() -> None:
+    global _CONFIG
+    _CONFIG = None
+```
+
+
+
+从 04.4 与 05.2 的网关继续，依次合入下面两个增量。它们只加入回答收尾入队和 worker lifespan；保留原 run_id、取消、工具观察、数据库回读与所有路由。
+
+`my-agent-flow/backend/app/gateway/routers/chat.py`
+
+```diff
+--- a/app/gateway/routers/chat.py
++++ b/app/gateway/routers/chat.py
+@@ -163,3 +163,9 @@
+     def on_final(text: str) -> None:
+         _safe_append(body.thread_id, "assistant", text)
++        try:
++            from myagentflow.memory.namespaces import user_ns
++            from myagentflow.memory.worker import enqueue_exchange
++            enqueue_exchange(user_ns("default"), body.thread_id, body.text, text)
++        except Exception:
++            logger.exception("enqueue memory update failed: thread=%s", body.thread_id)
+         _RUNS.finish(run.run_id, "finished")
+```
+
+`my-agent-flow/backend/app/gateway/main.py`
+
+```python
+"""课程 Gateway：保留已学路由并管理记忆 worker 生命周期。"""
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from app.gateway.routers.cua import router as cua_router
+from app.gateway.routers.approvals import router as approvals_router
+from app.gateway.routers.chat import router as chat_router
+from app.gateway.routers.sessions import router as sessions_router
+from app.gateway.routers.shares import router as shares_router
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    del app
+    from myagentflow.memory.worker import start_worker, stop_worker
+
+    def _model_factory():
+        from myagentflow.models.factory import create_chat_model
+        return create_chat_model()
+
+    start_worker(_model_factory)
+    try:
+        yield
+    finally:
+        stop_worker()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="my-agent-flow", lifespan=_lifespan)
+    app.get("/health")(lambda: {"ok": True})
+    app.include_router(cua_router, prefix="/api")
+    app.include_router(approvals_router, prefix="/api")
+    app.include_router(chat_router, prefix="/api")
+    app.include_router(sessions_router, prefix="/api")
+    app.include_router(shares_router, prefix="/api")
+    return app
+
+
+app = create_app()
+```
+
+worker 与聊天共用同一进程队列；入队失败只记日志，不改变成功回答。
 ## 3. 内嵌测试
 
 ### 3.1 覆盖矩阵
@@ -449,7 +1028,6 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
     from myagentflow.config.memory_config import MemoryConfig
     from myagentflow.memory import worker
 
-    get_app_config()  # 先建立缓存路径，set_app_config 的注入才能被读到
     try:
         set_app_config(AppConfig(memory=MemoryConfig(worker_interval=1.5)))
         w = worker.MemoryWorker(lambda: None, queue=worker.get_queue())

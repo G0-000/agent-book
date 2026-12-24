@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：写一条 `subject_key=response_style` 的偏好 → 再写同键新值 → 只留一行、`revision=2`、召回得到新值；低置信度噪声 `remember` 返回 `None`。
 
@@ -71,6 +71,23 @@ flowchart TD
     H --> I
 ```
 
+### 2.0 统一时间戳模块
+
+本章的 atom 写入、替换和访问时间都调用同一个 UTC helper。先创建完整文件，再写命名空间和 store；返回值固定为 UTC、秒精度且以 `Z` 结尾。
+
+`my-agent-flow/backend/packages/harness/myagentflow/timeutil.py`
+```python
+"""为持久化记录生成可排序的 UTC ISO-8601 时间戳。"""
+from datetime import datetime, timezone
+
+
+def utc_now_iso_z() -> str:
+    """返回当前 UTC 时间，精确到秒，并用 Z 表示零时区。"""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+```
+
+测试会解析时区偏移，避免只检查字符串形状而误收本地时间。
+
 ### 2.1 噪声过滤
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
@@ -131,17 +148,1132 @@ def agent_ns(agent_code: str | None) -> str:
 
 软删保留回溯能力，代价是查询必须带 `deleted_at IS NULL`，漏一处就会召回已忘内容。当前所有读路径统一过滤，新增查询要遵守同一约定。
 
+
+### 2.7 可直接保存的完整记忆模块
+
+以下按顺序保存为完整文件；前文片段用于解释局部逻辑，复现时以这里的整文件为准。
+
+`my-agent-flow/backend/packages/harness/myagentflow/agents/memory/agent_memory.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/agents/memory/agent_memory.py
+"""一、文件说明
+    Agent 记忆：agent 级跨任务，thread 级随线程删。
+    为什么读失败返回默认值：记忆是增强项，一条文件坏了不该让整轮对话失败。
+
+二、目录结构
+    packages/harness/myagentflow/agents/memory/
+    ├── __init__.py
+    ├── agent_memory.py  ← 本文件
+    ├── prompt.py        记忆注入格式化
+    └── ...
+
+三、关键方法
+    AgentMemoryManager             读写 agent/task 两层记忆文件。
+    get_agent_memory_manager()     进程内按 agent_name 缓存管理器。
+    load_agent_memory()            agent 级：facts + context。
+    load_task_memory()             thread 级：conversation_history + task_context。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from myagentflow.config.paths import get_paths
+
+logger = logging.getLogger(__name__)
+
+
+class AgentMemoryManager:
+    """读写 agent/task 两层记忆文件。
+
+    - Agent 记忆：{base_dir}/agents/{agent_name}/memory.json，跨任务、跨会话；
+    - Task 记忆：{base_dir}/threads/{thread_id}/agent_memory/{agent_name}.json，随线程删除。
+    """
+
+    def __init__(self, agent_name: str | None = None):
+        self.agent_name = agent_name
+        self.paths = get_paths()
+
+    def get_agent_memory_path(self) -> Path:
+        """取 agent 记忆路径；没有 agent_name 时退回全局 memory.json。"""
+        if self.agent_name:
+            return self.paths.agent_memory_file(self.agent_name)
+        return self.paths.memory_file
+
+    def get_task_memory_path(self, thread_id: str) -> Path:
+        """取 task 记忆路径；没有 agent_name 时文件名用 global.json。"""
+        return (
+            self.paths.thread_dir(thread_id)
+            / "agent_memory"
+            / f"{self.agent_name or 'global'}.json"
+        )
+
+    def load_agent_memory(self) -> dict[str, Any]:
+        """读 agent 记忆；文件不存在/坏 JSON 都返回空结构。"""
+        memory_path = self.get_agent_memory_path()
+        if not memory_path.exists():
+            return {"facts": [], "context": {}}
+        try:
+            with open(memory_path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            logger.error("Failed to load agent memory: %s", e)
+            return {"facts": [], "context": {}}
+
+    def save_agent_memory(self, memory: dict[str, Any]) -> None:
+        """写 agent 记忆；写失败只记日志，不抛异常打断对话。"""
+        memory_path = self.get_agent_memory_path()
+        memory_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(memory_path, "w", encoding="utf-8") as f:
+                json.dump(memory, f, indent=2, ensure_ascii=False)
+            logger.debug("Saved agent memory to %s", memory_path)
+        except OSError as e:
+            logger.error("Failed to save agent memory: %s", e)
+
+    def load_task_memory(self, thread_id: str) -> dict[str, Any]:
+        """读 task 记忆；结构固定为 conversation_history + task_context。"""
+        memory_path = self.get_task_memory_path(thread_id)
+        if not memory_path.exists():
+            return {"conversation_history": [], "task_context": {}}
+        try:
+            with open(memory_path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            logger.error("Failed to load task memory: %s", e)
+            return {"conversation_history": [], "task_context": {}}
+
+    def save_task_memory(self, thread_id: str, memory: dict[str, Any]) -> None:
+        """写 task 记忆；失败只记日志。"""
+        memory_path = self.get_task_memory_path(thread_id)
+        memory_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(memory_path, "w", encoding="utf-8") as f:
+                json.dump(memory, f, indent=2, ensure_ascii=False)
+        except OSError as e:
+            logger.error("Failed to save task memory: %s", e)
+
+    def get_combined_memory(self, thread_id: str | None = None) -> dict[str, Any]:
+        """合并两层：agent_memory 一定返回，task_memory 按 thread_id 可选。"""
+        result = {"agent_memory": self.load_agent_memory()}
+        if thread_id:
+            result["task_memory"] = self.load_task_memory(thread_id)
+        return result
+
+    def clear_task_memory(self, thread_id: str) -> None:
+        """删 task 记忆文件；线程删除时调用。"""
+        memory_path = self.get_task_memory_path(thread_id)
+        if memory_path.exists():
+            try:
+                memory_path.unlink()
+                logger.debug("Cleared task memory for thread %s", thread_id)
+            except OSError as e:
+                logger.error("Failed to clear task memory: %s", e)
+
+    def add_fact_to_agent_memory(self, fact: str, confidence: float = 1.0) -> None:
+        """追加一条事实；同文本已存在则不重复写。"""
+        memory = self.load_agent_memory()
+        facts = memory.get("facts", [])
+        if any(f.get("text") == fact for f in facts):
+            logger.debug("Fact already exists: %s", fact)
+            return
+        path = self.get_agent_memory_path()
+        facts.append(
+            {
+                "text": fact,
+                "confidence": confidence,
+                "created_at": path.stat().st_mtime if path.exists() else 0,
+            }
+        )
+        memory["facts"] = facts
+        self.save_agent_memory(memory)
+
+    def add_to_task_history(self, thread_id: str, role: str, content: str) -> None:
+        """追加一条 task 对话历史。"""
+        memory = self.load_task_memory(thread_id)
+        history = memory.get("conversation_history", [])
+        history.append({"role": role, "content": content})
+        memory["conversation_history"] = history
+        self.save_task_memory(thread_id, memory)
+
+
+# 进程内缓存：同一 agent_name 复用同一个管理器
+_agent_memory_managers: dict[str | None, AgentMemoryManager] = {}
+
+
+def get_agent_memory_manager(agent_name: str | None = None) -> AgentMemoryManager:
+    """取/建 agent 记忆管理器；按 agent_name 缓存。"""
+    if agent_name not in _agent_memory_managers:
+        _agent_memory_managers[agent_name] = AgentMemoryManager(agent_name)
+    return _agent_memory_managers[agent_name]
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/namespaces.py
+"""一、文件说明
+    记忆命名空间 id：user / agent / workspace / person。
+    为什么要有命名空间：记忆进入 prompt 前必须知道「属于谁」，否则 A 用户的偏好
+    会污染 B 用户；解析函数同时负责把非法/空 id 归一。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── __init__.py
+    ├── namespaces.py  ← 本文件
+    ├── consolidate.py 确定性巩固
+    ├── store.py       原子表读写
+    ├── facade.py      remember / recall / forget
+    └── recall_snapshot.py
+
+三、关键方法
+    user_ns()       用户命名空间，空值归 default。
+    agent_ns()      Agent 命名空间，空值退回 user:default。
+    workspace_ns()  工作区命名空间，空值抛 ValueError。
+    person_ns()     人格命名空间，空值抛 ValueError。
+    parse_namespace() 把 "kind:owner" 拆成 (kind, owner)。
+"""
+
+from __future__ import annotations
+
+
+def user_ns(user_id: str = "default") -> str:
+    return f"user:{(user_id or 'default').strip() or 'default'}"
+
+
+def agent_ns(agent_code: str | None) -> str:
+    code = (agent_code or "").strip()
+    if not code:
+        return user_ns("default")
+    return f"agent:{code}"
+
+
+def workspace_ns(workspace_key: str) -> str:
+    key = (workspace_key or "").strip()
+    if not key:
+        raise ValueError("workspace_key required")
+    # Accept raw path hash keys like ws-xxx or full workspace id.
+    if key.startswith("workspace:"):
+        return key
+    return f"workspace:{key}"
+
+
+def person_ns(agent_code: str) -> str:
+    code = (agent_code or "").strip().lower()
+    if not code:
+        raise ValueError("agent_code required")
+    return f"person:{code}"
+
+
+def parse_namespace(ns_id: str) -> tuple[str, str]:
+    raw = (ns_id or "").strip()
+    if ":" not in raw:
+        return "user", raw or "default"
+    kind, _, owner = raw.partition(":")
+    return kind.strip(), owner.strip()
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/store.py
+"""一、文件说明
+    记忆原子表：mem_namespaces + mem_atoms，一条记忆就是一个 atom。
+    为什么用 atom 而不是一整份 JSON：召回要按条目打分、删除要精确到条，
+    JSON 只能整份读写，做不到「只忘掉这一条」。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── __init__.py
+    ├── namespaces.py  命名空间 id
+    ├── consolidate.py 确定性巩固
+    ├── store.py       ← 本文件：原子表读写
+    ├── facade.py      remember / recall / forget
+    └── recall_snapshot.py
+
+三、关键方法
+    ensure_namespace()      建/更新命名空间，返回规范 id。
+    upsert_atom()          写一条；subject_key 相同则替换旧值。
+    soft_delete_atom()     软删：保留行，置 deleted_at。
+    get_atom()             按 id 取活跃 atom。
+    list_namespace_atoms() 按命名空间/layer/pin 列。
+    search_keyword_ns()    关键词召回：词命中数 + 重要性排序。
+    supersede_atom()       软删被取代 atom，并记录保留方。
+    touch_accessed()       更新 atom 最近访问时间。
+    set_pin()              设置或清除 atom 的 pin 标记。
+    count_active_atoms()   命名空间活跃条数。
+    update_atom_fields()   只更新传入的 atom 字段。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from myagentflow.config.paths import get_paths
+from myagentflow.memory.namespaces import parse_namespace
+from myagentflow.timeutil import utc_now_iso_z
+
+_VALID_LAYERS = frozenset({"episodic", "semantic", "procedural"})
+_LAYER_ALIASES = {
+    "journal": "episodic",
+    "semantic_self": "semantic",
+    "fact": "semantic",
+    "episode": "episodic",
+    "howto": "procedural",
+}
+
+_LATIN_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mem_namespaces (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    owner_ref   TEXT NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mem_atoms (
+    id            TEXT PRIMARY KEY,
+    namespace_id  TEXT NOT NULL,
+    layer         TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    summary       TEXT NOT NULL DEFAULT '',
+    importance    REAL NOT NULL DEFAULT 0.5,
+    confidence    REAL NOT NULL DEFAULT 0.7,
+    vitality      REAL NOT NULL DEFAULT 1.0,
+    subject_key   TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    tags_json     TEXT NOT NULL DEFAULT '[]',
+    source        TEXT NOT NULL DEFAULT '',
+    source_path   TEXT NOT NULL DEFAULT '',
+    revision      INTEGER NOT NULL DEFAULT 1,
+    pin           INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    last_accessed_at TEXT,
+    deleted_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mem_atoms_ns ON mem_atoms(namespace_id, deleted_at, updated_at);
+"""
+
+
+def _db_path() -> Path:
+    """可测试的库路径：$MYAF_MEMORY_DB 优先，否则 {base_dir}/memory.sqlite。"""
+    raw = os.environ.get("MYAF_MEMORY_DB", "").strip()
+    if raw:
+        p = Path(raw)
+    else:
+        p = get_paths().base_dir / "memory.sqlite"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """每次操作开一条连接；短事务，避免长连接在测试/多线程里串状态。"""
+    conn = sqlite3.connect(str(_db_path()), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(_SCHEMA)
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _loads_obj(raw: str | None, default: Any) -> Any:
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except Exception:
+        return default
+
+
+def _norm_layer(layer: str) -> str:
+    """把 journal/fact/howto 等别名归一到三层层级。"""
+    raw = (layer or "semantic").strip().lower()
+    mapped = _LAYER_ALIASES.get(raw, raw)
+    return mapped if mapped in _VALID_LAYERS else "semantic"
+
+
+def clamp01(v: float, default: float = 0.5) -> float:
+    """夹到 [0,1]；非法值用 default。"""
+    try:
+        return max(0.0, min(1.0, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _keyword_search_terms(query: str) -> list[str]:
+    """拆关键词：拉丁词 + 连续中文段 + 中文二元组。"""
+    q = (query or "").strip()
+    if not q:
+        return []
+    terms: list[str] = []
+    seen: set[str] = set()
+
+    def _add(t: str) -> None:
+        t = t.strip()
+        if len(t) < 2 or t in seen:
+            return
+        seen.add(t)
+        terms.append(t)
+
+    safe = q.replace('"', " ").replace("'", " ")
+    for tok in safe.split():
+        _add(tok)
+    for m in _LATIN_TOKEN_RE.finditer(safe):
+        _add(m.group(0))
+    for m in _CJK_RUN_RE.finditer(safe):
+        run = m.group(0)
+        _add(run)
+        if len(run) >= 2:
+            for i in range(len(run) - 1):
+                _add(run[i : i + 2])
+    if not terms:
+        _add(safe)
+    terms.sort(key=lambda t: (-len(t), t))
+    return terms[:24]
+
+
+def ensure_namespace(
+    ns_id: str,
+    *,
+    title: str = "",
+    org_id: str | None = None,
+    owner_scope_id: str | None = None,
+    created_by: str | None = None,
+) -> str:
+    """建/更新命名空间，返回规范 id；后三个参数只为签名兼容，当前不落库。"""
+    del org_id, owner_scope_id, created_by
+    kind, owner = parse_namespace(ns_id)
+    nid = f"{kind}:{owner}" if kind and owner else ns_id
+    now = utc_now_iso_z()
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT id FROM mem_namespaces WHERE id=?", (nid,)
+        ).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE mem_namespaces SET updated_at=?, title=CASE WHEN ?!='' THEN ? ELSE title END WHERE id=?",
+                (now, title, title, nid),
+            )
+            return nid
+        conn.execute(
+            "INSERT INTO mem_namespaces(id, kind, owner_ref, title, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            (nid, kind or "user", owner or "default", title or nid, now, now),
+        )
+    return nid
+
+
+def _row_to_atom(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    d["evidence"] = _loads_obj(d.pop("evidence_json", None), {})
+    d["tags"] = _loads_obj(d.pop("tags_json", None), [])
+    d["pin"] = bool(int(d.get("pin") or 0))
+    return d
+
+
+def upsert_atom(
+    *,
+    namespace_id: str,
+    content: str,
+    layer: str = "semantic",
+    kind: str = "fact",
+    summary: str = "",
+    importance: float = 0.5,
+    confidence: float = 0.7,
+    vitality: float = 1.0,
+    subject_key: str = "",
+    evidence: dict[str, Any] | None = None,
+    tags: list[Any] | None = None,
+    source: str = "",
+    pin: bool = False,
+    atom_id: str | None = None,
+    embedding: list[float] | None = None,
+    replace_subject: bool = True,
+) -> str | None:
+    """写一条记忆；subject_key 相同则替换旧值，避免同一事实堆多份。"""
+    del embedding  # 向量召回尚未实现；字段保留只为签名兼容
+    text = " ".join(str(content or "").strip().split())
+    if not text:
+        return None
+    ns = ensure_namespace(namespace_id)
+    now = utc_now_iso_z()
+    layer_n = _norm_layer(layer)
+    sk = (subject_key or "").strip()
+    aid = (atom_id or "").strip() or str(uuid.uuid4())
+
+    with _db() as conn:
+        if replace_subject and sk:
+            existing = conn.execute(
+                """
+                SELECT id, revision FROM mem_atoms
+                WHERE namespace_id=? AND subject_key=? AND deleted_at IS NULL
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (ns, sk),
+            ).fetchone()
+            if existing:
+                aid = existing["id"]
+                rev = int(existing["revision"] or 1) + 1
+                conn.execute(
+                    """
+                    UPDATE mem_atoms SET
+                      layer=?, kind=?, content=?, summary=?, importance=?, confidence=?,
+                      vitality=?, evidence_json=?, tags_json=?, source=?, revision=?,
+                      pin=?, updated_at=?
+                    WHERE id=?
+                    """,
+                    (
+                        layer_n,
+                        kind or "fact",
+                        text,
+                        summary or "",
+                        clamp01(importance, 0.5),
+                        clamp01(confidence, 0.7),
+                        clamp01(vitality, 1.0),
+                        _dumps(evidence or {}),
+                        _dumps(tags or []),
+                        source or "",
+                        rev,
+                        1 if pin else 0,
+                        now,
+                        aid,
+                    ),
+                )
+                return aid
+
+        conn.execute(
+            """
+            INSERT INTO mem_atoms(
+              id, namespace_id, layer, kind, content, summary, importance, confidence,
+              vitality, subject_key, evidence_json, tags_json, source, revision, pin,
+              created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                aid,
+                ns,
+                layer_n,
+                kind or "fact",
+                text,
+                summary or "",
+                clamp01(importance, 0.5),
+                clamp01(confidence, 0.7),
+                clamp01(vitality, 1.0),
+                sk,
+                _dumps(evidence or {}),
+                _dumps(tags or []),
+                source or "",
+                1,
+                1 if pin else 0,
+                now,
+                now,
+            ),
+        )
+    return aid
+
+
+def soft_delete_atom(atom_id: str, *, source: str | None = None) -> bool:
+    """软删：置 deleted_at，保留行以便审计/回溯。"""
+    aid = (atom_id or "").strip()
+    if not aid:
+        return False
+    now = utc_now_iso_z()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE mem_atoms SET deleted_at=?, updated_at=?, source=CASE WHEN ?!='' THEN ? ELSE source END "
+            "WHERE id=? AND deleted_at IS NULL",
+            (now, now, source or "", source or "", aid),
+        )
+        return cur.rowcount > 0
+
+
+def get_atom(atom_id: str) -> dict[str, Any] | None:
+    """按 id 取活跃 atom；已删除返回 None。"""
+    aid = (atom_id or "").strip()
+    if not aid:
+        return None
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT * FROM mem_atoms WHERE id=? AND deleted_at IS NULL", (aid,)
+        ).fetchone()
+        return _row_to_atom(row) if row else None
+
+
+def list_namespace_atoms(
+    namespace_id: str,
+    *,
+    layers: list[str] | None = None,
+    pinned_only: bool = False,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """列命名空间内的活跃 atom；pin 优先，再按重要性/更新时间。"""
+    ns = ensure_namespace(namespace_id)
+    clauses = ["namespace_id=?", "deleted_at IS NULL"]
+    args: list[Any] = [ns]
+    if pinned_only:
+        clauses.append("pin=1")
+    if layers:
+        norms = [_norm_layer(x) for x in layers]
+        clauses.append(f"layer IN ({','.join('?' * len(norms))})")
+        args.extend(norms)
+    args.append(max(1, min(int(limit), 2000)))
+    sql = f"""
+        SELECT * FROM mem_atoms
+        WHERE {" AND ".join(clauses)}
+        ORDER BY pin DESC, importance DESC, updated_at DESC
+        LIMIT ?
+    """
+    with _db() as conn:
+        rows = conn.execute(sql, args).fetchall()
+        return [_row_to_atom(r) for r in rows]
+
+
+def search_keyword_ns(
+    namespace_ids: list[str],
+    query: str,
+    *,
+    top_k: int = 20,
+    layers: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """关键词召回：按命中词长度加权，再按重要性/新鲜度排序。"""
+    q = (query or "").strip()
+    if not q or not namespace_ids:
+        return []
+    terms = _keyword_search_terms(q)
+    ns_list = [ensure_namespace(n) for n in namespace_ids]
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for ns in ns_list:
+        for atom in list_namespace_atoms(ns, layers=layers, limit=2000):
+            text = f"{atom.get('summary') or ''}\n{atom.get('content') or ''}".lower()
+            score = 0.0
+            for term in terms:
+                if term.lower() in text:
+                    score += max(1, len(term))
+            if score <= 0:
+                continue
+            score += float(atom.get("importance") or 0) * 2
+            if atom.get("pin"):
+                score += 5
+            scored.append((score, atom))
+    scored.sort(key=lambda kv: (kv[0], kv[1].get("updated_at") or ""), reverse=True)
+    out: list[dict[str, Any]] = []
+    for score, atom in scored[: max(1, int(top_k))]:
+        atom = dict(atom)
+        atom["score"] = score
+        out.append(atom)
+    return out
+
+
+def supersede_atom(
+    atom_id: str, keeper_id: str, *, source: str = "consolidate"
+) -> bool:
+    """把被合并的 atom 软删，并在 source 里留下 keeper id。"""
+    return soft_delete_atom(atom_id, source=f"{source}:{keeper_id}")
+
+
+def touch_accessed(atom_ids: list[str]) -> None:
+    """记一次访问；召回排序可据此降低久未使用条目的权重。"""
+    ids = [a for a in atom_ids if a]
+    if not ids:
+        return
+    now = utc_now_iso_z()
+    with _db() as conn:
+        for aid in ids:
+            conn.execute(
+                "UPDATE mem_atoms SET last_accessed_at=? WHERE id=?", (now, aid)
+            )
+
+
+def set_pin(atom_id: str, pin: bool) -> bool:
+    """给一条记忆加/去 pin；pin 的条目不会被归档过滤掉。"""
+    aid = (atom_id or "").strip()
+    if not aid:
+        return False
+    now = utc_now_iso_z()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE mem_atoms SET pin=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
+            (1 if pin else 0, now, aid),
+        )
+        return cur.rowcount > 0
+
+
+def count_active_atoms(namespace_id: str) -> int:
+    """命名空间内活跃 atom 数；用于触发巩固阈值。"""
+    ns = ensure_namespace(namespace_id)
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM mem_atoms WHERE namespace_id=? AND deleted_at IS NULL",
+            (ns,),
+        ).fetchone()
+        return int(row["c"] if row else 0)
+
+
+def update_atom_fields(
+    atom_id: str,
+    *,
+    content: str | None = None,
+    summary: str | None = None,
+    importance: float | None = None,
+    confidence: float | None = None,
+    vitality: float | None = None,
+    source: str | None = None,
+    source_path: str | None = None,
+) -> bool:
+    """局部更新 atom；只改传入的字段。"""
+    aid = (atom_id or "").strip()
+    if not aid:
+        return False
+    now = utc_now_iso_z()
+    sets: list[str] = ["updated_at=?"]
+    args: list[Any] = [now]
+    if content is not None:
+        sets.append("content=?")
+        args.append(" ".join(str(content).strip().split()))
+    if summary is not None:
+        sets.append("summary=?")
+        args.append(summary)
+    if importance is not None:
+        sets.append("importance=?")
+        args.append(clamp01(importance, 0.5))
+    if confidence is not None:
+        sets.append("confidence=?")
+        args.append(clamp01(confidence, 0.7))
+    if vitality is not None:
+        sets.append("vitality=?")
+        args.append(clamp01(vitality, 1.0))
+    if source is not None:
+        sets.append("source=?")
+        args.append(source)
+    if source_path is not None:
+        sets.append("source_path=?")
+        args.append(str(source_path or ""))
+    args.append(aid)
+    with _db() as conn:
+        cur = conn.execute(
+            f"UPDATE mem_atoms SET {', '.join(sets)} WHERE id=? AND deleted_at IS NULL",
+            args,
+        )
+        return cur.rowcount > 0
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/facade.py
+"""一、文件说明
+    记忆门面：remember / recall / get_core / forget / consolidate。
+    为什么不让调用方直接碰 store：门面负责置信度过滤、预算裁剪、归档过滤，
+    这些规则一旦散到调用点就会各写一套。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── __init__.py
+    ├── namespaces.py
+    ├── store.py       原子表
+    ├── facade.py      ← 本文件
+    ├── consolidate.py 巩固
+    └── recall_snapshot.py
+
+三、关键方法
+    remember()          写一条记忆；低置信度且无来源的噪声直接丢。
+    recall()            关键词召回 + 归档过滤 + 字符预算。
+    get_core()          pin / 偏好 / 短背景，供 standing 注入。
+    forget()            软删一条。
+    consolidate()       显式巩固命名空间；本章不派发异步任务。
+    format_atoms_block() 把 atom 列表格式化成可注入文本。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from myagentflow.memory import store as mem_store
+
+logger = logging.getLogger(__name__)
+
+
+def _get_archive_floor() -> float:
+    """归档下限：低于它的非 pin 记忆默认不召回。"""
+    return 0.15
+
+
+def remember(
+    namespace: str,
+    content: str,
+    *,
+    layer: str = "semantic",
+    kind: str = "fact",
+    summary: str = "",
+    importance: float | None = None,
+    confidence: float | None = None,
+    vitality: float = 1.0,
+    subject_key: str = "",
+    evidence: dict[str, Any] | None = None,
+    tags: list[Any] | None = None,
+    source: str = "",
+    pin: bool = False,
+    atom_id: str | None = None,
+    embedding: list[float] | None = None,
+) -> str | None:
+    """写一条记忆；返回 atom id，低置信度噪声返回 None。"""
+    conf = mem_store.clamp01(confidence if confidence is not None else 0.7, 0.7)
+    # 低置信度、非 pin、无 subject、非用户/手工来源 → 视为噪声
+    if (
+        conf < 0.55
+        and not pin
+        and not subject_key
+        and source not in {"user", "manual", "migrate"}
+    ):
+        return None
+    imp = mem_store.clamp01(importance if importance is not None else conf, 0.5)
+    return mem_store.upsert_atom(
+        namespace_id=namespace,
+        content=content,
+        layer=layer,
+        kind=kind,
+        summary=summary,
+        importance=imp,
+        confidence=conf,
+        vitality=vitality,
+        subject_key=subject_key,
+        evidence=evidence,
+        tags=tags,
+        source=source,
+        pin=pin,
+        atom_id=atom_id,
+        embedding=embedding,
+    )
+
+
+def forget(atom_id: str, *, mode: str = "soft") -> bool:
+    """删一条；当前只有 soft，mode 参数为签名兼容。"""
+    del mode
+    return mem_store.soft_delete_atom(atom_id)
+
+
+def consolidate(
+    namespace: str,
+    *,
+    trigger: str = "manual",
+    async_job: bool = False,
+) -> dict[str, Any]:
+    """巩固一个命名空间；async_job 需要任务队列，本章未实现。"""
+    ns = (namespace or "").strip()
+    if not ns:
+        return {"ok": False, "error": "namespace required"}
+    if async_job:
+        return {"ok": False, "error": "async_job not implemented"}
+    from myagentflow.memory.consolidate import consolidate_namespace
+
+    return consolidate_namespace(ns, trigger=trigger)
+
+
+def recall(
+    namespaces: list[str],
+    query: str,
+    *,
+    layers: list[str] | None = None,
+    top_k: int = 8,
+    max_chars: int = 1000,
+    query_embedding: list[float] | None = None,
+) -> list[dict[str, Any]]:
+    """关键词召回；向量参数保留但当前不参与。"""
+    del query_embedding
+    ns = [n for n in namespaces if n]
+    q = (query or "").strip()
+    if not ns:
+        return []
+    if not q:
+        hits: list[dict[str, Any]] = []
+        for n in ns:
+            hits.extend(mem_store.list_namespace_atoms(n, layers=layers, limit=top_k))
+        hits.sort(
+            key=lambda a: (float(a.get("importance") or 0), a.get("updated_at") or ""),
+            reverse=True,
+        )
+        return _budget(hits[:top_k], max_chars)
+
+    kw = mem_store.search_keyword_ns(ns, q, top_k=max(top_k * 3, 12), layers=layers)
+    mem_store.touch_accessed([a["id"] for a in kw if a.get("id")])
+    return _budget(_filter_archived(kw, q)[:top_k], max_chars)
+
+
+def get_core(
+    namespaces: list[str],
+    *,
+    max_chars: int = 1200,
+    min_confidence: float = 0.0,
+) -> list[dict[str, Any]]:
+    """pin + 偏好/行为 + 短背景，供 standing 注入。"""
+    prefer_kinds = {"preference", "behavior"}
+    context_kinds = {"context"}
+    picked: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for ns in namespaces:
+        if not ns:
+            continue
+        for atom in mem_store.list_namespace_atoms(ns, pinned_only=True, limit=40):
+            if atom["id"] in seen:
+                continue
+            if float(atom.get("confidence") or 0) < min_confidence:
+                continue
+            kind = str(atom.get("kind") or "")
+            if kind.startswith("section:") or kind == "knowledge":
+                continue
+            seen.add(atom["id"])
+            picked.append(atom)
+        for atom in mem_store.list_namespace_atoms(
+            ns, layers=["semantic", "procedural"], limit=60
+        ):
+            if atom["id"] in seen:
+                continue
+            if float(atom.get("confidence") or 0) < max(min_confidence, 0.7):
+                continue
+            kind = str(atom.get("kind") or "").strip().lower()
+            if kind in prefer_kinds:
+                pass
+            elif kind in context_kinds:
+                text = str(atom.get("content") or "")
+                if len(text) > 180 or float(atom.get("importance") or 0) < 0.75:
+                    continue
+            else:
+                continue
+            if float(atom.get("importance") or 0) < 0.65 and not atom.get("pin"):
+                continue
+            seen.add(atom["id"])
+            picked.append(atom)
+    out: list[dict[str, Any]] = []
+    used = 0
+    for atom in picked:
+        text = (atom.get("summary") or atom.get("content") or "").strip()
+        if not text:
+            continue
+        if used + len(text) > max_chars and out:
+            break
+        out.append(atom)
+        used += len(text) + 1
+    return out
+
+
+def _filter_archived(atoms: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """丢掉低活力 atom，除非 pin 或查询词强命中。"""
+    floor = _get_archive_floor()
+    q = (query or "").strip().lower()
+    out: list[dict[str, Any]] = []
+    for atom in atoms:
+        if atom.get("pin"):
+            out.append(atom)
+            continue
+        vit = float(atom.get("vitality") or 1.0)
+        if vit >= floor:
+            out.append(atom)
+            continue
+        if not q:
+            continue
+        text = f"{atom.get('summary') or ''} {atom.get('content') or ''}".lower()
+        tokens = [t for t in q.split() if len(t) > 1]
+        if tokens and all(t in text for t in tokens):
+            out.append(atom)
+    return out
+
+
+def format_atoms_block(
+    atoms: list[dict[str, Any]],
+    *,
+    title: str = "Memory",
+) -> str:
+    """格式化成 <memory> 块；空列表返回空串。"""
+    if not atoms:
+        return ""
+    lines: list[str] = []
+    for atom in atoms:
+        text = (atom.get("summary") or atom.get("content") or "").strip()
+        if not text:
+            continue
+        layer = atom.get("layer") or ""
+        kind = atom.get("kind") or ""
+        prefix = ""
+        if layer or kind:
+            prefix = f"[{layer}:{kind}] " if kind else f"[{layer}] "
+        pin = "★ " if atom.get("pin") else ""
+        lines.append(f"- {pin}{prefix}{text}")
+    if not lines:
+        return ""
+    body = "\n".join(lines)
+    tag = title.lower().replace(" ", "_")
+    return f"<{tag}>\n{body}\n</{tag}>"
+
+
+def _budget(atoms: list[dict[str, Any]], max_chars: int) -> list[dict[str, Any]]:
+    """按字符预算裁剪；至少保留第一条。"""
+    out: list[dict[str, Any]] = []
+    used = 0
+    for atom in atoms:
+        text = (atom.get("summary") or atom.get("content") or "").strip()
+        if not text:
+            continue
+        if used + len(text) > max_chars and out:
+            break
+        out.append(atom)
+        used += len(text) + 1
+    return out
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/recall_snapshot.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/memory/recall_snapshot.py
+"""一、文件说明
+    每线程召回快照：记录「这一轮到底召回了哪些记忆」。
+    为什么要有：注入透明与排错；同一轮内 prompt 要稳定，不能边生成边改召回。
+
+二、目录结构
+    packages/harness/myagentflow/memory/
+    ├── __init__.py
+    ├── namespaces.py       命名空间 id
+    ├── store.py       原子表
+    ├── facade.py      门面
+    ├── recall_snapshot.py  ← 本文件
+    └── consolidate.py
+
+三、关键方法
+    record_thread_recall()  写一份快照，最多 24 条命中。
+    get_thread_recall()     取快照（副本，防外部改内部）。
+    clear_thread_recall()   删某线程快照。
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from myagentflow.timeutil import utc_now_iso_z
+
+_lock = threading.Lock()
+_by_thread: dict[str, dict[str, Any]] = {}
+_MAX_THREADS = 500
+
+
+def _trim() -> None:
+    """超过 500 个线程时按 updated_at 丢最旧的。"""
+    if len(_by_thread) <= _MAX_THREADS:
+        return
+    ordered = sorted(
+        _by_thread.items(),
+        key=lambda kv: str(kv[1].get("updated_at") or ""),
+    )
+    for key, _ in ordered[: max(1, len(ordered) - _MAX_THREADS)]:
+        _by_thread.pop(key, None)
+
+
+def record_thread_recall(
+    thread_id: str,
+    *,
+    query: str = "",
+    standing_preview: str = "",
+    hits: list[dict[str, Any]] | None = None,
+    source: str = "turn",
+) -> None:
+    """写快照；空 thread_id 直接忽略。"""
+    tid = (thread_id or "").strip()
+    if not tid:
+        return
+    compact: list[dict[str, Any]] = []
+    for h in hits or []:
+        if not isinstance(h, dict):
+            continue
+        text = str(h.get("summary") or h.get("content") or "").strip()
+        if not text:
+            continue
+        compact.append(
+            {
+                "id": str(h.get("id") or ""),
+                "namespace_id": str(h.get("namespace_id") or ""),
+                "layer": str(h.get("layer") or ""),
+                "kind": str(h.get("kind") or ""),
+                "content": text[:240],
+                "pin": bool(h.get("pin")),
+                "source_channel": str(h.get("source_channel") or ""),
+            }
+        )
+        if len(compact) >= 24:
+            break
+    with _lock:
+        _by_thread[tid] = {
+            "thread_id": tid,
+            "query": (query or "")[:500],
+            "standing_preview": (standing_preview or "").strip()[:800],
+            "hits": compact,
+            "hit_count": len(compact),
+            "source": source,
+            "updated_at": utc_now_iso_z(),
+        }
+        _trim()
+
+
+def get_thread_recall(thread_id: str) -> dict[str, Any] | None:
+    """取快照副本；没有返回 None。"""
+    tid = (thread_id or "").strip()
+    if not tid:
+        return None
+    with _lock:
+        snap = _by_thread.get(tid)
+        return dict(snap) if snap else None
+
+
+def clear_thread_recall(thread_id: str) -> None:
+    """删某线程快照。"""
+    tid = (thread_id or "").strip()
+    if not tid:
+        return
+    with _lock:
+        _by_thread.pop(tid, None)
+
+
+def reset_for_tests() -> None:
+    """测试清空全局快照。"""
+    with _lock:
+        _by_thread.clear()
+```
+
 ## 3. 内嵌测试
 
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
+| 时间 | `test_utc_now_iso_z` | 时间戳使用 UTC ISO-8601 且以 Z 结尾 |
 | 正常 | `test_short_and_long_memory_call_flow` | 短期写入与跨 thread 长期召回 |
 | 正常 | `test_subject_key_replaces_old_value` | 同 subject 更新原行、revision 递增 |
 | 边界 | `test_namespaces_parse_and_prefix` | 非法前缀归一 |
 | 过滤 | `test_facade_noise_filter_and_recall` | 低置信度不写，关键词可召回 |
 | 正常 | `test_get_core_and_format_block` | 核心记忆选择与格式 |
+| 快照 | `test_recall_snapshot_trims_and_copies` | 快照限量、副本与线程隔离 |
 
 ### 3.2 运行
 
@@ -174,6 +1306,7 @@ uv run pytest tests/chapters/test_ch04_01_memory.py -q
     test_facade_noise_filter_and_recall()    门面过滤低质量记忆并支持关键词召回。
     test_get_core_and_format_block()         核心记忆选择与注入文本格式。
     test_recall_snapshot_trims_and_copies()  快照限量、复制和线程隔离。
+    test_utc_now_iso_z()                     持久化时间统一为 UTC。
 
 三、运行
     uv run pytest tests/chapters/test_ch04_01_memory.py -q
@@ -198,6 +1331,16 @@ def data_dir(tmp_path, monkeypatch):
     reset_paths_cache()
     yield tmp_path
     reset_paths_cache()
+
+def test_utc_now_iso_z():
+    """共享时间 helper 带 UTC 时区，且序列化使用 Z。"""
+    from datetime import datetime
+    from myagentflow.timeutil import utc_now_iso_z
+
+    value = utc_now_iso_z()
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    assert value.endswith("Z")
+    assert parsed.utcoffset().total_seconds() == 0
 
 def test_paths_and_agent_memory_roundtrip(data_dir):
     """路径由 base_dir 推导；agent/task 两层记忆各写各的，互不覆盖。"""
