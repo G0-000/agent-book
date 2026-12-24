@@ -12,31 +12,14 @@
 
 **本章结束后你能**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-├── backend/
-│   ├── packages/
-│   │   └── harness/
-│   │       └── myagentflow/
-│   │           ├── config/
-│   │           │   ├── app_config.py ← 本章新建/修改
-│   │           │   └── mcp_config.py ← 本章新建/修改
-│   │           ├── mcp/
-│   │           │   ├── assembly.py ← 本章新建/修改
-│   │           │   ├── bridge.py ← 本章新建/修改
-│   │           │   └── client.py ← 本章新建/修改
-│   │           └── skills/
-│   │               ├── loader.py ← 本章新建/修改
-│   │               └── registry.py ← 本章新建/修改
-│   └── tests/
-│       └── chapters/
-│           ├── test_ch03_06_mcp_assembly.py ← 本章正文测试
-│           └── test_ch03_06_mcp_skills.py ← 本章正文测试
-└── config.yaml ← 前文已建/本章复用
-```
+- `packages/harness/myagentflow/mcp/` 中的 `client.py`、`assembly.py`、`bridge.py`。
+- `packages/harness/myagentflow/config/` 中的 `mcp_config.py`、`app_config.py`。
+- `packages/harness/myagentflow/skills/` 中的 `registry.py`、`loader.py`。
+- `tests/chapters/` 中的 `test_ch03_06_mcp_assembly.py`、`test_ch03_06_mcp_skills.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -150,7 +133,7 @@ class McpClient:
 
 ### 2.2 给现有 AppConfig 增加 MCP 配置
 
-不要重建01.1的项目。先在现有配置类中加一个默认空的 `mcp` 字段；配置文件缺少该节时不会启动子进程。保留01.1的 `primary_model` 与 `create_chat_model` 行为。
+不要重建03篇阶段基线。先在现有配置类中加一个默认空的 `mcp` 字段；配置文件缺少该节时不会启动子进程。保留阶段基线的模型选择与 `create_chat_model` 行为。
 
 my-agent-flow/backend/packages/harness/myagentflow/config/mcp_config.py
 ```python
@@ -195,25 +178,46 @@ class McpConfig(BaseModel):
     )
 ```
 
-在01.1的 `app_config.py` 顶部导入 `McpConfig`，给 `AppConfig` 加字段，并让 `load_app_config()` 把 YAML 的 `mcp` 段解析进去：
+将阶段基线的 `app_config.py` 整体替换为下方完整版本。这里保留基础模型和聊天配置，同时解析 MCP 配置并提供可重置的进程内访问器；不要把两个零散代码块分别覆盖同一文件。
 
 my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
 ```python
+"""根配置；MCP 缺省为空，不会启动子进程。"""
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
 from myagentflow.config.mcp_config import McpConfig
 
-# AppConfig class: add exactly once
-mcp: McpConfig = field(default_factory=McpConfig)
 
-# load_app_config() return call: add once
-mcp=McpConfig(**data.get("mcp", {})),
-```
+class ChatConfig(BaseModel):
+    history_limit: int = 40
 
-再在该模块加入进程内配置访问器，供装配函数和审批策略读取同一个对象：
 
-my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py
-```python
-# 文件职责：app_config.py；本段实现“2.2 给现有 AppConfig 增加 MCP 配置”涉及的输入、输出和边界处理。
+class ModelEntry(BaseModel):
+    name: str = "offline"
+    provider: str = "stub"
+    model: str = "offline"
+    api_key: str = ""
+    base_url: str = ""
+
+
+class AppConfig(BaseModel):
+    app: dict[str, Any] = Field(default_factory=dict)
+    chat: ChatConfig = Field(default_factory=ChatConfig)
+    models: list[ModelEntry] = Field(default_factory=lambda: [ModelEntry()])
+    mcp: McpConfig = Field(default_factory=McpConfig)
+
+
+def load_app_config(path: str | Path = "config.yaml") -> AppConfig:
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return AppConfig.model_validate(data)
+
+
 _CONFIG: AppConfig | None = None
+
 
 def get_app_config() -> AppConfig:
     global _CONFIG
@@ -223,69 +227,52 @@ def get_app_config() -> AppConfig:
         _CONFIG = load_app_config(config_path) if config_path.exists() else AppConfig()
     return _CONFIG
 
+
 def set_app_config(config: AppConfig) -> None:
     global _CONFIG
     _CONFIG = config
+
 
 def reset_app_config() -> None:
     global _CONFIG
     _CONFIG = None
 ```
 
-在原来的练习根目录执行后续命令；不要再次 `uv init`。
+### 2.3 按配置装配 MCP Server
+
+先创建独立装配模块。缺 command/空命令条目跳过；远端工具名前缀固定，闭包捕获远端名称，注册失败时关闭已创建客户端并继续抛出原异常。
 
 my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
-
 ```python
-"""按配置装配 MCP 工具：聊天入口不再只认内置工具。
-
-配置来源是 config.yaml 的 ``mcp.servers`` 段（与 models/checkpointer/storage 同级），例如::
-
-    mcp:
-      servers:
-        - name: fs
-          command: [npx, -y, "@modelcontextprotocol/server-filesystem", "."]
-
-为什么进 config.yaml：MCP server 是运行时依赖，声明式配置才能被检查、复用与审计；
-环境变量只保留 ``MYAF_MCP_ALLOW``，作为免审批白名单的运行时追加。
-"""
+"""从 AppConfig 启动 MCP clients，并将远端工具注册到本地 ToolRegistry。"""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from typing import Any
+from typing import Any, Callable
 
 from myagentflow.config.app_config import get_app_config
 from myagentflow.config.mcp_config import McpConfig
-from myagentflow.mcp.bridge import McpToolClient, register_mcp_tools
+from myagentflow.mcp.bridge import register_mcp_tools
+from myagentflow.mcp.client import McpClient
 from myagentflow.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
-
-# 进程内保留客户端：注册进 registry 的闭包要一直能调到子进程。
-_clients: list[McpToolClient] = []
+_CLIENTS: list[Any] = []
 
 
 def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
-    """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。
-
-    config 传 None 时走全局配置，这样调用方不必关心配置从哪来。
-    """
-    if config is None:
-        config = get_app_config().mcp
-    specs: list[dict[str, Any]] = []
-    for item in config.servers:
-        if not item.command:
-            # 写错配置只是「这个 server 不生效」，不能让整个进程起不来
-            logger.warning("skip MCP server without command: %r", item.name)
+    """返回可启动的 server 规格；缺 command 的配置项被安全忽略。"""
+    cfg = config if config is not None else get_app_config().mcp
+    specs = []
+    for server in cfg.servers:
+        command = [str(item) for item in server.command if str(item).strip()]
+        if not command:
             continue
-        specs.append(
-            {
-                "name": item.name,
-                "command": list(item.command),
-                "prefix": item.prefix or f"mcp__{item.name}__",   # 缺省前缀带 server 名，天然防重名
-            }
-        )
+        specs.append({
+            "name": server.name,
+            "command": command,
+            "prefix": server.prefix or f"mcp__{server.name}__",
+        })
     return specs
 
 
@@ -293,52 +280,33 @@ def register_configured_mcp_tools(
     registry: ToolRegistry,
     *,
     config: McpConfig | None = None,
-    client_factory: Callable[[list[str]], McpToolClient] | None = None,
+    client_factory: Callable[[list[str]], Any] = McpClient,
 ) -> list[str]:
-    """把配置里的 MCP server 全部接进注册表；单个 server 失败不影响其它。
-
-    client_factory 是测试注入口：传假客户端就不用真起子进程。
-    """
-    specs = parse_server_specs(config)
-    if not specs:
-        return []                       # 没配就一个字都不做，离线场景零开销
-    if client_factory is None:
-        from myagentflow.mcp.client import McpClient
-
-        def client_factory(command: list[str]) -> McpToolClient:
-            return McpClient(command)
-
-    registered: list[str] = []
-    for spec in specs:
+    """按配置握手并注册工具；返回本轮可用的工具完整名。"""
+    names: list[str] = []
+    for spec in parse_server_specs(config):
+        client = client_factory(spec["command"])
         try:
-            client = client_factory(spec["command"])
-            init = getattr(client, "initialize", None)
-            if callable(init):
-                init()                  # 先握手；假的客户端可能没有这个方法，所以用 getattr 探测
-            names = register_mcp_tools(registry, client, prefix=spec["prefix"])
-            _clients.append(client)     # 只有注册成功才留引用，否则关不掉也占内存
-            registered.extend(names)
-            logger.info("mcp server %s registered %d tools", spec["name"], len(names))
+            client.initialize()
+            added = register_mcp_tools(registry, client, prefix=spec["prefix"])
         except Exception:
-            # 一个 server 起不来（npx 没装、命令写错）不能拖垮其它 server 和整个聊天
-            logger.exception("mcp server %s failed to register", spec["name"])
-    return registered
+            client.close()
+            logger.exception("MCP server setup failed: %s", spec["name"])
+            continue
+        _CLIENTS.append(client)
+        names.extend(added)
+    return names
 
 
 def reset_clients() -> None:
-    """测试/退出用：关掉子进程并清空引用。"""
-    global _clients
-    for client in _clients:
-        close = getattr(client, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                logger.exception("mcp client close failed")
-    _clients = []
+    """关闭由本模块创建的 client，并清空模块级引用。"""
+    while _CLIENTS:
+        client = _CLIENTS.pop()
+        try:
+            client.close()
+        except Exception:
+            logger.exception("MCP client close failed")
 ```
-
-### 2.3 按配置装配 MCP Server
 
 my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
 ```python
@@ -581,6 +549,8 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 
 ## 3. 内嵌测试
 
+本节测试命令均在 `my-agent-flow/backend` 执行。
+
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
@@ -596,7 +566,7 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_06_mcp_skills.py backend/tests/chapters/test_ch03_06_mcp_assembly.py -q
+uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
 组件与装配共 11 项正文测试。
@@ -667,52 +637,6 @@ def test_register_configured_tools():
     assert names == ["mcp__fs__read_file"]
     assert registry.call("mcp__fs__read_file", {"path": "a.md"}) == "read_file:a.md"
     reset_clients()   # 清掉模块级客户端引用，避免影响下一个用例
-
-def test_mcp_tool_requires_approval_by_default():
-    from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyMiddleware
-    from myagentflow.sandbox.approvals import ApprovalStore
-    from myagentflow.tools.executor import ToolCallRequest
-
-    store = ApprovalStore()
-    middleware = PolicyMiddleware(store)
-    request = ToolCallRequest(
-        tool_call={"name": "mcp__fs__read_file", "args": {"path": "a.md"}, "id": "c1"},
-        run_id="run-1",
-    )
-
-    # 第一次调用必须被拦下：外部工具默认不可信
-    with pytest.raises(ApprovalRequired) as exc:
-        middleware.wrap_tool_call(request, lambda r: "ok")
-
-    approval_id = exc.value.approval_id
-    store.resolve(approval_id, "approved")          # 人工批准
-    request.metadata = {"approval_id": approval_id}  # 带上批准号重试
-    assert middleware.wrap_tool_call(request, lambda r: "ok") == "ok"
-
-def test_mcp_tool_allow_via_config_or_env(monkeypatch):
-    from myagentflow.agents.middlewares.policy import PolicyMiddleware
-    from myagentflow.config.app_config import (
-        AppConfig,
-        reset_app_config,
-        set_app_config,
-    )
-    from myagentflow.config.mcp_config import McpConfig
-    from myagentflow.sandbox.approvals import ApprovalStore
-    from myagentflow.tools.executor import ToolCallRequest
-
-    request = ToolCallRequest(tool_call={"name": "mcp__fs__read_file", "args": {}, "id": "c1"})
-
-    # 环境变量 MYAF_MCP_ALLOW：运行时覆盖仍然有效
-    monkeypatch.setenv("MYAF_MCP_ALLOW", "mcp__fs__read_file")
-    assert PolicyMiddleware(ApprovalStore()).wrap_tool_call(request, lambda r: "ok") == "ok"
-
-    # config.yaml 的 mcp.allow：结构化配置同样放行（此时不带环境变量）
-    monkeypatch.delenv("MYAF_MCP_ALLOW", raising=False)
-    set_app_config(AppConfig(mcp=McpConfig(allow=["mcp__fs__read_file"])))
-    try:
-        assert PolicyMiddleware(ApprovalStore()).wrap_tool_call(request, lambda r: "ok") == "ok"
-    finally:
-        reset_app_config()  # 还原「未加载」状态，避免污染其它测试
 
 def test_parse_specs_defaults_to_app_config(monkeypatch, tmp_path):
     """不设环境变量、只写 config.yaml 的 mcp 段也能装配（缺省走 get_app_config）。"""
@@ -875,6 +799,12 @@ def test_mcp_bridge_does_not_overwrite_builtin():
 ```
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_mcp_skills.py -q
+```
 
 从统一练习根目录运行 §3.2 命令，本批独立目录结果为 11 passed；覆盖 MCP 工具注册、桥接、插件隔离与 Skills 清单校验。
 

@@ -160,8 +160,8 @@ def call_model(state):
 ### 3.2 怎么跑
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test                                        # 现在整仓 48 passed（含 01.5、01.6）；只验本章用下一行
+cd AgentFlowBot/backend
+make test                                        # 本章累计 32 passed
 make lint                                        # All checks passed!
 .venv/bin/python3.12 -m pytest tests/agents/test_ch01_04_graph.py -q   # 6 passed
 ```
@@ -171,13 +171,13 @@ make lint                                        # All checks passed!
 ### 4.1 三条命令
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make test
 make run q="你好"
 make lint
 ```
 
-期望：`make test` 现在是 **48 passed**（01.4 收口时为 32，之后 01.5 加 6、01.6 加 10）；`make run` 打 `echo: 你好`；`make lint` 打 `All checks passed!`。只验本章：`.venv/bin/python3.12 -m pytest tests/agents/test_ch01_04_graph.py tests/config/test_ch01_04_06_cli.py -q` → 8 个里 7 个属本章（另一个 `test_stream_prints_sse_frames` 属 01.6）。
+期望：`make test` 本章应为 **32 passed**；`make run` 打 `echo: 你好`；`make lint` 打 `All checks passed!`。只验本章：`.venv/bin/python3.12 -m pytest tests/agents/test_ch01_04_graph.py tests/config/test_ch01_04_06_cli.py -q` → 7 项。
 
 ### 4.2 手工看 state
 

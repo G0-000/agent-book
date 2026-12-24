@@ -4,7 +4,7 @@
 
 **一句话**：模型说「我要读 release.md」，图就去执行、把结果塞回去、再问模型一次；重复到模型不再要工具为止，最多 4 轮。
 
-本章**改 3 个文件**（`agents/state.py`、`agents/lead_agent/graph.py`、`cli/main.py`）、**新建 4 个代码文件 + 1 个测试文件**，收口线从 32 涨到 **38 passed**。
+本章**改 3 个文件**（`agents/state.py`、`agents/lead_agent/graph.py`、`cli/main.py`）、**新建 4 个代码文件 + 2 个测试文件**，收口线原门槛为 38 项，另加 2 项同步终态回归，累计 **40 passed**。
 
 ## 0. 前置与目录结构
 
@@ -37,7 +37,8 @@ AgentFlowBot/
     │       └── ✏️ main.py                      run_agent 传 tools=default_registry()
     └── tests/
         └── agents/
-            └── ⏩ test_ch01_05_tools.py         6 个用例
+            ├── ⏩ test_ch01_05_tools.py         6 个用例
+            └── ⏩ test_ch01_05_final_answer.py  2 项终态回归
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -120,7 +121,7 @@ invoke({"messages":[Human("现在什么版本")]})
 | 3 | `tools/builtin/read_note.py` | 读得到文件、`../` 读不到 | `tools/builtins/` 的文件类工具 |
 | 4 | `graph.py` 加 `tools` 节点 | 一轮工具后 state 是 human/ai/tool/ai | `create_agent` 内部的 tools 节点 |
 | 5 | 加两条条件边 | 不要工具时第一轮就结束 | `create_agent` 内部的 `should_continue` 判定 |
-| 6 | 6 个用例 | `make test` 38 passed | — |
+| 6 | 6 个用例 | `make test` 40 passed | — |
 
 ### 2.2 文件页
 
@@ -152,13 +153,13 @@ invoke({"messages":[Human("现在什么版本")]})
 | 5 | `test_max_steps_stops_loop_with_answers` | 死循环 / 上限后有不配对的调用 | 执行恰好 2 轮；最后一条是「已达最大工具轮次 2」；ai_calls == tool 消息数 |
 | 6 | `test_schemas_are_bound_without_func` | 把 `func` 也绑给模型 / schema 键多 | `set(bound[0]) == {'name','description','parameters'}` |
 
-**32 + 6 = 38 passed**。
+**原门槛 32 + 6 = 38；另加 2 项同步终态回归，累计 40 passed**。
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test                                   # 48 passed（含 01.6 的用例；01.5 收口时是 38）
+cd AgentFlowBot/backend
+make test                                   # 本章累计 40 passed
 make lint                                   # All checks passed!
 make run q="你好"                            # echo: 你好（默认 stub 不点工具）
 ```
@@ -166,7 +167,7 @@ make run q="你好"                            # echo: 你好（默认 stub 不�
 手工走一次真工具（stub 不会点工具，所以用脚本驱动）：
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 mkdir -p notes && printf 'v1.3.70\n' > notes/release.md
 .venv/bin/python3.12 -c "
 import sys; sys.path.insert(0, 'tests')
@@ -205,7 +206,7 @@ print([x.type for x in s['messages']]); print(s['messages'][2].content)
 
 这条坑的修法只有一句：**return 里出现的每个键，先回 state.py 声明**。
 
-### 5.2 坑：`add_messages` 按 id 去重，同一条消息不能重发
+### 5.2 坑：`add_messages` 按 id 去重，同一条消息不能重发 {#audit-receipt-pairs}
 
 `ScriptedModel.repeat_last` 第一版直接返回 `self.replies[0]`（同一个 `AIMessage` 对象）。`add_messages` 认为「这是对已有消息的更新」，state 不增长 → `last` 永远是那条旧的 → 路由一直判「要工具」→ 同样跑到递归上限。修法：每次都新建 `AIMessage`。
 

@@ -1,0 +1,545 @@
+# 03 篇练习工程阶段基线
+
+本页是 03–10 篇的独立起点，不是第 51 章。它给出空目录中必须先创建的共享运行骨架；代码来自课程在本地模型、工具图和 SSE 取消边界所需的最小契约，后续章节逐步扩展。不能把 `AgentFlowBot/backend` 改名来替代此工程，也不能从现成 `my-agent-flow` checkout 拷贝实现。
+
+## 1. 从空目录初始化
+
+在任意新目录创建 `my-agent-flow/backend`，目录结构如下。每个代码块都是该路径的完整初始文件；章节明确说“替换”时才整文件替换，明确说“追加/插入”时才按标注改动。
+
+```text
+my-agent-flow/
+└── backend/
+    ├── pyproject.toml
+    ├── config.example.yaml
+    ├── packages/harness/
+    │   ├── pyproject.toml
+    │   └── myagentflow/
+    │       ├── __init__.py
+    │       ├── agents/lead_agent/{__init__.py,state.py,graph.py}
+    │       ├── config/{__init__.py,app_config.py}
+    │       ├── models/{__init__.py,factory.py,providers/stub.py}
+    │       └── runtime/{__init__.py,events.py,streaming.py}
+    ├── app/gateway/main.py
+    └── tests/{__init__.py,test_stage_baseline.py,chapters/}
+```
+
+依赖版本按 2026-12-25 课程基线约束；安装命令从 `my-agent-flow/backend` 执行：
+
+```bash
+uv sync --group dev
+cp config.example.yaml config.yaml
+PYTHONPATH=packages/harness uv run pytest tests/test_stage_baseline.py -q
+```
+
+`backend/pyproject.toml`
+
+```toml
+[project]
+name = "my-agent-flow"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["myagentflow-harness", "fastapi>=0.115", "httpx>=0.28", "uvicorn>=0.34", "langchain-openai>=1.1"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.14"]
+
+[tool.uv.workspace]
+members = ["packages/harness"]
+
+[tool.uv.sources]
+myagentflow-harness = { workspace = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+```
+
+`backend/packages/harness/pyproject.toml`
+
+```toml
+[project]
+name = "myagentflow-harness"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["myagentflow*"]
+```
+
+`backend/config.example.yaml`
+
+```yaml
+# 离线阶段基线。03–10 的测试使用各章显式提供的假模型和 tmp_path。
+app:
+  name: my-agent-flow
+  workspace: ./.workspace
+chat:
+  history_limit: 40
+models:
+  - name: offline
+    provider: stub
+    model: offline
+```
+
+## 2. 配置、离线模型与应用入口
+
+这些公共模块是 03–10 测试装配用的基础。章节可以按本章知识点替换或扩展；测试默认只用 stub/fake，不需要 API key。
+
+`backend/packages/harness/myagentflow/config/__init__.py`
+
+```python
+"""课程配置类型。"""
+```
+
+`backend/packages/harness/myagentflow/config/app_config.py`
+
+```python
+"""读取 YAML 配置；外部章节可以扩展 AppConfig 字段。"""
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class ChatConfig(BaseModel):
+    history_limit: int = 40
+
+
+class ModelEntry(BaseModel):
+    name: str = "offline"
+    provider: str = "stub"
+    model: str = "offline"
+    api_key: str = ""
+    base_url: str = ""
+
+
+class AppConfig(BaseModel):
+    app: dict[str, Any] = Field(default_factory=dict)
+    chat: ChatConfig = Field(default_factory=ChatConfig)
+    models: list[ModelEntry] = Field(default_factory=lambda: [ModelEntry()])
+    mcp: dict[str, Any] = Field(default_factory=dict)
+
+
+def load_app_config(path: str | Path = "config.yaml") -> AppConfig:
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    return AppConfig.model_validate(raw)
+
+
+_CONFIG: AppConfig | None = None
+
+
+def get_app_config() -> AppConfig:
+    """惰性加载 config.yaml；文件缺失时返回安全默认值。"""
+    global _CONFIG
+    if _CONFIG is None:
+        import os
+        path = Path(os.getenv("MYAGENTFLOW_CONFIG_PATH", "config.yaml"))
+        _CONFIG = load_app_config(path) if path.is_file() else AppConfig()
+    return _CONFIG
+
+
+def set_app_config(config: AppConfig) -> None:
+    global _CONFIG
+    _CONFIG = config
+
+
+def reset_app_config() -> None:
+    """清除进程内覆盖/缓存；下次 getter 从当前路径重读或回到默认值。"""
+    global _CONFIG
+    _CONFIG = None
+```
+
+`backend/tests/test_stage_baseline.py`
+
+```python
+"""阶段基线自检：验证默认值、注入和重置后的惰性重读。"""
+from myagentflow.config.app_config import (
+    AppConfig,
+    get_app_config,
+    reset_app_config,
+    set_app_config,
+)
+
+
+def test_config_reset_reloads_file_and_missing_file_uses_defaults(tmp_path, monkeypatch):
+    """reset 后 getter 不返回 None；配置文件变化能在下一次读取时生效。"""
+    config_path = tmp_path / "config.yaml"
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config_path))
+    try:
+        reset_app_config()
+        assert get_app_config().chat.history_limit == 40
+
+        config_path.write_text("chat:\n  history_limit: 12\n", encoding="utf-8")
+        reset_app_config()
+        assert get_app_config().chat.history_limit == 12
+
+        set_app_config(AppConfig())
+        assert get_app_config().chat.history_limit == 40
+    finally:
+        reset_app_config()
+```
+
+该测试既覆盖重置后的惰性重读，也覆盖配置文件尚不存在时返回有效默认 `AppConfig`。每个测试结束清空缓存，避免跨测试污染。
+
+`backend/packages/harness/myagentflow/models/__init__.py`
+
+```python
+"""离线和在线模型工厂。"""
+```
+
+`backend/packages/harness/myagentflow/models/providers/stub.py`
+
+```python
+"""离线模型：将最后一条用户输入回显，供 smoke test 使用。"""
+from langchain_core.messages import AIMessage
+
+
+class StubChatModel:
+    def bind_tools(self, _schemas):
+        return self
+
+    def invoke(self, messages):
+        prompt = next((str(m.content) for m in reversed(messages)
+                       if getattr(m, "type", "") == "human"), "")
+        return AIMessage(content=f"echo: {prompt}")
+```
+
+`backend/packages/harness/myagentflow/models/factory.py`
+
+```python
+"""按配置名构造聊天模型；stub 保证离线可运行。"""
+from typing import Any
+
+from myagentflow.models.providers.stub import StubChatModel
+
+
+def create_chat_model(config: Any = None, model_name: str | None = None, **_kwargs):
+    from myagentflow.config.app_config import get_app_config
+
+    entries = (config or get_app_config()).models
+    entry = next((item for item in entries if getattr(item, "name", "") == model_name), None)
+    if entry is None and entries:
+        entry = entries[0]
+    if entry is None or getattr(entry, "provider", "stub") == "stub":
+        return StubChatModel()
+    from langchain_openai import ChatOpenAI
+    return ChatOpenAI(
+        model=entry.model,
+        api_key=entry.api_key or None,
+        base_url=entry.base_url or None,
+    )
+```
+
+`backend/app/gateway/main.py`
+
+```python
+"""FastAPI app 工厂；章节依次注册自己的 router。"""
+from fastapi import FastAPI
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="my-agent-flow")
+    app.get("/health")(lambda: {"ok": True})
+    return app
+
+
+app = create_app()
+```
+
+`backend/app/__init__.py` 与 `backend/app/gateway/__init__.py` 都保存一行包说明 docstring。
+
+`backend/app/__init__.py`
+
+```python
+"""阶段包入口。"""
+```
+
+`backend/app/gateway/__init__.py`
+
+```python
+"""阶段包入口。"""
+```
+
+`backend/tests/__init__.py`
+
+```python
+"""阶段包入口。"""
+```
+
+`backend/tests/chapters/__init__.py`
+
+```python
+"""阶段包入口。"""
+```
+
+## 3. 共享包与状态图 {#stage-graph}
+
+`backend/packages/harness/myagentflow/__init__.py`
+
+```python
+"""课程用最小 Agent runtime 包。"""
+```
+
+`backend/packages/harness/myagentflow/agents/lead_agent/__init__.py`
+
+```python
+"""单次 Agent 图及其消息状态。"""
+```
+
+`backend/packages/harness/myagentflow/agents/lead_agent/state.py`
+
+```python
+"""图状态：消息由 LangGraph reducer 追加，其他章节按需扩字段。"""
+from typing import Annotated, TypedDict
+
+from langchain_core.messages import BaseMessage
+from langgraph.graph.message import add_messages
+
+
+class AgentState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
+```
+
+`backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
+
+```python
+"""最小工具图；每个工具结果可选通知宿主，run_id 由 RunnableConfig 提供。"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
+
+from myagentflow.agents.lead_agent.state import AgentState
+
+logger = logging.getLogger(__name__)
+
+
+def build_graph(
+    model: Any,
+    checkpointer: Any = None,
+    *,
+    tools: Any = None,
+    tool_executor: Any = None,
+    max_tool_rounds: int = 4,
+    on_tool_result: Callable[[str, dict[str, Any], Any, RunnableConfig], None] | None = None,
+):
+    """构造单轮或工具循环图；工具回调是观察点，失败不能改变工具执行结果。"""
+    graph = StateGraph(AgentState)
+    bound_model = model.bind_tools(tools.schemas()) if tools is not None else model
+
+    def call_model(state: AgentState) -> dict:
+        reply = bound_model.invoke(state["messages"])
+        return {"messages": [reply]}
+
+    def call_tools(state: AgentState, config: RunnableConfig) -> dict:
+        last = state["messages"][-1]
+        configurable = (config or {}).get("configurable", {})
+        thread_id = str(configurable.get("thread_id") or "")
+        run_id = str(configurable.get("run_id") or "")
+        approval_id = str(configurable.get("approval_id") or "")
+        output_messages = []
+        for call in getattr(last, "tool_calls", None) or []:
+            name = str(call.get("name") or "")
+            args = call.get("args") or {}
+            call_id = str(call.get("id") or "")
+            try:
+                if tool_executor is not None:
+                    output = tool_executor.execute(
+                        name, args, thread_id=thread_id, run_id=run_id,
+                        tool_call_id=call_id,
+                        metadata={"approval_id": approval_id} if approval_id else None,
+                    )
+                else:
+                    output = tools.call(name, args)
+            except Exception as exc:
+                content = f"ERROR: {type(exc).__name__}: {exc}"
+            else:
+                content = str(output)
+                if on_tool_result is not None:
+                    try:
+                        on_tool_result(name, args, output, config)
+                    except Exception:
+                        logger.exception("tool result observer failed: run=%s tool=%s", run_id, name)
+            output_messages.append(ToolMessage(content=content, tool_call_id=call_id))
+        return {"messages": output_messages}
+
+    def route(state: AgentState) -> str:
+        last = state["messages"][-1]
+        if not isinstance(last, AIMessage) or not last.tool_calls:
+            return END
+        turns = 0
+        for message in reversed(state["messages"][:-1]):
+            if isinstance(message, HumanMessage):
+                break
+            if isinstance(message, AIMessage) and message.tool_calls:
+                turns += 1
+        return "tools" if turns < max_tool_rounds else END
+
+    graph.add_node("call_model", call_model)
+    graph.add_edge(START, "call_model")
+    if tools is None:
+        graph.add_edge("call_model", END)
+    else:
+        graph.add_node("tools", call_tools)
+        graph.add_conditional_edges("call_model", route, {"tools": "tools", END: END})
+        graph.add_edge("tools", "call_model")
+    return graph.compile(checkpointer=checkpointer)
+```
+
+上面是完整 `graph.py` 初版。03.4 的钩子参数与节点调用已经在基线中；03.1–03.3 的练习验证 `tools`/`tool_executor` 的装配和执行。`on_tool_result` 只在成功结果后运行，签名为 `(name, args, output, RunnableConfig)`，run/thread id 只从 config 取。
+
+## 4. SSE 事件和取消接口
+
+`backend/packages/harness/myagentflow/runtime/__init__.py`
+
+```python
+"""运行时事件与流式响应。"""
+```
+
+`backend/packages/harness/myagentflow/runtime/events.py`
+
+```python
+"""单调递增的 SSE 事件序号与序列化。"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Event:
+    seq: int
+    name: str
+    data: dict[str, Any]
+
+    def to_sse(self) -> str:
+        body = json.dumps({**self.data, "seq": self.seq}, ensure_ascii=False, separators=(",", ":"))
+        return f"id: {self.seq}\nevent: {self.name}\ndata: {body}\n\n"
+
+
+class EventStream:
+    def __init__(self) -> None:
+        self._seq = 0
+
+    def emit(self, name: str, **data: Any) -> Event:
+        self._seq += 1
+        return Event(self._seq, name, data)
+```
+
+`backend/packages/harness/myagentflow/runtime/streaming.py`
+
+```python
+"""把图事件转成 SSE；取消时先调用 on_cancel，再发 cancelled 并结束。"""
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator, Callable
+from typing import Any
+
+from langchain_core.messages import AIMessage
+from myagentflow.runtime.events import EventStream
+
+logger = logging.getLogger(__name__)
+
+
+async def stream_graph(
+    graph: Any,
+    payload: dict,
+    config: dict,
+    *,
+    on_final: Callable[[str], None] | None = None,
+    on_error: Callable[[str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    on_cancel: Callable[[], None] | None = None,
+) -> AsyncIterator[str]:
+    events = EventStream()
+    final_message = None
+    try:
+        async for raw in graph.astream_events(payload, config=config, version="v2"):
+            if should_cancel is not None and should_cancel():
+                if on_cancel is not None:
+                    on_cancel()
+                yield events.emit("cancelled").to_sse()
+                return
+            if raw.get("event") == "on_chat_model_stream":
+                chunk = raw.get("data", {}).get("chunk")
+                text = getattr(chunk, "content", "") or ""
+                if isinstance(text, str) and text:
+                    yield events.emit("token", text=text).to_sse()
+            elif raw.get("event") == "on_chain_end" and not raw.get("parent_ids"):
+                result = raw.get("data", {}).get("output") or {}
+                messages = result.get("messages", [])
+                if messages:
+                    final_message = messages[-1]
+            elif raw.get("event") == "on_tool_end":
+                yield events.emit("tool", name=raw.get("name"),
+                                  output=str(raw.get("data", {}).get("output"))[:500]).to_sse()
+        if (not isinstance(final_message, AIMessage) or final_message.tool_calls
+                or not isinstance(final_message.content, str) or not final_message.content.strip()):
+            raise ValueError("本轮图未产生最终文本")
+        final = final_message.content
+        if on_final is not None:
+            on_final(final)
+        yield events.emit("done", text=final).to_sse()
+    except Exception as exc:
+        if on_error is not None:
+            try:
+                on_error(str(exc))
+            except Exception:
+                logger.exception("on_error callback failed")
+        yield events.emit("error", message=str(exc)).to_sse()
+```
+
+## 5. 工具输出支撑模块
+
+03.4 的 shell 命令需要有限回灌和大结果落盘。它们位于 `myagentflow` 包内，不从 AgentFlowBot 导入。
+
+`backend/packages/harness/myagentflow/tools/tool_output_truncation.py`
+
+```python
+"""保留头尾文本，避免命令输出无限进入模型上下文。"""
+def formatted_truncate_tool_output(text: str, max_tokens: int) -> str:
+    limit = max(1, int(max_tokens)) * 4
+    if len(text) <= limit:
+        return text
+    head = limit // 2
+    tail = limit - head
+    return f"{text[:head]}\n…[truncated]…\n{text[-tail:]}"
+```
+
+`backend/packages/harness/myagentflow/tools/large_result_store.py`
+
+```python
+"""把长输出写到 workspace，并返回可回读的文件引用。"""
+import os
+from pathlib import Path
+
+
+def maybe_persist(text: str, tool_name: str, call_id: str, *, threshold: int = 10_000) -> str:
+    if len(text) <= threshold:
+        return text
+    root = Path(os.getenv("MYAF_WORKSPACE") or ".myaf/workspace") / ".myaf" / "outputs"
+    root.mkdir(parents=True, exist_ok=True)
+    safe_id = "".join(ch for ch in (call_id or "result") if ch.isalnum() or ch in "-_")[:80]
+    path = root / f"{safe_id or 'result'}.txt"
+    path.write_text(text, encoding="utf-8")
+    return f"<persisted-output tool={tool_name} path={path} chars={len(text)}>"
+```
+
+## 6. 基线验收
+
+在这个全新目录中先执行初始化命令，然后保存 03.1 的 registry 文件与测试，运行该章测试。之后按 03.1→03.7、04.1→10.3 顺序累加；章节路径统一相对 `my-agent-flow/`，测试命令明确从 `my-agent-flow/backend` 执行。真实模型、渠道与桌面驱动不属于本地离线基线。

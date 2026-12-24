@@ -8,25 +8,18 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：一条飞书文本事件能走完「验签 → 解析 → Agent → 发回」，且重复推送不重复回答。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── app/
-    │   └── channels/
-    │       ├── feishu.py ← 本章新建/修改
-    │       ├── message_bus.py ← 本章新建/修改
-    │       └── service.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch09_03_channels.py ← 本章正文测试
-```
+- `app/channels/` 中的 `base.py`、`feishu.py`、`message_bus.py`、`service.py`。
+- `app/gateway/routers/` 中的 `channels.py`。
+- `app/gateway/` 中的 `main.py`。
+- `tests/chapters/` 中的 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -74,31 +67,166 @@ flowchart TD
     K --> L[tenant_token + im/v1/messages]
 ```
 
-### 2.1 入站解析
+### 2.1 从入站事件到出站回复
 
-my-agent-flow/backend/app/channels/feishu.py
-```python
-# 文件职责：feishu.py；本段实现“2.1 入站解析”涉及的输入、输出和边界处理。
-raw = json.loads(message["content"])          # content 是字符串，不是对象
-text = _MENTION.sub("", raw["text"]).strip()  # @_user_123 不进 prompt
-```
+HTTP 路由校验事件，再把文本归一为 InboundMessage；总线按渠道选择出口。同一事件只处理一次。正文示例默认只给远端会话 echo 工具，宿主文件和命令仍由本机审批入口控制。配置真实回调前应启用平台令牌校验。
 
-`message_type != "text"` 直接返回 `None`。图片/文件后续要做，但必须先有媒体下载与存储，不能把 `content` 里的 file_key 当文本塞给模型。
+### 按顺序保存本章文件
 
-### 2.2 本章实现步骤
+依次建立渠道契约、收发适配器、消息总线和 HTTP 入口。测试传入本地传输函数，核对发出的请求，无需平台账号。
 
-按顺序完成：在 `my-agent-flow/backend/app/channels/feishu.py` 创建或修改 `parse_message_event`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch09_03_channels.py -q`，确认输入里的平台提及标记不会出现在假渠道回复的 echo:帮我总结 前缀里。
-
-my-agent-flow/backend/app/channels/feishu.py
+`my-agent-flow/backend/app/channels/base.py`
 
 ```python
-import json
-import re
+"""渠道抽象：任何 IM 都只需实现 recv/send。"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import Any
 
+
+@dataclass
+class Event:
+    channel: str
+    thread_id: str
+    text: str
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+class Channel(ABC):
+    name: str = "channel"
+
+    @abstractmethod
+    def send(self, thread_id: str, text: str) -> None: ...
+
+
+class Bus:
+    def __init__(self) -> None:
+        self._channels: dict[str, Channel] = {}
+
+    def register(self, channel: Channel) -> None:
+        self._channels[channel.name] = channel
+
+    def inbound(self, channel: str, thread_id: str, text: str, raw: dict | None = None) -> Event:
+        if channel not in self._channels:
+            raise KeyError(f"未知渠道：{channel}")
+        return Event(channel=channel, thread_id=f"{channel}:{thread_id}", text=text, raw=raw or {})
+
+    def outbound(self, event: Event, text: str) -> None:
+        self._channels[event.channel].send(event.thread_id, text)
+```
+
+`my-agent-flow/backend/app/channels/feishu.py`
+
+```python
+"""飞书渠道：最小可用实现（Webhook 入站 + 文本回复）。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from typing import Any
+
+from app.channels.base import Channel
 from app.channels.message_bus import InboundMessage, InboundMessageType
 
+FEISHU_BASE_URL = "https://open.feishu.cn"
 _MENTION = re.compile(r"@_user_\w+")
+
+HttpPost = Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]]
+
+
+class FeishuApiError(RuntimeError):
+    """飞书返回非 0 code；带 code 与 msg，便于定位权限/参数问题。"""
+
+
+def _default_http_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    """最小 JSON POST；不引入 requests/httpx 依赖。"""
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+class FeishuApi:
+    """飞书 Open API 的最小客户端：token 缓存 + 发文本。"""
+
+    def __init__(
+        self,
+        *,
+        app_id: str | None = None,
+        app_secret: str | None = None,
+        base_url: str = FEISHU_BASE_URL,
+        http_post: HttpPost | None = None,
+    ) -> None:
+        self.app_id = app_id if app_id is not None else os.getenv("FEISHU_APP_ID", "")
+        self.app_secret = (
+            app_secret if app_secret is not None else os.getenv("FEISHU_APP_SECRET", "")
+        )
+        self.base_url = base_url.rstrip("/")
+        self._post = http_post or _default_http_post
+        self._token: str = ""
+        self._token_expire_at: float = 0.0
+
+    def _post_json(self, path: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+        return self._post(f"{self.base_url}{path}", payload, headers)
+
+    def tenant_token(self, *, now: float | None = None) -> str:
+        """拿 tenant_access_token；提前 60 秒过期，避免请求边界上失效。"""
+        now = time.time() if now is None else float(now)
+        if self._token and now < self._token_expire_at - 60:
+            return self._token
+        if not self.app_id or not self.app_secret:
+            raise FeishuApiError("缺少 FEISHU_APP_ID / FEISHU_APP_SECRET")
+        data = self._post_json(
+            "/open-apis/auth/v3/tenant_access_token/internal",
+            {"app_id": self.app_id, "app_secret": self.app_secret},
+            {"Content-Type": "application/json; charset=utf-8"},
+        )
+        if int(data.get("code") or 0) != 0:
+            raise FeishuApiError(f"tenant token 失败 code={data.get('code')} msg={data.get('msg')}")
+        self._token = str(data.get("tenant_access_token") or "")
+        self._token_expire_at = now + int(data.get("expire") or 7200)
+        return self._token
+
+    def send_text(self, chat_id: str, text: str, *, now: float | None = None) -> dict[str, Any]:
+        """按 chat_id 发纯文本；content 必须是 JSON 字符串，不是对象。"""
+        token = self.tenant_token(now=now)
+        query = urllib.parse.urlencode({"receive_id_type": "chat_id"})
+        data = self._post_json(
+            f"/open-apis/im/v1/messages?{query}",
+            {
+                "receive_id": chat_id,
+                "msg_type": "text",
+                "content": json.dumps({"text": text}, ensure_ascii=False),
+            },
+            {
+                "Content-Type": "application/json; charset=utf-8",
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        if int(data.get("code") or 0) != 0:
+            raise FeishuApiError(f"发消息失败 code={data.get('code')} msg={data.get('msg')}")
+        return data
+
+
+class FeishuChannel(Channel):
+    """渠道实现：入站由路由解析，出站由 `send()` 调 Open API。"""
+
+    name = "feishu"
+
+    def __init__(self, api: FeishuApi | None = None) -> None:
+        self.api = api or FeishuApi()
+
+    def send(self, thread_id: str, text: str) -> None:
+        chat_id = thread_id.split(":", 1)[1].split("#", 1)[0] if ":" in thread_id else thread_id
+        self.api.send_text(chat_id, text)
+
 
 def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
     """解析 `im.message.receive_v1`；非文本/缺 chat_id 返回 None，不抛异常。"""
@@ -120,7 +248,7 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
         return None
     sender = (event.get("sender") or {}).get("sender_id") or {}
     return InboundMessage(
-        channel_name="feishu",
+        channel_name=FeishuChannel.name,
         chat_id=chat_id,
         text=text,
         user_id=str(sender.get("open_id") or ""),
@@ -129,21 +257,32 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
     )
 ```
 
-### 2.3 thread 映射
+`my-agent-flow/backend/app/channels/message_bus.py`
 
-my-agent-flow/backend/app/channels/message_bus.py
 ```python
-# 文件职责：message_bus.py；本段实现“2.3 thread 映射”涉及的输入、输出和边界处理。
+"""消息总线：IM 渠道与 Agent 调度之间的解耦层。"""
+from __future__ import annotations
+
+import inspect
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.channels.base import Channel
+
+
 class InboundMessageType(StrEnum):
+    """入站消息类型；命令消息（/new、/help）与普通聊天分开。"""
+
     CHAT = "chat"
     COMMAND = "command"
 
+
 @dataclass
 class InboundMessage:
+    """一条来自 IM 的消息；thread_id 决定它落到哪个 Agent 会话。"""
+
     channel_name: str
     chat_id: str
     text: str
@@ -153,69 +292,28 @@ class InboundMessage:
 
     @property
     def thread_id(self) -> str:
-        base = f"{self.channel_name}:{self.chat_id}"
+        """同一聊天窗口共用一个 thread；换 topic 时由 metadata.topic_id 扩展。"""
         topic = str(self.metadata.get("topic_id") or "").strip()
+        base = f"{self.channel_name}:{self.chat_id}"
         return f"{base}#{topic}" if topic else base
-```
 
-同一群聊共用一个 thread，checkpointer 才有连续上下文。若按 `message_id` 建 thread，每句话都是新会话，Agent 永远「第一次见你」。
-
-### 2.4 出站
-
-my-agent-flow/backend/app/channels/feishu.py
-```python
-# 文件职责：feishu.py；本段实现“2.4 出站”涉及的输入、输出和边界处理。
-data = post("/open-apis/im/v1/messages?receive_id_type=chat_id", {
-    "receive_id": chat_id,
-    "msg_type": "text",
-    "content": json.dumps({"text": text}, ensure_ascii=False),   # 必须二次编码
-}, {"Authorization": f"Bearer {token}"})
-```
-
-`content` 是 JSON 字符串而非对象，这是飞书 API 最容易踩的坑：传对象会得到 `code=230001 invalid content`。
-
-### 2.5 失败点
-
-- **缺凭证**：`FEISHU_APP_ID/SECRET` 为空时 `tenant_token()` 抛 `FeishuApiError`，不静默发空消息。
-- **Agent 失败**：路由记录异常并回 200 + `ok:false`，避免飞书按失败无限重推；代价是这条消息不会自动重试，需要人工看日志。
-- **去重只在内存**：`_seen_events` 上限 500，进程重启即清空；多副本部署时两个实例都会回答同一条。
-- **同步阻塞**：`send()` 是同步 HTTP，Agent 慢时整个事件请求被拉长；飞书 3 秒超时会重推，靠 `event_id` 去重兜住。
-
-| 文件 | 符号 | 谁调用 | 输入 → 输出 |
-|---|---|---|---|
-| `app/channels/message_bus.py` | `InboundMessage.thread_id` | 路由、服务 | 入站 → `feishu:oc_1` |
-| 同上 | `MessageBus.publish_inbound()` | `ChannelService.handle` | `InboundMessage` → `OutboundMessage`，并调用渠道 `send` |
-| `app/channels/feishu.py` | `FeishuApi.tenant_token()` | `send_text` | 凭证 → token（缓存 7200 秒） |
-| 同上 | `FeishuApi.send_text()` | `FeishuChannel.send` | `chat_id, text` → 飞书响应 |
-| 同上 | `parse_message_event()` | 路由 | 原始事件 → `InboundMessage \| None` |
-| `app/channels/service.py` | `agent_reply()` | 总线 handler | `InboundMessage` → 回复文本（并写消息表） |
-| `app/gateway/routers/channels.py` | `feishu_events()` | FastAPI | HTTP → JSON 结果 |
-| `app/gateway/main.py` | `include_router(channels_router)` | 启动 | 挂载 `/api/channels/feishu/events` |
-
-### 2.6 总线分发
-
-my-agent-flow/backend/app/channels/message_bus.py
-```python
-# 文件职责：message_bus.py；本段实现“2.6 总线分发”涉及的输入、输出和边界处理。
-import inspect
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Protocol
-
-class Channel(Protocol):
-    name: str
-    def send(self, thread_id: str, text: str) -> None: ...
 
 @dataclass
 class OutboundMessage:
+    """一条要发回 IM 的消息；is_final 预留给流式分段。"""
+
     channel_name: str
     chat_id: str
     text: str
     is_final: bool = True
 
+
 ReplyHandler = Callable[[InboundMessage], str | Awaitable[str]]
 
+
 class MessageBus:
+    """渠道注册表 + 入站分发；一个进程内一条总线。"""
+
     def __init__(self) -> None:
         self._channels: dict[str, Channel] = {}
         self._handler: ReplyHandler | None = None
@@ -227,36 +325,271 @@ class MessageBus:
         self._handler = handler
 
     def channel(self, name: str) -> Channel:
-        return self._channels[name]
+        ch = self._channels.get(name)
+        if ch is None:
+            raise KeyError(f"未知渠道：{name}")
+        return ch
 
     async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
+        """入站 → 调度器 → 出站；没有 handler 时抛错，不静默丢消息。"""
         if self._handler is None:
             raise RuntimeError("MessageBus 没有设置 handler")
         result = self._handler(msg)
         if inspect.isawaitable(result):
             result = await result
-        reply = OutboundMessage(msg.channel_name, msg.chat_id, str(result or ""))
+        reply = OutboundMessage(
+            channel_name=msg.channel_name,
+            chat_id=msg.chat_id,
+            text=str(result or ""),
+            is_final=True,
+        )
         self.channel(msg.channel_name).send(msg.thread_id, reply.text)
         return reply
 ```
 
-handler 允许同步/异步两种形态，测试注入 `lambda msg: "echo"` 就不必起模型。
+`my-agent-flow/backend/app/channels/service.py`
 
-### 2.7 复用主链路
-
-my-agent-flow/backend/app/channels/service.py
 ```python
-# 文件职责：service.py；本段实现“2.7 复用主链路”涉及的输入、输出和边界处理。
-graph = build_graph(model, get_checkpointer(), tools=tools, tool_executor=executor,
-                    system_prompt=build_system_prompt(memory_block=memory_block),
-                    context_manager=ContextManager(model=model), max_continuations=2)
-result = await graph.ainvoke({"messages": [HumanMessage(content=msg.text)]},
-                             {"configurable": {"thread_id": msg.thread_id, "channel": msg.channel_name}})
+"""把平台消息送入 03 篇同一张图，并将最终文本交给渠道总线。"""
+from langchain_core.messages import AIMessage, HumanMessage
+
+from app.channels.message_bus import MessageBus
+from myagentflow.agents.checkpointer import get_checkpointer
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.models import factory
+from myagentflow.persistence.chat_message_repositories import append_message
+from myagentflow.persistence.session_repositories import upsert_session_row
+from myagentflow.tools.builtins.echo import register_echo
+from myagentflow.tools.registry import ToolRegistry
+
+
+async def agent_reply(msg):
+    thread = msg.thread_id
+    upsert_session_row(thread, title=msg.text[:40])
+    append_message(thread, "user", msg.text)
+    tools = ToolRegistry()
+    register_echo(tools)
+    graph = build_graph(factory.create_chat_model(), get_checkpointer(), tools=tools)
+    result = await graph.ainvoke({"messages": [HumanMessage(content=msg.text)]},
+                                 {"configurable": {"thread_id": thread}})
+    last = result["messages"][-1]
+    if not isinstance(last, AIMessage) or last.tool_calls or not str(last.content).strip():
+        raise ValueError("渠道运行未获得最终回复")
+    append_message(thread, "assistant", last.content)
+    return last.content
+
+
+class ChannelService:
+    def __init__(self, bus: MessageBus):
+        self.bus = bus
+
+    async def handle(self, msg):
+        reply = await self.bus.publish_inbound(msg)
+        return reply.text
 ```
 
-工具集与 `/api/chat` 保持一致（echo、workspace files、shell + 审计/策略中间件）。IM 里 Agent 能干活，而不是只会聊天，靠的就是这里没有另建一张「简化图」。
+`my-agent-flow/backend/app/gateway/routers/channels.py`
+
+```python
+"""渠道事件入口：飞书 Webhook 的最小闭环。"""
+from __future__ import annotations
+
+import logging
+import os
+from collections import OrderedDict
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.channels.feishu import FeishuChannel, parse_message_event
+from app.channels.message_bus import MessageBus
+from app.channels.service import ChannelService, agent_reply
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+_service: ChannelService | None = None
+_seen_events: OrderedDict[str, None] = OrderedDict()
+_SEEN_LIMIT = 500
+
+
+def _build_service() -> ChannelService:
+    bus = MessageBus()
+    bus.register(FeishuChannel())
+    bus.set_handler(agent_reply)
+    return ChannelService(bus)
+
+
+def get_channel_service() -> ChannelService:
+    global _service
+    if _service is None:
+        _service = _build_service()
+    return _service
+
+
+def install_channel_service(service: ChannelService) -> None:
+    """测试/自定义装配入口：换掉单例，不碰真实飞书。"""
+    global _service
+    _service = service
+
+
+def reset_channel_service() -> None:
+    global _service
+    _service = None
+    _seen_events.clear()
+
+
+def _verify_token(payload: dict[str, Any]) -> None:
+    """配了 FEISHU_VERIFICATION_TOKEN 就强校验；没配视为本地开发。"""
+    expected = (os.getenv("FEISHU_VERIFICATION_TOKEN") or "").strip()
+    if not expected:
+        return
+    got = str((payload.get("header") or {}).get("token") or payload.get("token") or "")
+    if got != expected:
+        raise HTTPException(status_code=401, detail="verification token 不匹配")
+
+
+def _first_time(event_id: str) -> bool:
+    """飞书会重推事件；内存去重挡住同一进程内的重复回答。"""
+    if not event_id:
+        return True
+    if event_id in _seen_events:
+        return False
+    _seen_events[event_id] = None
+    while len(_seen_events) > _SEEN_LIMIT:
+        _seen_events.popitem(last=False)
+    return True
+
+
+@router.post("/channels/feishu/events")
+async def feishu_events(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    _verify_token(payload)
+
+    # 飞书配置回调地址时会先发 url_verification，必须原样回 challenge。
+    if str(payload.get("type") or "") == "url_verification":
+        return {"challenge": str(payload.get("challenge") or "")}
+
+    header = payload.get("header") or {}
+    if str(header.get("event_type") or "") != "im.message.receive_v1":
+        return {"ok": True, "ignored": "event_type"}
+
+    event_id = str(header.get("event_id") or "")
+    if not _first_time(event_id):
+        return {"ok": True, "ignored": "duplicate"}
+
+    msg = parse_message_event(payload)
+    if msg is None:
+        return {"ok": True, "ignored": "non_text"}
+
+    try:
+        reply = await get_channel_service().handle(msg)
+    except Exception:
+        _seen_events.pop(event_id, None)
+        logger.exception("feishu handle failed: chat=%s", msg.chat_id)
+        # 回 200 避免飞书无限重推；错误留在日志与返回体里。
+        return {"ok": False, "error": "agent_failed"}
+    return {"ok": True, "reply_chars": len(reply)}
+```
+
+在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
+
+`my-agent-flow/backend/app/gateway/main.py`
+
+```diff
+--- a/app/gateway/main.py
++++ b/app/gateway/main.py
+@@ -9,2 +9,3 @@
+ from app.gateway.routers.compat import router as compat_router
++from app.gateway.routers.channels import router as channels_router
+ from app.gateway.routers.chat import router as chat_router
+@@ -36,2 +37,3 @@
+     app.include_router(compat_router)
++    app.include_router(channels_router, prefix="/api")
+     app.include_router(chat_router, prefix="/api")
+```
+
+### 按顺序保存本章文件
+
+再让总线实际调用本地 Agent，连接消息表和检查点。另一个断言使第一次交付失败，确认成功交付后去重，失败记录可重试。
+
+`my-agent-flow/backend/tests/chapters/test_ch09_03_channel_integration.py`
+
+```python
+import asyncio
+from fastapi.testclient import TestClient
+
+from app.channels.base import Channel
+from app.channels.message_bus import InboundMessage, MessageBus
+from app.channels.service import ChannelService, agent_reply
+from app.gateway.main import create_app
+from app.gateway.routers.channels import install_channel_service, reset_channel_service
+from myagentflow.agents.checkpointer import reset_checkpointer
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+
+
+class LocalChannel(Channel):
+    name = "feishu"
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, thread_id, text):
+        self.sent.append((thread_id, text))
+
+
+def test_default_reply_persists_and_sends(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    db.reset_db()
+    reset_checkpointer()
+    try:
+        channel = LocalChannel()
+        bus = MessageBus()
+        bus.register(channel)
+        bus.set_handler(agent_reply)
+        msg = InboundMessage(channel_name="feishu", chat_id="room", text="离线验证")
+        answer = asyncio.run(ChannelService(bus).handle(msg))
+        assert channel.sent == [(msg.thread_id, "echo: 离线验证")]
+        assert [r["content"] for r in list_messages(msg.thread_id)] == [msg.text, answer]
+    finally:
+        reset_checkpointer()
+        db.reset_db()
+
+
+def test_failed_dispatch_can_be_retried(monkeypatch):
+    from tests.chapters.test_ch09_03_channels import _event
+    monkeypatch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
+    channel = LocalChannel()
+    bus = MessageBus()
+    bus.register(channel)
+    calls = []
+
+    def handle(msg):
+        calls.append(msg.text)
+        if len(calls) == 1:
+            raise RuntimeError("temporary")
+        return "done"
+
+    bus.set_handler(handle)
+    reset_channel_service()
+    install_channel_service(ChannelService(bus))
+    try:
+        with TestClient(create_app()) as client:
+            def post():
+                return client.post("/api/channels/feishu/events", json=_event("再试")).json()
+            assert post()["error"] == "agent_failed"
+            assert post()["ok"]
+            assert post()["ignored"] == "duplicate"
+            assert channel.sent == [("feishu:oc_1", "done")]
+    finally:
+        reset_channel_service()
+```
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 用例（`tests/chapters/test_ch09_03_channels.py`，7 个）：
 
@@ -275,7 +608,7 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 # 7 passed
 ```
 
-全量回归：`uv run pytest -q` → **191 passed**；`uv run ruff check .` → All checks passed。
+累计回归在 backend 执行 `uv run pytest -q`；定向渠道测试与累计回归分别记录。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -415,14 +748,19 @@ def test_feishu_api_token_cache_and_payload():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch09_03_channels.py -q
+uv run pytest tests/chapters/test_ch09_03_channels.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
@@ -446,7 +784,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
-uv run pytest -q                                            # 191 passed
+uv run pytest -q
 ```
 
 **常见失败定位**：
@@ -457,7 +795,7 @@ uv run pytest -q                                            # 191 passed
 - `FeishuApiError: 缺少 FEISHU_APP_ID`：凭证未注入；真实联调前必须设置。
 - 发出去但飞书报 `invalid content`：`content` 被当对象传了，必须是 `json.dumps` 后的字符串。
 
-**结论**：渠道层从「只有抽象类」推进到「飞书一条消息能进能出」，并且回答走的是带工具与治理的主图。它不是「IM 全平台接入完成」，只是第一个可运行渠道；微信/企微等按第3节逐项扩展。
+**结论**：渠道层从「只有抽象类」推进到「飞书一条消息能进能出」，并且回答走的是只注册 echo 的阶段主图。它不是「IM 全平台接入完成」，只是第一个可运行渠道；微信/企微等按第3节逐项扩展。
 
 ## 审计补充：永久鉴权失败停用渠道 {#audit-permanent-auth}
 

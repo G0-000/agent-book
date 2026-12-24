@@ -8,31 +8,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.5的 `build_graph(..., tool_executor=...)` 接口和03.1的ToolRegistry；本章新建执行器与审计中间件，不重复修改01.5的图参数。
+**前置**：沿用03篇阶段基线的 `build_graph(..., tool_executor=...)` 接口和03.1的ToolRegistry；本章新建执行器与审计中间件，不重复修改03篇基线的图参数。
 
-**本章结束后你能**：按洋葱顺序包调用；让01.5图把echo工具请求交给ToolExecutor，记录成功审计并回灌ToolMessage。
+**本章结束后你能**：按洋葱顺序包调用；让03篇基线图把echo工具请求交给ToolExecutor，记录成功审计并回灌ToolMessage。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── agents/
-    │           │   ├── lead_agent/
-    │           │   │   └── graph.py ← 前文已建，本章复用
-    │           │   └── middlewares/
-    │           │       ├── audit.py ← 本章新建/修改
-    │           │       └── chain.py ← 本章新建/修改
-    │           └── tools/
-    │               └── executor.py ← 本章新建/修改
-    └── tests/
-        └── tools/
-            └── test_ch03_02_chain_body.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/agents/middlewares/` 中的 `chain.py`、`audit.py`。
+- `packages/harness/myagentflow/tools/` 中的 `executor.py`。
+- `tests/tools/` 中的 `test_ch03_02_chain_body.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -55,7 +41,7 @@
 | 参数摘要要截断 | JSON参数摘要截到120字 | 日志里不出现完整密钥 |
 | 请求可改写 | `Recorder` 把 args 改成 `rewritten` | 工具收到的是改写后的参数 |
 
-**最小验收**：正文测试检查洋葱顺序及01.5图的echo工具调用经过执行器和审计后返回最终答复。
+**最小验收**：正文测试检查洋葱顺序及03篇基线图的echo工具调用经过执行器和审计后返回最终答复。
 
 ## 2. 最小实现 {#implementation}
 
@@ -238,7 +224,7 @@ class AuditMiddleware:
         return result
 ```
 
-01.5 已在 `build_graph` 中提供 `tool_executor` 参数，并把 `tool_call_id`、`thread_id`、`run_id` 与 `approval_id` 传给执行器。本章不重复改图参数，也不替换01.5的调用分支。完成上面两个新模块后，在测试中用 `build_graph(..., tools=registry, tool_executor=executor)` 验证现有接点：schema仍由registry提供，执行由ToolExecutor与审计中间件处理。
+03篇阶段基线的 `build_graph` 已提供 `tool_executor` 参数，并把 `tool_call_id`、`thread_id`、`run_id` 与 `approval_id` 传给执行器。本章不重复改图参数，也复用本篇基线的调用分支。完成上面两个新模块后，在测试中用 `build_graph(..., tools=registry, tool_executor=executor)` 验证现有接点：schema仍由registry提供，执行由ToolExecutor与审计中间件处理。
 
 把洋葱顺序和图→执行器→审计验证写入正文测试，不运行仓库已有测试：
 
@@ -298,7 +284,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
                for record in caplog.records)
 ```
 
-测试只在§3.2运行一次；第二项从01.5图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
+测试只在§3.2运行一次；第二项从03篇基线图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
 
 ### 2.2 策略与审批的接点
 
@@ -328,20 +314,22 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 
 ## 3. 内嵌测试
 
+本节测试命令均在 `my-agent-flow/backend` 执行。
+
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
 |---|---|---|
 | 顺序 | `test_chain_enters_forward_and_exits_reverse` | 进入正序、退出逆序 |
-| 集成 | `test_graph_tool_call_runs_through_executor_and_audit` | 01.5图调用注册工具，审计成功并回灌 |
+| 集成 | `test_graph_tool_call_runs_through_executor_and_audit` | 03篇基线图调用注册工具，审计成功并回灌 |
 
 ### 3.2 运行
 
-从 `my-agent-flow` 运行正文链测试：
+从 `my-agent-flow/backend` 运行正文链测试：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_02_chain_body.py -q
+uv run pytest tests/tools/test_ch03_02_chain_body.py -q
 ```
 
 正文测试：`2 passed`；仓库测试不是正文复现证据。
@@ -352,13 +340,19 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/tools/test_ch03_02_chain_body.py -q
+```
+
 ### 4.1 验收
 
 按§3.2运行正文链测试；预期 `2 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
 
 ### 4.2 空目录验收
 
-从01.1创建的统一练习根目录运行§3.2命令；本章没有独立 `tests/chapters` 测试文件。
+从03篇阶段基线创建的统一练习根目录运行§3.2命令；本章没有独立 `tests/chapters` 测试文件。
 
 ## 5. 完整化与边界
 

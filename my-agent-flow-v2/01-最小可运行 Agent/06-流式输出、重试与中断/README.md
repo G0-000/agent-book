@@ -4,7 +4,7 @@
 
 **一句话**：图还是那张图，外面加三样东西——把「吐了一个字」变成事件、把「瞬时失败」重试、把「用户点了停止」变成一次干净的收尾。
 
-本章**新建 4 个代码文件**（三个 `.py` 加一个空的 `runtime/__init__.py`）**+ 1 个测试文件**，另改 `cli/main.py`、`Makefile`、`tests/agents/fakes.py`、`tests/config/test_ch01_04_06_cli.py`，收口线从 38 涨到 **48 passed**。
+本章**新建 4 个代码文件**（三个 `.py` 加一个空的 `runtime/__init__.py`）**+ 2 个测试文件**，另改 `cli/main.py`、`Makefile`、`tests/config/test_ch01_04_06_cli.py`，收口线原门槛为 48 项，含同步 2 项、流式 10 项回归，累计 **60 passed**。
 
 ## 0. 前置与目录结构
 
@@ -30,11 +30,12 @@ AgentFlowBot/
     │   │   └── ⏩ stream.py         run_stream：双订阅 + 退化 + 中断
     │   └── cli/
     │       └── ✏️ main.py           加 stream 子命令与 run_stream_cli
-    ├── Makefile                     ✏️ 加 run / stream 目标
+    ├── Makefile                     ✏️ 加 stream 目标
     └── tests/
         ├── runtime/
-        │   └── ⏩ test_ch01_06_stream.py     9 个用例
-        ├── agents/fakes.py          ✏️ 加 StreamingModel
+        │   ├── ⏩ test_ch01_06_stream.py     9 个用例
+        │   └── ⏩ test_ch01_06_stream_terminal.py  10 项终态回归
+        ├── agents/fakes.py          ✅ 复用 01.4 的 StreamingModel
         └── config/
             └── ✏️ test_ch01_04_06_cli.py    stream 用例 1 个
 ```
@@ -53,8 +54,8 @@ AgentFlowBot/
 
 | 能力 | 不变量 | 违反的后果 |
 |---|---|---|
-| 流式 | 事件顺序永远是 start → delta* → end | 前端先收到 delta 再收到 start，气泡顺序全乱 |
-| 退化 | 模型不吐块时，仍要发**一条** delta（内容是全文） | 上层要写两套读法；某天换模型时 UI 空白 |
+| 流式 | 成功为 start → delta* → end；运行失败由 CLI 发 error 并返回 1 | 前端先收到 delta 再收到 start，气泡顺序全乱 |
+| 退化 | 最终模型轮不吐块时，从有效终答补发一条 delta | 上层要写两套读法；某天换模型时 UI 空白 |
 | 中断 | `end` 里的 `text` 只能是**已经吐出去的部分** | 用户点了停止，界面上突然跳出一大段没见过的文字 |
 
 ### 1.2 SSE 报文长什么样
@@ -104,7 +105,7 @@ data: {"text": "你好呀", "stopped": false}
 | 3 | `runtime/stream.py` | 三条事件、多块 delta | `astream_events` 的 `on_chat_model_stream` |
 | 4 | 退化分支 | 不流式的模型也有一条 delta | 网关对「非流式」的兜底 |
 | 5 | 中断分支 | `should_stop` 后 `end.stopped=True` | 前端 stop 按钮 → 后端 cancel |
-| 6 | CLI `stream` + 测试 | `make test` 48 passed | — |
+| 6 | CLI `stream` + 测试 | `make test` 60 passed | — |
 
 ### 2.2 文件页
 
@@ -141,13 +142,13 @@ data: {"text": "你好呀", "stopped": false}
 | 重试 | 9 | `test_retry_rejects_zero_attempts` | `max_attempts=0` 进死循环 |
 | CLI | 10 | `test_stream_prints_sse_frames` | 命令行打不出 SSE / 退出码不对 |
 
-**38 + 10 = 48 passed**。
+**原门槛 38 + 10 = 48；加同步 2 项、流式 10 项回归，累计 60 passed**。
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test                        # 48 passed
+cd AgentFlowBot/backend
+make test                        # 60 passed
 make lint                        # All checks passed!
 make stream q="你好"              # 三条 SSE 报文（stub 走退化路径）
 ```
@@ -186,9 +187,9 @@ data: {"text": "echo: 你好", "stopped": false}
 
 不是 chunk 本身。`metadata["langgraph_node"]` 用来判断「这块是谁吐的」：tools 节点不产文本，但别的实现里可能产，不过滤就会把工具输出当回答流给用户。
 
-### 5.3 坑：中断时 `final_text` 是脏的
+### 5.3 坑：成功、停止、失败各看什么
 
-`updates` 里可能已经有上一轮（或本轮早先）的最终 AI 文本。中断分支必须用 `"".join(pieces)`，不能用 `final_text`——否则用户点了停止，界面却跳出一段没流出来的文字。
+成功时从最后一个模型节点读取可显示的正文。用户停止时把已发出的 delta 拼回并标记 stopped。工具达到上限或最终回复为空时，CLI 以 error 收尾并返回 1。
 
 ### 5.4 本章不做
 
@@ -210,6 +211,6 @@ data: {"text": "echo: 你好", "stopped": false}
 
 ### 5.6 最小闭环收口
 
-六章结束后，`AgentFlowBot` 具备：配置与模型调用（01.1）、会话落库（01.2）、结构化 prompt（01.3）、图（01.4）、工具循环（01.5）、流式/重试/中断（01.6）。**48 passed**，`make run` / `make stream` / `make ask-t` 三条入口都能跑。
+六章结束后，`AgentFlowBot` 具备：配置与模型调用（01.1）、会话落库（01.2）、结构化 prompt（01.3）、图（01.4）、工具循环（01.5）、流式/重试/中断（01.6）。**60 passed**，`make run` / `make stream` / `make ask-t` 三条入口都能跑。
 
 第 02 篇从这里往上加：记忆要跨轮（`ThreadState` 的 `ui_messages`、检查点）、会话要真的按 thread 隔离、prompt 要按记忆预算裁剪。

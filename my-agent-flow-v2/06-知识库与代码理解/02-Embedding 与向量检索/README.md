@@ -10,28 +10,20 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── knowledge/
-    │               ├── embedding/
-    │               │   └── local_provider.py ← 本章新建/修改
-    │               └── vector/
-    │                   └── sqlite_vec.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch05_02_vector.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/knowledge/embedding/` 中的 `local_provider.py`、`base.py`、`registry.py`。
+- `packages/harness/myagentflow/config/` 中的 `model_config.py`。
+- `packages/harness/myagentflow/knowledge/owned/` 中的 `schema.py`、`db.py`。
+- `packages/harness/myagentflow/knowledge/vector/` 中的 `sqlite_vec.py`。
+- `tests/knowledge/` 中的 `test_cached_dimension.py`。
+- `tests/chapters/` 中的 `test_ch05_02_vector.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -52,6 +44,40 @@
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py
 
 ```python
+"""离线 Embedding Provider：用 BLAKE2 特征哈希生成确定性向量，不下载模型、不访问网络。"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+
+from myagentflow.knowledge.embedding.base import (
+    DEFAULT_EMBEDDING_DIM,
+    EmbeddingProvider,
+)
+
+_ASCII_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
+_CJK_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+class LocalEmbeddingProvider(EmbeddingProvider):
+    """确定性哈希向量；同文本同模型永远得到同一向量。"""
+
+    def __init__(self, model_config) -> None:
+        super().__init__(model_config)
+        raw_dim = getattr(model_config, "embedding_dim", None)
+        self._dim = max(8, int(raw_dim or DEFAULT_EMBEDDING_DIM))
+
+    async def embed(self, text: str) -> list[float]:
+        """单条文本向量化；空文本返回全零向量。"""
+        return self.embed_sync(text)
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """批量向量化，返回顺序与输入一致。"""
+        return [self.embed_sync(text) for text in texts]
+
     def embed_sync(self, text: str) -> list[float]:
         """同步实现；测试与批处理都走这里，避免再包一层事件循环。"""
         vector = [0.0] * self._dim
@@ -64,13 +90,764 @@ my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/local_pro
         if norm <= 0:
             return vector
         return [value / norm for value in vector]
+
+
+def _tokens(text: str) -> list[str]:
+    """抽出英文标识符、CamelCase 片段与中文二元组；只做轻量词法，不引分词库。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(token: str) -> None:
+        token = token.strip()
+        if len(token) < 2:
+            return
+        key = token.casefold()
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(token)
+
+    for match in _ASCII_TOKEN.finditer(raw):
+        token = match.group(0)
+        add(token)
+        for piece in _CAMEL_BOUNDARY.sub(" ", token.replace("_", " ")).split():
+            add(piece)
+    for match in _CJK_RUN.finditer(raw):
+        run = match.group(0)
+        add(run)
+        for index in range(len(run) - 1):
+            add(run[index : index + 2])
+    return out
 ```
 
 先构造同维的三个小向量，观察查询的 top1。再读仿写的本地 embedding 和缓存测试，用不同维度写入并对照拒绝断言。读原仓的 processor 和 VectorStore，标出正文向量与摘要向量各自的来源。
 
 仿写代码对照见 [`h:knowledge/embedding/local_provider.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/embedding/local_provider.py)、[`h:knowledge/vector/sqlite_vec.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/knowledge/vector/sqlite_vec.py)、[`t:test_ch05_02_vector.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch05_02_vector.py)。
 
+### 按顺序保存本章文件
+
+本地 provider 只把文本变成向量。按下面顺序补上配置、共享缓存、知识库连接和向量表。最后从 registry 查询缓存，再用 VectorStore 核对排序与维度。
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/model_config.py`
+
+```python
+"""单个模型的配置：连接信息 + 采样参数。"""
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# 单轮输出预算默认值：多数 OpenAI 兼容网关按这个上限截断一次输出
+DEFAULT_MODEL_MAX_OUTPUT_TOKENS = 65536
+# 历史默认值：早期面板统一写 8192。现在读到这个值要当成「没配」升级到 65536，
+# 否则老配置文件会把输出硬卡在 8K。
+_LEGACY_DEFAULT_MAX_OUTPUT_TOKENS = 8192
+
+
+def resolve_model_max_output_tokens(raw: int | None) -> int:
+    """把 DB/API 里的 max_tokens 归一：未设或历史 8192 → 64k。
+
+    含 8192 这个历史值特判：老配置把它当默认写死，读到就该升级，而不是照用。
+    """
+    if raw is None or raw <= 0:
+        return DEFAULT_MODEL_MAX_OUTPUT_TOKENS
+    if raw == _LEGACY_DEFAULT_MAX_OUTPUT_TOKENS:
+        return DEFAULT_MODEL_MAX_OUTPUT_TOKENS
+    return int(raw)
+
+
+class ModelConfig(BaseModel):
+    """一条模型的配置。"""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_reserved_model_config_key(cls, data: Any) -> Any:
+        """Pydantic 的类级配置叫 model_config，数据里混进来同名键要剔掉。
+
+        不剔掉就会和 Pydantic 的类级配置撞名，建类直接失败。
+        """
+        if isinstance(data, dict) and "model_config" in data:
+            data = dict(data)
+            data.pop("model_config", None)
+        return data
+
+    vendor: str | None = Field(default=None, description="英文厂商 id（openai/aliyun/...）")
+    name: str = Field(..., description="这条配置的唯一名称，primary_model 引用它")
+    display_name: str | None = Field(default=None, description="界面上显示的名字")
+    description: str | None = Field(default=None, description="说明")
+    use: str = Field(..., description="provider 类路径，如 langchain_openai:ChatOpenAI")
+    model: str = Field(..., description="真实模型 ID")
+
+    # 连接
+    base_url: str | None = Field(default=None, description="自建网关地址")
+    api_key: str | None = Field(default=None, description="密钥")
+
+    # 参数
+    request_timeout: float | None = Field(default=None, description="请求超时（秒）")
+    max_retries: int | None = Field(default=None, description="重试次数")
+    max_tokens: int | None = Field(default=None, description="单轮输出上限，未设按 65536")
+    context_length: int | None = Field(default=None, description="输入上下文窗口")
+    temperature: float | None = Field(default=None, description="采样温度")
+
+    model_config = ConfigDict(extra="allow")
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/base.py`
+
+```python
+"""Embedding 抽象层：错误类型、Provider 接口与进程内 LRU 缓存。"""
+
+from __future__ import annotations
+
+import hashlib
+from abc import ABC, abstractmethod
+from collections import OrderedDict
+
+DEFAULT_EMBEDDING_MODEL = "hash-local-v1"
+DEFAULT_EMBEDDING_DIM = 64
+MAX_BATCH_SIZE = 100
+_LRU_MAX_ENTRIES = 512
+
+
+class EmbeddingError(RuntimeError):
+    """Embedding 调用失败；网络、配置、后端缺依赖都归到这里。"""
+
+
+class EmbeddingDimensionError(EmbeddingError):
+    """返回向量维度与期望不一致。"""
+
+
+class EmbeddingLRUCache:
+    """按访问顺序淘汰的向量缓存；键里带 query/passage 角色，避免混用。"""
+
+    def __init__(self, max_entries: int = _LRU_MAX_ENTRIES) -> None:
+        self._max = max_entries
+        self._store: OrderedDict[str, list[float]] = OrderedDict()
+
+    def get(self, key: str) -> list[float] | None:
+        """取缓存并移到队尾；没有返回 None。"""
+        if key not in self._store:
+            return None
+        self._store.move_to_end(key)
+        return self._store[key]
+
+    def set(self, key: str, value: list[float]) -> None:
+        """写入缓存；超出容量时淘汰队头。"""
+        if key in self._store:
+            self._store.move_to_end(key)
+        self._store[key] = value
+        while len(self._store) > self._max:
+            self._store.popitem(last=False)
+
+    def clear(self) -> None:
+        """清空缓存；测试换模型时用。"""
+        self._store.clear()
+
+    def __len__(self) -> int:
+        return len(self._store)
+
+
+_cache = EmbeddingLRUCache()
+
+
+def clear_embedding_cache() -> None:
+    """清空全局缓存。"""
+    _cache.clear()
+
+
+def _cache_key(text: str, model: str, *, is_query: bool = False) -> str:
+    """稳定缓存键：同一文本、同一模型、同一角色才复用。"""
+    role = "q" if is_query else "p"
+    raw = f"{text}\x00{model}\x00{role}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class EmbeddingProvider(ABC):
+    """Embedding 后端接口；一个实例绑定一个模型配置。"""
+
+    def __init__(self, model_config) -> None:
+        self.model_config = model_config
+        self._model_name = str(getattr(model_config, "model", "") or "").strip()
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @abstractmethod
+    async def embed(self, text: str) -> list[float]:
+        """把单条文本转成稠密向量。"""
+
+    @abstractmethod
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """批量转换，返回顺序与输入一致。"""
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/registry.py`
+
+```python
+"""Embedding 公共入口：解析模型配置、选后端、读写 LRU 缓存、校验维度。"""
+
+from __future__ import annotations
+
+from myagentflow.config.app_config import get_app_config
+from myagentflow.config.model_config import ModelConfig
+from myagentflow.knowledge.embedding.base import (
+    DEFAULT_EMBEDDING_DIM,
+    DEFAULT_EMBEDDING_MODEL,
+    MAX_BATCH_SIZE,
+    EmbeddingDimensionError,
+    EmbeddingError,
+    EmbeddingProvider,
+    _cache,
+    _cache_key,
+)
+from myagentflow.knowledge.embedding.local_provider import LocalEmbeddingProvider
+
+DEFAULT_EMBEDDING_USE = (
+    "myagentflow.knowledge.embedding.local_provider:LocalEmbeddingProvider"
+)
+
+
+def get_embedding_config() -> ModelConfig:
+    """从应用配置挑一个 embedding 模型；没有就用离线哈希 provider 兜底。"""
+    try:
+        cfg = get_app_config()
+        models = list(getattr(cfg, "models", None) or [])
+    except Exception:
+        models = []
+    for model in models:
+        name = str(getattr(model, "name", "") or "").lower()
+        model_id = str(getattr(model, "model", "") or "").lower()
+        vendor = str(getattr(model, "vendor", "") or "").lower()
+        if "embedding" in name or "embedding" in model_id or vendor == "local":
+            return model
+    return ModelConfig(
+        name="hash-local",
+        vendor="local",
+        use=DEFAULT_EMBEDDING_USE,
+        model=DEFAULT_EMBEDDING_MODEL,
+        embedding_dim=DEFAULT_EMBEDDING_DIM,
+    )
+
+
+def resolve_embedding_model_config(identifier: str) -> ModelConfig | None:
+    """按配置名、模型 id 或显示名查模型；找不到返回 None。"""
+    ident = str(identifier or "").strip()
+    if not ident:
+        return None
+    try:
+        cfg = get_app_config()
+    except Exception:
+        return None
+    for model in getattr(cfg, "models", None) or []:
+        for field in ("name", "model", "display_name"):
+            if ident == str(getattr(model, field, "") or "").strip():
+                return model
+    return None
+
+
+def _is_local_config(model_config: ModelConfig) -> bool:
+    """本地 provider 的判定：vendor=local，或模型名是本章的 hash-local。"""
+    vendor = str(getattr(model_config, "vendor", "") or "").strip().lower()
+    model = str(getattr(model_config, "model", "") or "").strip().lower()
+    return vendor == "local" or model.startswith("hash-local")
+
+
+def _resolve_provider(model_config: ModelConfig) -> EmbeddingProvider:
+    """按配置造 provider；本章只实现离线本地后端，云/本地模型留到后续章节。"""
+    if _is_local_config(model_config):
+        return LocalEmbeddingProvider(model_config)
+    raise EmbeddingError(
+        "本章只实现离线 hash-local embedding；请在配置里使用 vendor=local 或 hash-local 模型"
+    )
+
+
+async def get_embedding(
+    text: str,
+    model_config: ModelConfig | None = None,
+    *,
+    expected_dim: int | None = None,
+    purpose: str | None = None,
+    kb_id: str | None = None,
+) -> list[float]:
+    """单条文本向量化；参数语义与批量入口一致。"""
+    del kb_id  # 本章没有用量计费，保留签名便于后续接入
+    return (
+        await get_embeddings(
+            [text],
+            model_config,
+            expected_dim=expected_dim,
+            purpose=purpose,
+        )
+    )[0]
+
+
+async def get_embeddings(
+    texts: list[str],
+    model_config: ModelConfig | None = None,
+    *,
+    expected_dim: int | None = None,
+    batch_size: int = MAX_BATCH_SIZE,
+    purpose: str | None = None,
+    kb_id: str | None = None,
+) -> list[list[float]]:
+    """批量向量化：缓存命中直接复用，未命中按 batch_size 分批请求。"""
+    del kb_id  # 本章没有用量计费，保留签名便于后续接入
+    if not texts:
+        raise ValueError("texts must not be empty")
+
+    config = model_config or get_embedding_config()
+    provider = _resolve_provider(config)
+    model_name = provider.model_name
+    is_query = str(purpose or "").strip().lower() == "query"
+
+    results: list[list[float] | None] = [None] * len(texts)
+    uncached_indexes: list[int] = []
+    uncached_texts: list[str] = []
+    for index, text in enumerate(texts):
+        key = _cache_key(text, model_name, is_query=is_query)
+        hit = _cache.get(key)
+        if hit is not None:
+            if expected_dim is not None and len(hit) != expected_dim:
+                raise EmbeddingDimensionError(
+                    f"Embedding dimension mismatch at index {index}: expected {expected_dim}, got {len(hit)}"
+                )
+            results[index] = list(hit)
+        else:
+            uncached_indexes.append(index)
+            uncached_texts.append(text)
+
+    if uncached_texts:
+        size = max(1, min(int(batch_size), MAX_BATCH_SIZE))
+        fetched: list[list[float]] = []
+        for start in range(0, len(uncached_texts), size):
+            batch = uncached_texts[start : start + size]
+            vectors = await provider.embed_batch(batch)
+            if len(vectors) != len(batch):
+                raise EmbeddingError(
+                    f"Embedding backend returned {len(vectors)} vectors for {len(batch)} inputs"
+                )
+            fetched.extend(vectors)
+
+        for offset, vector in enumerate(fetched):
+            if expected_dim is not None and len(vector) != expected_dim:
+                raise EmbeddingDimensionError(
+                    f"Embedding dimension mismatch at index {uncached_indexes[offset]}: "
+                    f"expected {expected_dim}, got {len(vector)}"
+                )
+            index = uncached_indexes[offset]
+            results[index] = vector
+            _cache.set(
+                _cache_key(uncached_texts[offset], model_name, is_query=is_query),
+                list(vector),
+            )
+
+    out: list[list[float]] = []
+    for vector in results:
+        if vector is None:  # pragma: no cover - 防御式兜底
+            raise EmbeddingError("Internal error: unfilled embedding slot")
+        out.append(vector)
+    return out
+
+
+async def detect_embedding_dim(
+    model_config: ModelConfig | None = None,
+    *,
+    fallback: int = DEFAULT_EMBEDDING_DIM,
+) -> int:
+    """用一条探针文本测维度；失败返回 fallback，不阻断建库。"""
+    config = model_config or get_embedding_config()
+    try:
+        vector = await get_embedding("dimension probe", config, purpose="probe")
+        return len(vector) if vector else fallback
+    except Exception:
+        return fallback
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/schema.py`
+
+```python
+"""Owned Knowledge 表结构：知识库、文档、目录、块、实体节点与边。"""
+
+from __future__ import annotations
+
+import sqlite3
+
+SCHEMA_VERSION = "ch05_owned_v1"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS kb_schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_bases (
+    kb_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    owner_scope TEXT NOT NULL DEFAULT 'public',
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_documents (
+    doc_id TEXT PRIMARY KEY,
+    kb_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    folder_path TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_documents_kb ON kb_documents(kb_id);
+
+CREATE TABLE IF NOT EXISTS kb_folders (
+    folder_id TEXT PRIMARY KEY,
+    kb_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_folders_path ON kb_folders(kb_id, path);
+
+CREATE TABLE IF NOT EXISTS kb_chunks (
+    chunk_id TEXT PRIMARY KEY,
+    kb_id TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    heading_path TEXT NOT NULL DEFAULT '',
+    token_estimate INTEGER NOT NULL DEFAULT 0,
+    char_start INTEGER NOT NULL DEFAULT 0,
+    char_end INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_chunks_doc ON kb_chunks(doc_id, ordinal);
+
+CREATE TABLE IF NOT EXISTS kg_nodes (
+    id TEXT PRIMARY KEY,
+    kb_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    attrs_json TEXT NOT NULL DEFAULT '[]',
+    chunk_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kg_nodes_kb_name ON kg_nodes(kb_id, name);
+
+CREATE TABLE IF NOT EXISTS kg_edges (
+    id TEXT PRIMARY KEY,
+    kb_id TEXT NOT NULL,
+    src_node_id TEXT NOT NULL,
+    dst_node_id TEXT NOT NULL,
+    rel_type TEXT NOT NULL DEFAULT 'related_to',
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kg_edges_unique
+    ON kg_edges(kb_id, src_node_id, dst_node_id, rel_type);
+"""
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """建表并记录版本；重复调用不会清数据。"""
+    conn.executescript(_SCHEMA)
+    conn.execute(
+        "INSERT OR REPLACE INTO kb_schema_meta(key, value) VALUES ('schema_version', ?)",
+        (SCHEMA_VERSION,),
+    )
+    conn.commit()
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/db.py`
+
+```python
+"""Owned Knowledge 的 SQLite 连接：一个进程一条连接，schema 只初始化一次。"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+from myagentflow.config.paths import get_paths
+from myagentflow.knowledge.owned.schema import ensure_schema
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+_schema_ready = False
+
+
+def owned_db_path() -> Path:
+    """知识库库文件：{base_dir}/knowledge/owned.sqlite。"""
+    return get_paths().base_dir / "knowledge" / "owned.sqlite"
+
+
+def _connect() -> sqlite3.Connection:
+    """打开连接：WAL + busy_timeout + Row 工厂。"""
+    path = owned_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def _ensure_conn() -> sqlite3.Connection:
+    """取连接；首次或 schema 版本变化时初始化表。"""
+    global _conn, _schema_ready
+    if _conn is None:
+        _conn = _connect()
+    if not _schema_ready:
+        ensure_schema(_conn)
+        _schema_ready = True
+    return _conn
+
+
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
+    """共享连接上下文；整个代码块串行执行，避免同库多写互相抢锁。"""
+    with _lock:
+        conn = _ensure_conn()
+        try:
+            yield conn
+            if conn.in_transaction:
+                conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+
+
+def reset_db_state_for_tests() -> None:
+    """测试辅助：关闭共享连接，下次调用重新打开并建表。"""
+    global _conn, _schema_ready
+    with _lock:
+        if _conn is not None:
+            with suppress(Exception):  # 关连接失败不应影响测试清理
+                _conn.close()
+            _conn = None
+        _schema_ready = False
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/vector/sqlite_vec.py`
+
+```python
+"""向量存储：每个知识库一张普通 SQLite 表，向量用 float32 BLOB 落库，余弦在 Python 里算。"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+import struct
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from myagentflow.knowledge.owned.db import db
+
+DEFAULT_EMBEDDING_DIM = 64
+_VECTORS_TABLE_PREFIX = "evoflow_kb_vectors_"
+
+
+class VectorStoreError(RuntimeError):
+    """向量存储误用：维度不一致、dataset_id 为空等。"""
+
+
+def _safe_table_name(dataset_id: str) -> str:
+    """dataset_id 只允许字母数字下划线；其余字符折成下划线，避免 SQL 表名注入。"""
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", str(dataset_id or ""))
+    if not safe:
+        safe = hashlib.sha256(str(dataset_id).encode()).hexdigest()[:16]
+    return f"{_VECTORS_TABLE_PREFIX}{safe}"
+
+
+def _vectors_table_for(dataset_id: str) -> str:
+    """返回该 dataset 的向量表名。"""
+    return _safe_table_name(dataset_id)
+
+
+@dataclass(frozen=True)
+class RecallHit:
+    """一条召回结果；score 是余弦相似度，distance = 1 - score。"""
+
+    chunk_id: str
+    distance: float
+    score: float
+
+    def as_dict(self) -> dict[str, Any]:
+        """转成普通 dict，方便直接进入工具结果。"""
+        return {
+            "chunk_id": self.chunk_id,
+            "distance": self.distance,
+            "score": self.score,
+        }
+
+
+def _pack_vector(values: Sequence[float]) -> bytes:
+    """打包成 little-endian float32 BLOB。"""
+    return struct.pack(f"{len(values)}f", *values)
+
+
+def _unpack_vector(blob: bytes, dim: int) -> list[float]:
+    """按已知维度解包 float32 BLOB。"""
+    return list(struct.unpack(f"{dim}f", blob))
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    """余弦相似度；维度不等或零向量返回 0，不静默截断。"""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a <= 0 or norm_b <= 0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+class VectorStore:
+    """一个 dataset 一张表的向量存储；实例绑定维度。"""
+
+    def __init__(self, dataset_id: str, dim: int | None = None) -> None:
+        if not dataset_id:
+            raise VectorStoreError("dataset_id is required")
+        self.dataset_id = dataset_id
+        self._dim = int(dim) if dim is not None else None
+        if self._dim is not None and self._dim <= 0:
+            raise VectorStoreError(f"dim must be positive, got {dim}")
+
+    @property
+    def dim(self) -> int:
+        """当前维度；未初始化时先按默认维度建表。"""
+        if self._dim is None:
+            self.init()
+        return int(self._dim or DEFAULT_EMBEDDING_DIM)
+
+    def init(self, *, name: str | None = None, embedding_model: str = "") -> int:
+        """建表并返回维度；重复调用幂等。"""
+        del name, embedding_model  # 本章不维护 dataset 元数据，保留签名便于后续接入
+        dim = self._dim or DEFAULT_EMBEDDING_DIM
+        self._dim = dim
+        table = _vectors_table_for(self.dataset_id)
+        with db() as conn:
+            conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {table} (
+                    chunk_id TEXT PRIMARY KEY,
+                    embedding BLOB NOT NULL
+                )
+                """
+            )
+        return dim
+
+    def insert(self, chunk_id: str, embedding: Sequence[float]) -> None:
+        """写入单条向量；维度不一致直接拒绝。"""
+        self.insert_many([(chunk_id, embedding)])
+
+    def insert_many(self, items: Iterable[tuple[str, Sequence[float]]]) -> int:
+        """批量写入，返回写入条数。"""
+        dim = self.dim
+        rows: list[tuple[str, bytes]] = []
+        for chunk_id, embedding in items:
+            if len(embedding) != dim:
+                raise VectorStoreError(
+                    f"embedding dimension mismatch for chunk {chunk_id}: expected {dim}, got {len(embedding)}"
+                )
+            rows.append((str(chunk_id), _pack_vector(embedding)))
+        if not rows:
+            return 0
+        table = _vectors_table_for(self.dataset_id)
+        with db() as conn:
+            conn.executemany(
+                f"INSERT OR REPLACE INTO {table} (chunk_id, embedding) VALUES (?, ?)",
+                rows,
+            )
+        return len(rows)
+
+    def delete(self, chunk_id: str) -> None:
+        """删除单条向量；不存在时是 no-op。"""
+        self.delete_many([chunk_id])
+
+    def delete_many(self, chunk_ids: Iterable[str]) -> int:
+        """批量删除，返回实际删除条数。"""
+        ids = [str(chunk_id) for chunk_id in chunk_ids]
+        if not ids:
+            return 0
+        table = _vectors_table_for(self.dataset_id)
+        with db() as conn:
+            cursor = conn.executemany(
+                f"DELETE FROM {table} WHERE chunk_id = ?",
+                [(chunk_id,) for chunk_id in ids],
+            )
+        return int(cursor.rowcount or 0)
+
+    def delete_by_dataset(self) -> int:
+        """清空该 dataset 的全部向量。"""
+        table = _vectors_table_for(self.dataset_id)
+        with db() as conn:
+            cursor = conn.execute(f"DELETE FROM {table}")
+        return int(cursor.rowcount or 0)
+
+    def recall(
+        self, query_embedding: Sequence[float], *, top_k: int = 5
+    ) -> list[RecallHit]:
+        """按余弦相似度召回 top_k；维度不一致直接报错。"""
+        dim = self.dim
+        if len(query_embedding) != dim:
+            raise VectorStoreError(
+                f"query embedding dimension mismatch: expected {dim}, got {len(query_embedding)}"
+            )
+        table = _vectors_table_for(self.dataset_id)
+        with db() as conn:
+            rows = conn.execute(f"SELECT chunk_id, embedding FROM {table}").fetchall()
+        hits: list[RecallHit] = []
+        for chunk_id, blob in rows:
+            score = _cosine(query_embedding, _unpack_vector(blob, dim))
+            hits.append(
+                RecallHit(chunk_id=str(chunk_id), distance=1.0 - score, score=score)
+            )
+        hits.sort(key=lambda hit: hit.distance)
+        return hits[: max(1, int(top_k))]
+```
+
+### 按顺序保存本章文件
+
+即使相同文本已经命中缓存，新调用指定的维度仍需校验。调用方也不能通过修改返回向量污染缓存。
+
+`my-agent-flow/backend/tests/knowledge/test_cached_dimension.py`
+
+```python
+import asyncio
+import pytest
+
+from myagentflow.knowledge.embedding import registry
+from myagentflow.knowledge.embedding.base import EmbeddingDimensionError, clear_embedding_cache
+
+
+def test_cached_vector_obeys_request_dimension_and_is_not_shared():
+    clear_embedding_cache()
+    initial = asyncio.run(registry.get_embedding("缓存"))
+    expected = list(initial)
+    initial[0] += 1
+    assert asyncio.run(registry.get_embedding("缓存")) == expected
+    with pytest.raises(EmbeddingDimensionError):
+        asyncio.run(registry.get_embedding("缓存", expected_dim=len(expected) + 1))
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -176,14 +953,19 @@ def test_vector_store_rejects_dimension_mismatch(data_dir):
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch05_02_vector.py -q
+uv run pytest tests/chapters/test_ch05_02_vector.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

@@ -622,16 +622,14 @@ def persist_wrap_up_result(
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -130,2 +130,3 @@
+@@ -130,1 +130,2 @@
      from myagentflow.mcp.assembly import register_configured_mcp_tools
 +    from myagentflow.reflection.tool import persist_wrap_up_result, register_wrap_up_tool
-
 @@ -136,2 +137,3 @@
      register_configured_mcp_tools(tools)
 +    register_wrap_up_tool(tools)
      executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
-@@ -139,3 +141,12 @@
-
+@@ -139,1 +141,10 @@
 -    return build_graph(create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor, on_tool_result=_LINKS.remember_tool_result)
 +    def on_tool_result(name, args, output, config):
 +        _LINKS.remember_tool_result(name, args, output, config)
@@ -643,7 +641,6 @@ def persist_wrap_up_result(
 +        create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor,
 +        on_tool_result=on_tool_result,
 +    )
-
 @@ -155,2 +166,11 @@
          config["configurable"]["turn_memory"] = background[0].content
 +    from myagentflow.reflection.tool import add_prior_reflections

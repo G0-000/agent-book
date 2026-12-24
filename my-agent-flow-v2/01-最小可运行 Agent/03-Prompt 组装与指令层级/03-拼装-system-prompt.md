@@ -202,7 +202,7 @@ EvoFlow 也是这么分的：`agent_name` 在 `config/agents_config.py` 里（`m
 ## 5. 自己动手验证
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 .venv/bin/python3.12 -c "
 from agentflowbot.agents.lead_agent.prompt import build_prompt_fragments, build_system_prompt
 for f in build_prompt_fragments('用户偏好：回答简短'):

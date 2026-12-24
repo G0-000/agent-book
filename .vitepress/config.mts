@@ -73,6 +73,7 @@ export default withMermaid(defineConfig({
 
   // 直接复用仓库根目录下的现有课件
   srcDir: '.',
+  publicDir: './public',
   srcExclude: ['**/代码/**', '**/.venv/**', '**/node_modules/**', '**/langgraph-runtime-viz/**', '**/溯源/**'],
 
   // 死链检查保持开启，仅忽略“刻意排除/目录导航”导致的预期失效链接：

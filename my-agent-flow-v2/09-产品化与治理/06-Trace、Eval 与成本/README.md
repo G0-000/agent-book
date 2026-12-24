@@ -10,27 +10,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── eval/
-    │           │   └── runner.py ← 本章新建/修改
-    │           └── observability/
-    │               └── trace.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch11_05_eval.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/eval/` 中的 `runner.py`。
+- `packages/harness/myagentflow/observability/` 中的 `trace.py`。
+- `tests/chapters/` 中的 `test_ch11_05_eval.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -84,7 +74,65 @@ def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
 
 仿写代码对照见 [`h:observability/trace.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/observability/trace.py)、[`h:eval/runner.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/eval/runner.py)、[`t:test_ch11_05_eval.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_05_eval.py)。
 
+### 按顺序保存本章文件
+
+评估用例记录质量；同一运行的 span 记录持续时间和属性。这两个结果使用不同的分母。
+
+`my-agent-flow/backend/packages/harness/myagentflow/observability/trace.py`
+
+```python
+"""Trace：一次运行的耗时与成本。"""
+from __future__ import annotations
+
+import json
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Span:
+    """一段耗时：名称、起止时间、附加字段。"""
+    name: str
+    start: float = field(default_factory=time.time)
+    end: float | None = None
+    meta: dict = field(default_factory=dict)
+
+    @property
+    def ms(self) -> float:
+        return ((self.end or time.time()) - self.start) * 1000
+
+
+@dataclass
+class Trace:
+    """一次运行的 span 集合与 token 计数，提供计时的上下文管理器。"""
+    run_id: str
+    spans: list[Span] = field(default_factory=list)
+    tokens: int = 0
+
+    @contextmanager
+    def span(self, name: str, **meta):
+        s = Span(name=name, meta=meta)
+        try:
+            yield s
+        finally:
+            s.end = time.time()
+            self.spans.append(s)
+
+    def add_tokens(self, n: int) -> None:
+        self.tokens += n
+
+    def dump(self) -> str:
+        return json.dumps({
+            "run_id": self.run_id,
+            "tokens": self.tokens,
+            "spans": [{"name": s.name, "ms": round(s.ms, 1), **s.meta} for s in self.spans],
+        }, ensure_ascii=False)
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -129,14 +177,19 @@ def test_eval():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch11_05_eval.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch11_05_eval.py -q
+uv run pytest tests/chapters/test_ch11_05_eval.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

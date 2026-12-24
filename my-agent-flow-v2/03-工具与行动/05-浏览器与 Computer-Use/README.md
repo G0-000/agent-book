@@ -8,30 +8,18 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1的工程环境；本章创建CUA会话与路由，并复用03.3桥接令牌校验。
+**前置**：沿用03篇阶段基线的工程环境；本章创建CUA会话与路由，并复用03.3桥接令牌校验。
 
 **本章结束后你能**：建会话 → click 后驱动收到 `(10,20)`、返回 `frame-1`；第 3 步超 2 步上限被拒；无 token 时建会话 401。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── app/
-    │   └── gateway/
-    │       ├── routers/
-    │       │   └── cua.py ← 本章新建/修改
-    │       └── main.py ← 本章新建/修改
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── cua/
-    │               └── session.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch03_05_cua.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/cua/` 中的 `session.py`。
+- `app/gateway/routers/` 中的 `cua.py`。
+- `app/gateway/` 中的 `main.py`。
+- `tests/chapters/` 中的 `test_ch03_05_cua.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -365,14 +353,19 @@ def close(session_id: str, x_bridge_token: str | None = Header(default=None)) ->
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
-# 挂到应用上：路由统一在 /api 前缀下，例如 POST /api/cua/sessions。
+"""课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="my-agent-flow")
-    app.include_router(cua_router, prefix="/api")   # prefix 写在这里，路由内部就不用重复 /api
+    app.get("/health")(lambda: {"ok": True})
+    app.include_router(cua_router, prefix="/api")
+    return app
+
+
+app = create_app()
 ```
 
 ### 2.3 复现步骤
@@ -410,6 +403,8 @@ def create_app() -> FastAPI:
 
 ## 3. 内嵌测试
 
+本节测试命令均在 `my-agent-flow/backend` 执行。
+
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
@@ -421,11 +416,11 @@ def create_app() -> FastAPI:
 
 ### 3.2 运行
 
-从 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_05_cua.py -q
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
 ```
 
 预期：`4 passed`。
@@ -540,6 +535,12 @@ def test_api_requires_token_and_works(monkeypatch):
 ```
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
+```
 
 从统一练习根目录运行 §3.2 命令，预期 4 passed；本章通过 NullDriver 验证动作校验、步数限制和令牌鉴权，不执行真实桌面操作。
 

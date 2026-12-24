@@ -1,10 +1,10 @@
 # 第 02.1 章　Context Window 与预算
 
-[章节目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 02.1](./学习卡-02.1.md)** · 上一章：[01.6 流式输出、重试与中断](../01-最小可运行 Agent/06-流式输出、重试与中断/README.md) · 下一章：[02.2 短期记忆：全量、滑窗、摘要](../02-短期记忆：全量、滑窗、摘要/README.md)
+[章节目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 02.1](./学习卡-02.1.md)** · 上一章：[01.6 流式输出、重试与中断](../../01-最小可运行 Agent/06-流式输出、重试与中断/README.md) · 下一章：[02.2 短期记忆：全量、滑窗、摘要](../02-短期记忆：全量、滑窗、摘要/README.md)
 
 **一句话**：先算本轮能放多少 token，再决定哪些内容进上下文；工具输出超限保留头尾，特别大的落盘只回路径。
 
-本章**新建 4 个代码文件 + 1 个包标记**、**改 1 个旧文件**（`graph.py` 加 `tool_result_tokens`），收口线从 48 涨到 **55 passed**。
+本章**新建 4 个代码文件 + 1 个包标记**、**改 1 个旧文件**（`graph.py` 加 `tool_result_tokens`），原门槛为 55 项，含前篇 12 项回归，累计 **67 passed**。
 
 ## 0. 前置与目录结构
 
@@ -109,13 +109,13 @@ tests/context/
 | 6 | `test_unwritable_dir_falls_back_to_summary` | 磁盘不可写炸图 | 无信封、≤200 token |
 | 7 | `test_graph_shrinks_tool_output_with_budget` | 图里没接预算 | 无预算原文进状态；有预算 ≤200 |
 
-**48 + 7 = 55 passed**。
+**60 + 7 = 67 passed（原门槛 55）**。
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 81 passed（02.1 收口时 55）
+cd AgentFlowBot/backend
+make test      # 67 passed
 make lint
 ```
 
@@ -129,7 +129,7 @@ make lint
 | 4 落盘 | ✅ | 用例 5、6 |
 | 5 接图 | ✅ | 用例 7 |
 
-## 5. 完整化与边界
+## 5. 完整化与边界 {#audit-cache-diagnostics}
 
 ### 5.1 坑：估算低估 → 请求被厂商拒
 

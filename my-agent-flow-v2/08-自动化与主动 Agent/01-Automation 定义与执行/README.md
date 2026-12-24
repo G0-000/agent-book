@@ -10,25 +10,16 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── automation/
-    │               └── store.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch08_01_automation.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/automation/` 中的 `store.py`。
+- `tests/chapters/` 中的 `test_ch08_01_automation.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -48,13 +39,57 @@
 my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 
 ```python
-# 文件职责：store.py；本段实现“2.1 本章实现步骤”涉及的输入、输出和边界处理。
+"""自动化：规则 + 执行历史。"""
+from __future__ import annotations
+
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+
+# 自动化任务与每次运行记录：automations 存「什么时候跑什么」，runs 存「跑了几次、成没成」。
+# 用 CREATE TABLE IF NOT EXISTS，进程重启时直接复用已有库，不需要迁移脚本。
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS automations (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, cron TEXT NOT NULL,
+    prompt TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY, automation_id TEXT NOT NULL,
+    status TEXT NOT NULL, started_at REAL NOT NULL, finished_at REAL
+);
+"""
+
+
+class AutomationStore:
+    """自动化定义与运行记录的 SQLite 存储。"""
+    def __init__(self, db_path: str | Path):
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.executescript(_SCHEMA)
+
+    def add(self, name: str, cron: str, prompt: str) -> str:
+        ident = uuid.uuid4().hex[:8]
+        self._conn.execute("INSERT INTO automations (id, name, cron, prompt) VALUES (?, ?, ?, ?)",
+                           (ident, name, cron, prompt))
+        self._conn.commit()
+        return ident
+
+    def enabled(self) -> list[dict]:
+        rows = self._conn.execute("SELECT id, name, cron, prompt FROM automations WHERE enabled=1").fetchall()
+        return [{"id": r[0], "name": r[1], "cron": r[2], "prompt": r[3]} for r in rows]
+
     def begin_run(self, automation_id: str) -> str:
         ident = uuid.uuid4().hex[:8]
         self._conn.execute("INSERT INTO runs VALUES (?, ?, ?, ?, NULL)",
                            (ident, automation_id, "running", time.time()))
         self._conn.commit()
         return ident
+
+    def finish_run(self, run_id: str, status: str) -> None:
+        self._conn.execute("UPDATE runs SET status=?, finished_at=? WHERE id=?",
+                           (status, time.time(), run_id))
+        self._conn.commit()
 ```
 
 用仿写 AutomationStore 增加任务、执行一次、读取历史、禁用后重试。记录定义与运行记录各有哪些字段。
@@ -62,6 +97,8 @@ my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 仿写代码对照见 [`h:automation/store.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/store.py)、[`t:test_ch08_01_automation.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_01_automation.py)。
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -104,14 +141,19 @@ def test_history_and_disable(tmp_path):
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch08_01_automation.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch08_01_automation.py -q
+uv run pytest tests/chapters/test_ch08_01_automation.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

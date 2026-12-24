@@ -10,26 +10,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── automation/
-    │               └── scheduler.py ← 本章新建/修改
-    └── tests/
-        ├── chapters/
-        │   └── test_ch08_02_scheduler.py ← 本章正文测试
-        └── test_automation_scheduler_slot_claim.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/automation/` 中的 `scheduler.py`。
+- `tests/` 中的 `test_automation_scheduler_slot_claim.py`。
+- `tests/chapters/` 中的 `test_ch08_02_scheduler.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -50,10 +41,61 @@
 my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py
 
 ```python
+"""调度器：最小 cron + 重启补偿。"""
+from __future__ import annotations
+
+import time
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from dataclasses import dataclass
+
+
+def _match(field: str, value: int) -> bool:
+    """判断 cron 单个字段是否命中某值，支持 *、*/n 与逗号枚举。"""
+    if field == "*":
+        return True
+    for part in field.split(","):
+        if part.startswith("*/"):
+            step = int(part[2:])
+            if step and value % step == 0:
+                return True
+        elif "-" in part:
+            lo, hi = part.split("-")
+            if int(lo) <= value <= int(hi):
+                return True
+        elif value == int(part):
+            return True
+    return False
+
+
+def matches(cron: str, ts: float, zone: str = "UTC") -> bool:
+    """判断五段 cron 是否命中给定时间戳。"""
+    minute, hour, day, month, weekday = cron.split()
+    t = datetime.fromtimestamp(ts, ZoneInfo(zone)).timetuple()
+    return (
+        _match(minute, t.tm_min) and _match(hour, t.tm_hour) and _match(day, t.tm_mday)
+        and _match(month, t.tm_mon) and _match(weekday, (t.tm_wday + 1) % 7)
+    )
+
+
+@dataclass
+class Scheduler:
+    """记录每个自动化的上次运行时间，避免同一时间窗重复触发。"""
+    last_run: dict[str, float]
+
+    def due(self, automation_id: str, cron: str, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        if not matches(cron, now):
+            return False
+        # 同一分钟内只触发一次
+        return int(now // 60) * 60 != int(self.last_run.get(automation_id, 0) // 60) * 60
+
     def catch_up(self, automation_id: str, cron: str, now: float | None = None,
                  limit: int = 3) -> int:
         """重启后补跑：从 last_run 到 now 之间命中的分钟数（最多 limit 次）。"""
-        now = now or time.time()
+        now = time.time() if now is None else now
         last = self.last_run.get(automation_id, now - 3600)
         count = 0
         ts = last - (last % 60) + 60
@@ -62,13 +104,65 @@ my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py
                 count += 1
             ts += 60
         return count
+
+def claim_slot(database: Path, automation_id: str, when: datetime, cron: str,
+               zone: str = "UTC") -> bool:
+    """只认领命中的分钟；同一规则在同一分钟至多一名工作者取得执行权。"""
+    if when.utcoffset() is None:
+        raise ValueError("时段必须带时区")
+    ts = when.timestamp()
+    if not matches(cron, ts, zone):
+        return False
+    connection = sqlite3.connect(database, timeout=5)
+    try:
+        with connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS slots (rule TEXT, minute INTEGER,"
+                               " PRIMARY KEY(rule, minute))")
+            cur = connection.execute("INSERT OR IGNORE INTO slots VALUES (?, ?)",
+                                     (automation_id, int(ts // 60)))
+            return cur.rowcount == 1
+    finally:
+        connection.close()
 ```
 
 先用固定时间跑仿写 cron 测试，再设计两名工作者认同一时段与进程停机跨过时段的用例。画出何时保留原执行键、何时允许重新执行。
 
 仿写代码对照见 [`h:automation/scheduler.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/scheduler.py)、[`t:test_ch08_02_scheduler.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_02_scheduler.py)。
 
+### 按顺序保存本章文件
+
+工作者把候选时刻送入 claim_slot，只有返回 True 才执行。同步启动两名工作者，再重新打开数据库，检查同一时段的所有权。以下命令和用例均在 backend 下运行。
+
+`my-agent-flow/backend/tests/test_automation_scheduler_slot_claim.py`
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from threading import Barrier
+from zoneinfo import ZoneInfo
+
+from myagentflow.automation.scheduler import claim_slot
+
+
+def test_slot_survives_restart_and_concurrent_workers(tmp_path):
+    db = tmp_path / "slots.sqlite"
+    utc = datetime(2026, 1, 5, 0, 0, tzinfo=timezone.utc)
+    tokyo = utc.astimezone(ZoneInfo("Asia/Tokyo"))
+    barrier = Barrier(2)
+
+    def claim(moment):
+        barrier.wait(timeout=5)
+        return claim_slot(db, "daily", moment, "0 9 * * *", "Asia/Tokyo")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(claim, [utc, tokyo])) == [False, True]
+    assert not claim_slot(db, "daily", utc, "0 9 * * *", "Asia/Tokyo")
+    assert not claim_slot(db, "daily", utc.replace(minute=1), "0 9 * * *", "Asia/Tokyo")
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -81,7 +175,7 @@ uv run pytest tests/chapters/test_ch08_02_scheduler.py -q
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/test_automation_scheduler_slot_claim.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
+`backend/tests/test_automation_scheduler_slot_claim.py` 是本章新建的正文测试文件；它与旧仓的组件测试分开运行，不能用旧仓通过替代正文验收。
 
 `my-agent-flow/backend/tests/chapters/test_ch08_02_scheduler.py`
 
@@ -110,14 +204,19 @@ def test_cron_basics():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/test_automation_scheduler_slot_claim.py tests/chapters/test_ch08_02_scheduler.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch08_02_scheduler.py backend/tests/test_automation_scheduler_slot_claim.py -q
+uv run pytest tests/test_automation_scheduler_slot_claim.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

@@ -10,27 +10,16 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── collab/
-    │           │   └── ledger.py ← 本章新建/修改
-    │           └── items/
-    │               └── service.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch07_02_ledger.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/collab/` 中的 `ledger.py`。
+- `tests/chapters/` 中的 `test_ch07_02_ledger.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -50,7 +39,32 @@
 my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
 
 ```python
-# 文件职责：ledger.py；本段实现“2.1 本章实现步骤”涉及的输入、输出和边界处理。
+"""协作账本：任务认领与心跳。"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Task:
+    """协作任务：状态、认领人、版本号（版本号用于防重复认领）。"""
+    id: str
+    title: str
+    status: str = "open"          # open | claimed | done | failed
+    owner: str | None = None
+    version: int = 0
+    last_seen: float = field(default_factory=time.time)
+
+
+class Ledger:
+    """内存任务账本：添加、认领、完成，认领时校验版本号。"""
+    def __init__(self) -> None:
+        self._tasks: dict[str, Task] = {}
+
+    def add(self, task: Task) -> None:
+        self._tasks[task.id] = task
+
     def claim(self, task_id: str, owner: str, expected_version: int) -> Task:
         t = self._tasks[task_id]
         if t.status != "open" or t.version != expected_version:
@@ -60,6 +74,22 @@ my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
         t.version += 1                 # 版本一变，别人的条件更新就会失败
         t.last_seen = time.time()
         return t
+
+    def heartbeat(self, task_id: str, owner: str) -> None:
+        t = self._tasks[task_id]
+        if t.owner != owner:
+            raise RuntimeError("不是你的任务")
+        t.last_seen = time.time()
+
+    def reclaim_stale(self, timeout: float = 120, now: float | None = None) -> list[str]:
+        now = now or time.time()
+        freed = []
+        for t in self._tasks.values():
+            if t.status == "claimed" and now - t.last_seen > timeout:
+                t.status, t.owner = "open", None
+                t.version += 1
+                freed.append(t.id)
+        return freed
 ```
 
 让两名本地工作者尝试认领同一任务，按仿写的 ledger 测试推进版本和时间。读 items 作用域获取逻辑，列出任务账本和用户事项各自持有的数据。
@@ -67,6 +97,8 @@ my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
 仿写代码对照见 [`h:collab/ledger.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/collab/ledger.py)、[`h:items/service.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/items/service.py)、[`t:test_ch07_02_ledger.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_02_ledger.py)。
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -118,14 +150,19 @@ def test_double_claim_and_reclaim():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch07_02_ledger.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch07_02_ledger.py -q
+uv run pytest tests/chapters/test_ch07_02_ledger.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

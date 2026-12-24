@@ -10,22 +10,16 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    └── packages/
-        └── harness/
-            └── myagentflow/
-                └── subagents/
-                    └── adapter.py ← 本章新建/修改
-```
+- `packages/harness/myagentflow/subagents/` 中的 `adapter.py`。
+- `tests/chapters/` 中的 `test_ch07_5_entry.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -76,7 +70,25 @@ def to_summary(agent: ExternalAgent, raw: dict[str, Any]) -> str:
 
 仿写代码对照见 [`h:subagents/adapter.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/subagents/adapter.py)。
 
+### 按顺序保存本章文件
+
+把下面的断言保存在测试目录，后续章节运行累计测试时也会复验本章入口。§3 保留可直接执行的交互示范。
+
+`my-agent-flow/backend/tests/chapters/test_ch07_5_entry.py`
+
+```python
+def test_chapter_entry_point():
+    from myagentflow.subagents.adapter import ExternalAgent, to_request, to_summary
+
+    agent = ExternalAgent("reader", "http://localhost.invalid")
+    assert to_request("读取资料") == {"task": "读取资料", "context": {}}
+    assert "完成" in to_summary(agent, {"result": "资料已读"})
+    assert "失败" in to_summary(agent, {"error": "示例失败"})
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -95,6 +107,12 @@ PYTHON
 练习使用合成响应。三个断言分别验证请求、成功摘要和失败摘要。协议练习另用本地替身对端观察任务 ID、终态与错误。
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch07_5_entry.py -q
+```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 

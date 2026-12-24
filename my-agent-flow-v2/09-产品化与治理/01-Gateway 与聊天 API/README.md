@@ -10,26 +10,15 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-├── backend/
-│   ├── app/
-│   │   └── gateway/
-│   │       ├── routers/
-│   │       │   └── chat.py ← 本章新建/修改
-│   │       └── main.py ← 本章新建/修改
-│   └── tests/
-│       └── chapters/
-│           └── test_ch01_02_r0_e2e.py ← 本章正文测试
-└── config.yaml ← 前文已建/本章复用
-```
+- `tests/chapters/` 中的 `test_ch01_02_r0_e2e.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -46,9 +35,9 @@
 
 ### 2.1 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/app/gateway/routers/chat.py` 创建或修改 `_history_from_table`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q`，确认chat.history_limit 进配置：_history_from_table 缺省按配置条数回读。
+复用 04.1 的完整聊天路由。下面重列历史读取函数，供对照 `chat.history_limit` 和消息角色；已有文件无需再写入。应用工厂保持前面章节的路由。
 
-my-agent-flow/backend/app/gateway/routers/chat.py
+**历史读取函数示意（非完整文件；可对照 04.1 已创建的聊天路由）**
 
 ```python
 def _history_from_table(thread_id: str, limit: int | None = None):
@@ -79,6 +68,8 @@ def _history_from_table(thread_id: str, limit: int | None = None):
 仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)。
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -146,12 +137,12 @@ class StreamingE2EModel(BaseChatModel):
 def _sse_text(response) -> str:
     """把 token 事件里的文本拼回来；SSE 每帧是独立 JSON。"""
     parts = []
+    event = ""
     for line in response.text.splitlines():
-        if not line.startswith("data:"):
-            continue
-        data = json.loads(line[5:].strip())
-        if "text" in data:
-            parts.append(data["text"])
+        if line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:") and event == "token":
+            parts.append(json.loads(line[5:].strip()).get("text", ""))
     return "".join(parts)
 
 def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
@@ -195,14 +186,19 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_02_r0_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

@@ -245,7 +245,7 @@ export const myAgentFlowV2Sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: '学习版首页', link: '/my-agent-flow-v2/README' },
       { text: '正文目录与覆盖矩阵', link: '/my-agent-flow-v2/00-总览/过程记录/重编排框架与覆盖矩阵' },
-      { text: '过程记录（逐章审计台账）', link: '/my-agent-flow-v2/00-总览/过程记录/逐章复现缺口审计-20261208' },
+      { text: '过程记录（逐章审计台账）', link: '/my-agent-flow-v2/00-总览/过程记录/逐章复现缺口审计-20261225' },
     ],
   },
   { text: '最小闭环', items: myAgentFlowV2Parts.slice(0, 2) },

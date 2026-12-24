@@ -17,7 +17,7 @@
 
 ## 2. 代码（本章只加这几处）
 
-**片段，不是完整文件**：CLI 之后会被 01.5（`tools=`）和 01.6（`stream` 子命令）继续改，完整文件与盘上逐字一致的版本在 [01.6 的《04 命令行-stream》](../06-流式输出、重试与中断/04-命令行-stream.md) — 以那一页为准。
+**片段，不是完整文件**：CLI 之后会被 01.5（`tools=`）和 01.6（`stream` 子命令）继续改，完成本章先按以下四步更新 01.2 的文件。完成 01.5 后，01.6 的阶段版本见 [01.6 的《04 命令行-stream》](../06-流式输出、重试与中断/04-命令行-stream.md)。
 
 **① 导入**
 
@@ -62,6 +62,34 @@ if args.command == "run":
 
 01.5 会在第 ③ 段加一个参数：`build_graph(..., tools=default_registry())`。
 
+保存本章的 CLI 测试到 backend/tests/config/test_ch01_04_06_cli.py；01.6 再扩展此文件。
+
+```python
+from pathlib import Path
+
+from agentflowbot.cli.main import main
+
+
+def _cfg(tmp_path: Path) -> str:
+    p = tmp_path / "config.yaml"
+    p.write_text("models:\n  - {name: s, model: m, vendor: stub}\n", encoding="utf-8")
+    return str(p)
+
+
+def test_run_goes_through_graph(tmp_path, capsys):
+    """run 走图（不是裸 invoke）：stub 回显，退出码 0。"""
+    code = main(["run", "你好", "--config", _cfg(tmp_path)])
+    assert code == 0
+    assert "echo: 你好" in capsys.readouterr().out
+```
+
+在 backend/Makefile 末尾追加：
+
+```make
+run:
+	$(PY) -m agentflowbot run "$(q)" --config $(config) $(if $(model),--model $(model))
+```
+
 ## 3. 调用关系
 
 ```text
@@ -98,9 +126,9 @@ main(argv)
 ## 5. 自己动手验证
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make run q="你好"                                  # echo: 你好
-make run q="你好" model=stub                       # 指定条目
+make run q="你好" model=offline                       # 指定条目
 .venv/bin/python3.12 -m agentflowbot run "x" --config /nope.yaml; echo "exit=$?"   # exit=1
 ```
 

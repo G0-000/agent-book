@@ -10,27 +10,16 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── plans/
-    │           │   └── workflow.py ← 本章新建/修改
-    │           └── session_execution/
-    │               └── idempotency.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch07_05_idempotency.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/session_execution/` 中的 `idempotency.py`。
+- `tests/chapters/` 中的 `test_ch07_05_idempotency.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -50,6 +39,28 @@
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency.py
 
 ```python
+"""幂等：同一个请求只执行一次。"""
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass
+
+
+@dataclass
+class Entry:
+    """幂等键的状态与结果。"""
+    status: str          # running | done
+    result: object = None
+    at: float = 0.0
+
+
+class Idempotency:
+    """同一 key 只执行一次；重复请求直接返回上次结果。"""
+    def __init__(self) -> None:
+        self._items: dict[str, Entry] = {}
+        self._lock = threading.Lock()
+
     def begin(self, key: str) -> tuple[str, object]:
         """返回 (状态, 结果)：fresh 可执行；running 请等待；cached 直接用。"""
         with self._lock:
@@ -60,6 +71,13 @@ my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency
             if cur.status == "running":
                 return "running", None
             return "cached", cur.result
+
+    def finish(self, key: str, result: object) -> None:
+        with self._lock:
+            e = self._items.get(key)
+            if e is None:
+                return
+            e.status, e.result, e.at = "done", result, time.time()
 ```
 
 运行仿写的幂等和 Workflow 恢复用例，画出相同请求与显式重试各走哪条分支。设计一个失败点，发生于外部动作返回后、账本提交前。
@@ -67,6 +85,8 @@ my-agent-flow/backend/packages/harness/myagentflow/session_execution/idempotency
 仿写代码对照见 [`h:session_execution/idempotency.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/session_execution/idempotency.py)、[`h:plans/workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/workflow.py)、[`t:test_ch07_05_idempotency.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_05_idempotency.py)。
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -108,14 +128,19 @@ def test_idempotent():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch07_05_idempotency.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch07_05_idempotency.py -q
+uv run pytest tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

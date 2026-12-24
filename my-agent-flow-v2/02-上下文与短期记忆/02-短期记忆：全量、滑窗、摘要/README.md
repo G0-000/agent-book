@@ -4,7 +4,7 @@
 
 **一句话**：每次调模型前先看历史占多少——不满一半全量送，过半只留最近几轮，到压缩线把旧轮压成一条带声明的摘要。
 
-本章**新建 1 个代码文件 + 1 个测试文件**，不改旧文件，收口线从 55 涨到 **66 passed**。
+本章**新建 1 个代码文件 + 1 个测试文件**，不改旧文件，原门槛为 66 项，含前篇 12 项回归，累计 **78 passed**。
 
 ## 0. 前置与目录结构
 
@@ -94,13 +94,13 @@ tests/context/
 | 10 | `test_summary_budget_does_not_subtract_reserve_twice` | 预留扣两次导致退滑窗 |
 | 11 | `test_strategy_choice_holds_with_real_estimator` | 换真实估算器后策略错 |
 
-**55 + 11 = 66 passed**。
+**67 + 11 = 78 passed（原门槛 66）**。
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 81 passed（02.2 收口时 66）
+cd AgentFlowBot/backend
+make test      # 78 passed
 make lint
 ```
 

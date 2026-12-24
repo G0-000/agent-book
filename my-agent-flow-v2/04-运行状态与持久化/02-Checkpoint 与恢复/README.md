@@ -12,25 +12,16 @@
 
 **本章结束后你能**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── agents/
-    │               └── checkpointer/
-    │                   ├── omit_transcript.py ← 本章新建/修改
-    │                   └── provider.py ← 本章新建/修改
-    └── tests/
-        ├── chapters/
-        │   ├── test_ch01_02_r0_e2e.py ← 本章正文测试
-        │   └── test_ch02_01_checkpointer.py ← 本章正文测试
-        └── test_omit_transcript_minimal.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/agents/checkpointer/` 中的 `omit_transcript.py`、`provider.py`、`thread_state_reader.py`、`__init__.py`。
+- `tests/` 中的 `test_omit_transcript_minimal.py`。
+- `packages/harness/myagentflow/config/` 中的 `checkpointer_config.py`、`app_config.py`。
+- `app/gateway/routers/` 中的 `chat.py`。
+- `tests/chapters/` 中的 `test_ch04_02_sqlite_http.py`、`test_ch01_02_r0_e2e.py`、`test_ch02_01_checkpointer.py`。
+- `packages/harness/` 中的 `pyproject.toml`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -107,14 +98,16 @@ return omit_transcript_channels(checkpoint)
 
 ### 2.3 本章实现步骤
 
-将下方完整实现保存到 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py`，测试保存为 `my-agent-flow/backend/tests/test_omit_transcript_minimal.py`。从项目根目录按§3.2运行；配对消息应清空对话通道并保留其他状态，未配对工具调用应原样保留检查点。
+将下方完整实现保存到 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py`，测试保存为 `my-agent-flow/backend/tests/test_omit_transcript_minimal.py`。在 `my-agent-flow/backend` 运行；配对消息应清空对话通道并保留其他状态，未配对工具调用应原样保留检查点。
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/omit_transcript.py
 
 ```python
 from __future__ import annotations
 
+import os
 from typing import Any
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 def has_unresolved_tool_calls(messages: list[Any] | None) -> bool:
     """是否存在「发了工具调用但没收到结果」的消息。有则返回 True。
@@ -160,6 +153,91 @@ def omit_transcript_channels(checkpoint: dict[str, Any]) -> dict[str, Any]:
     out = dict(checkpoint)
     out["channel_values"] = new_values
     return out
+
+
+def omit_transcript_on_checkpoint_put_enabled():
+    return os.getenv("MYAF_CHECKPOINT_OMIT_TRANSCRIPT", "1").lower() not in {"0", "false", "off", "no"}
+
+
+class OmitTranscriptCheckpointer(BaseCheckpointSaver[Any]):
+    """包在真 saver 外面：put/aput 前剥对话，其余方法显式透传。
+
+    LangGraph 现在用 isinstance 校验 checkpointer，单纯 __getattr__ 转发不够；
+    必须继承 BaseCheckpointSaver，并把读写方法显式挂到类上。
+    """
+
+    def __init__(self, inner: Any) -> None:
+        super().__init__(serde=getattr(inner, "serde", None))
+        self._inner = inner
+
+    @property
+    def config_specs(self) -> list:
+        return getattr(self._inner, "config_specs", [])
+
+    def get_tuple(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.get_tuple(*args, **kwargs)
+
+    def list(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.list(*args, **kwargs)
+
+    def get_next_version(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.get_next_version(*args, **kwargs)
+
+    def put_writes(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.put_writes(*args, **kwargs)
+
+    def delete_thread(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.delete_thread(*args, **kwargs)
+
+    def delete_for_runs(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.delete_for_runs(*args, **kwargs)
+
+    def copy_thread(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.copy_thread(*args, **kwargs)
+
+    def prune(self, *args: Any, **kwargs: Any) -> Any:
+        return self._inner.prune(*args, **kwargs)
+
+    async def aget_tuple(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.aget_tuple(*args, **kwargs)
+
+    async def alist(self, *args: Any, **kwargs: Any) -> Any:
+        async for item in self._inner.alist(*args, **kwargs):
+            yield item
+
+    async def aput_writes(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.aput_writes(*args, **kwargs)
+
+    async def adelete_thread(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.adelete_thread(*args, **kwargs)
+
+    async def adelete_for_runs(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.adelete_for_runs(*args, **kwargs)
+
+    async def acopy_thread(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.acopy_thread(*args, **kwargs)
+
+    async def aprune(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.aprune(*args, **kwargs)
+
+    def put(self, config: Any, checkpoint: Any, metadata: Any, new_versions: Any) -> Any:
+        """写检查点前剥对话；开关关闭时原样写。"""
+        if omit_transcript_on_checkpoint_put_enabled() and isinstance(checkpoint, dict):
+            checkpoint = omit_transcript_channels(checkpoint)
+        return self._inner.put(config, checkpoint, metadata, new_versions)
+
+    async def aput(self, config: Any, checkpoint: Any, metadata: Any, new_versions: Any) -> Any:
+        """异步写入口，规则与 put 相同。"""
+        if omit_transcript_on_checkpoint_put_enabled() and isinstance(checkpoint, dict):
+            checkpoint = omit_transcript_channels(checkpoint)
+        return await self._inner.aput(config, checkpoint, metadata, new_versions)
+
+# =============================================================================
+# 说明：这个文件到底在干什么（读代码前先看这一段）
+# =============================================================================
+#
+# 一句话
+
 ```
 
 my-agent-flow/backend/tests/test_omit_transcript_minimal.py
@@ -213,7 +291,399 @@ def test_unpaired_tool_call_is_kept():
 
 当前默认不剥，用环境变量显式开启；等 04.1 的回读接完再切默认。
 
+### 按顺序保存本章文件
+
+SQLite saver、消息通道包装器和线程读取共用同一个检查点。本节末尾的依赖差异声明了 SQLite saver。保存本节文件并同步依赖；本阶段提供 memory 和 sqlite 两种后端。
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/checkpointer_config.py`
+
+```python
+"""LangGraph 检查点的配置节：存哪种后端、连到哪。"""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+# 检查点的存放方式：
+#   memory   —— 进程内字典，重启即丢，只适合测试
+#   sqlite   —— 单文件库，本地开发默认；需要 langgraph-checkpoint-sqlite
+#   postgres —— 多实例共享，需要 langgraph-checkpoint-postgres + DSN
+CheckpointerType = Literal["memory", "sqlite", "postgres"]
+
+
+class CheckpointerConfig(BaseModel):
+    """Configuration for LangGraph state persistence checkpointer."""
+
+    type: CheckpointerType = Field(
+        default="memory",
+        description=(
+            "后端类型。memory 只在进程内；sqlite 落文件（需要 langgraph-checkpoint-sqlite）；"
+            "postgres 需要 langgraph-checkpoint-postgres 与 MYAF_CHECKPOINT_PG_DSN"
+        ),
+    )
+    connection_string: str | None = Field(
+        default=None,
+        description="sqlite 时为文件路径，如 `.myagentflow/checkpoints.db`；postgres 时为 DSN",
+    )
+
+
+# 全局单例：None 表示没配。provider 从这里取配置，不自己 new 对象
+_checkpointer_config: CheckpointerConfig | None = None
+
+
+def get_checkpointer_config() -> CheckpointerConfig | None:
+    """Get the current checkpointer configuration, or None if not configured."""
+    return _checkpointer_config
+
+
+def set_checkpointer_config(config: CheckpointerConfig | None) -> None:
+    """Set the checkpointer configuration."""
+    global _checkpointer_config
+    _checkpointer_config = config
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py`
+
+```python
+"""检查点提供者：单例 + 一次性上下文（memory / sqlite / postgres）。"""
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import sqlite3
+import threading
+from collections.abc import Iterator
+
+from langgraph.types import Checkpointer
+
+logger = logging.getLogger(__name__)
+
+# 错误文案写成常量：报错时直接把「装什么」告诉人
+SQLITE_INSTALL = "需要 langgraph-checkpoint-sqlite。安装：uv add langgraph-checkpoint-sqlite"
+# 每条报错都写清「装什么」，而不是只抛一句 NotImplementedError
+POSTGRES_INSTALL = (
+    "需要 langgraph-checkpoint-postgres。"
+    "安装：uv add langgraph-checkpoint-postgres psycopg[binary] psycopg-pool"
+)
+# postgres 没有连接串就无法连库，这条错误必须点名环境变量
+POSTGRES_CONN_REQUIRED = "postgres 后端必须提供连接串（MYAF_CHECKPOINT_PG_DSN）"
+
+
+def _checkpointer_config():
+    """配置来源：AppConfig.checkpointer（type / connection_string）。
+
+    环境变量只在测试里当覆盖用（`MYAF_CHECKPOINTER` / `MYAF_CHECKPOINT_SQLITE_PATH`），
+    生产路径一律走 config.yaml。
+    """
+    from myagentflow.config.app_config import get_app_config
+    from myagentflow.config.checkpointer_config import CheckpointerConfig
+
+    cfg = get_app_config().checkpointer
+    backend = (os.getenv("MYAF_CHECKPOINTER") or "").strip().lower()
+    if backend:
+        return CheckpointerConfig(
+            type=backend,
+            connection_string=os.getenv("MYAF_CHECKPOINT_SQLITE_PATH") or cfg.connection_string,
+        )
+    return cfg
+
+
+def _backend() -> str:
+    """读后端类型；默认 memory —— 保证「什么配置都没有」也能跑起来。"""
+    return _checkpointer_config().type
+
+
+def _sqlite_path() -> str:
+    """检查点库文件路径。放 .myaf/ 下，跟仓库源码分开。"""
+    return _checkpointer_config().connection_string or ".myaf/checkpoints.sqlite"
+
+
+def _pg_dsn() -> str:
+    """读 Postgres 检查点的 DSN 环境变量；没配返回空串。"""
+    return os.getenv("MYAF_CHECKPOINT_PG_DSN", "").strip()
+
+
+def _wrap_omit_transcript(saver: Checkpointer) -> Checkpointer:
+    """显式开启时才套「写前剥对话」；默认不包。
+
+    当前聊天历史仍由 checkpointer 提供，消息表只是归档副本。若默认剥掉
+    messages，同 thread 第二轮就拿不到历史。等消息表回读接完，再把默认切回来。
+    """
+    import os
+
+    from myagentflow.agents.checkpointer.omit_transcript import (
+        OmitTranscriptCheckpointer,
+    )
+
+    if (os.getenv("MYAF_CHECKPOINT_OMIT_TRANSCRIPT") or "").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return saver
+    return OmitTranscriptCheckpointer(saver)
+
+
+def _build(backend: str) -> Checkpointer:
+    """按 backend 造一个全新的 saver（不缓存）。"""
+    if backend == "memory":
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return _wrap_omit_transcript(InMemorySaver())
+
+    if backend == "sqlite":
+        try:
+            from langgraph.checkpoint.sqlite import SqliteSaver
+        except ImportError as exc:  # 缺包给「怎么装」
+            raise RuntimeError(SQLITE_INSTALL) from exc
+
+        path = _sqlite_path()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+
+        # 长连接而非每次 new：SqliteSaver 持有 connection，
+        # 频繁开关会导致 setup 反复执行，并发时还会互相锁表。
+        conn = sqlite3.connect(path, check_same_thread=False)
+        # WAL：读不阻塞写、写不阻塞读。检查点是「短写 + 高频读」，收益最大。
+        conn.execute("PRAGMA journal_mode=WAL")
+        # busy_timeout：并发写最多等 5s 再报 locked，不设就直接抛 database is locked。
+        conn.execute("PRAGMA busy_timeout=5000")
+
+        # SqliteSaver exposes synchronous persistence. The SSE graph awaits the same operations.
+        import asyncio
+
+        class ThreadedSqliteSaver(SqliteSaver):
+            async def aget_tuple(self, config):
+                return await asyncio.to_thread(self.get_tuple, config)
+
+            async def aput(self, *args, **kwargs):
+                return await asyncio.to_thread(self.put, *args, **kwargs)
+
+            async def aput_writes(self, *args, **kwargs):
+                return await asyncio.to_thread(self.put_writes, *args, **kwargs)
+
+            async def alist(self, *args, **kwargs):
+                rows = await asyncio.to_thread(lambda: list(self.list(*args, **kwargs)))
+                for row in rows:
+                    yield row
+
+        saver = ThreadedSqliteSaver(conn)
+        saver.setup()  # 建表：v3.x 实测为 checkpoints + writes（版本不同表名会变，以实际为准）
+        return _wrap_omit_transcript(saver)
+
+    raise RuntimeError(f"未知的 checkpointer 后端：{backend}")
+
+
+def _checkpointer_connection_alive(cp: Checkpointer) -> bool:
+    """长连接可能已被关闭：取用前 SELECT 1 探活，失败就让单例重建。"""
+    inner = getattr(cp, "_inner", cp)
+    conn = getattr(inner, "conn", None) or getattr(cp, "conn", None)
+    if conn is None:            # memory / postgres pool 没有 .conn，视为活着
+        return True
+    try:
+        conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+
+
+_lock = threading.RLock()
+_singleton: Checkpointer | None = None
+_singleton_key: tuple[str, str] | None = None
+
+
+def _close(saver: Checkpointer) -> None:
+    """关掉 saver 底下的真实连接。不是所有后端都暴露 .conn，所以探测着来。"""
+    conn = getattr(getattr(saver, "_inner", saver), "conn", None)
+    if conn is not None:
+        with contextlib.suppress(Exception):
+            conn.close()
+
+
+def get_checkpointer() -> Checkpointer:
+    """取全局 saver：同一份配置返回同一对象，配置变了自动重建。"""
+    global _singleton, _singleton_key
+    backend = _backend()
+    key = (backend, _pg_dsn() or _sqlite_path())
+
+    with _lock:  # 两个线程同时首次调用时，只允许一个真的去 build
+        if _singleton is not None and _singleton_key == key:
+            if _checkpointer_connection_alive(_singleton):
+                return _singleton
+            _close(_singleton)      # 连接已死：清掉，下面重建
+        if _singleton is not None:  # 旧配置：先关连接
+            _close(_singleton)
+        _singleton = _build(backend)
+        _singleton_key = key
+        logger.info("checkpointer 初始化完成 backend=%s", backend)
+        return _singleton
+
+
+def reset_checkpointer() -> None:
+    """测试与「运行中改配置」用：关连接 + 清空单例。"""
+    global _singleton, _singleton_key
+    with _lock:
+        if _singleton is not None:
+            _close(_singleton)
+        _singleton = None
+        _singleton_key = None
+
+
+@contextlib.contextmanager
+def checkpointer_context() -> Iterator[Checkpointer]:
+    """一次性 saver：进入时新建，退出时必定关闭。
+
+    适用：CLI 跑一次图就退出、测试要隔离连接。
+    不适用：常驻 Gateway —— 反复建连接会让 WAL 文件持续增长。
+    """
+    saver = _build(_backend())
+    try:
+        yield saver
+    finally:
+        _close(saver)
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/thread_state_reader.py`
+
+```python
+"""只读检查点读线程状态：不编译图。"""
+from __future__ import annotations
+
+from typing import Any
+
+from langgraph.types import Checkpointer
+
+
+def read_thread_state(checkpointer: Checkpointer, thread_id: str) -> dict[str, Any] | None:
+    """返回最新检查点的最小快照；线程不存在返回 None。
+
+    返回结构刻意收窄：只给 checkpoint_id / values / metadata。
+    图状态的 messages 会随检查点保存，其中可含工具消息。用户可见的会话归档从消息表读取。
+    """
+    config = {"configurable": {"thread_id": str(thread_id)}}
+    tup = checkpointer.get_tuple(config)
+    if tup is None:
+        return None
+
+    checkpoint = tup.checkpoint or {}
+    return {
+        "checkpoint_id": checkpoint.get("id"),
+        "values": checkpoint.get("channel_values", {}),
+        "metadata": dict(tup.metadata or {}),
+    }
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/__init__.py`
+
+```python
+"""检查点层：对外只暴露「拿 saver / 重置 / 一次性上下文」三件事。"""
+from .provider import checkpointer_context, get_checkpointer, reset_checkpointer
+
+__all__ = ["checkpointer_context", "get_checkpointer", "reset_checkpointer"]
+```
+
+在上一章配置上加入检查点配置。
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
+
+```diff
+--- a/packages/harness/myagentflow/config/app_config.py
++++ b/packages/harness/myagentflow/config/app_config.py
+@@ -8,6 +8,7 @@
+ from myagentflow.config.mcp_config import McpConfig
+
+
++from myagentflow.config.checkpointer_config import CheckpointerConfig
+ from myagentflow.config.chat_config import ChatConfig
+ from myagentflow.config.storage_config import StorageConfig
+
+@@ -22,6 +23,7 @@
+
+ class AppConfig(BaseModel):
+     app: dict[str, Any] = Field(default_factory=dict)
++    checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
+     storage: StorageConfig = Field(default_factory=StorageConfig)
+     chat: ChatConfig = Field(default_factory=ChatConfig)
+     models: list[ModelEntry] = Field(default_factory=lambda: [ModelEntry()])
+```
+
+让 HTTP 与检查点读取端共用同一个 saver；下方差异只改建图调用。
+
+`my-agent-flow/backend/app/gateway/routers/chat.py`
+
+```diff
+--- a/app/gateway/routers/chat.py
++++ b/app/gateway/routers/chat.py
+@@ -130,7 +130,9 @@
+     register_shell(tools)
+     register_configured_mcp_tools(tools)
+     executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
+-    return build_graph(create_chat_model(), tools=tools, tool_executor=executor)
++    from myagentflow.agents.checkpointer import get_checkpointer
++
++    return build_graph(create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor)
+
+
+ @router.post("/chat")
+```
+
+### 按顺序保存本章文件
+
+把同一对话改用 SQLite，再关闭连接、重建应用，验证第二次请求接到落盘状态。
+
+`my-agent-flow/backend/tests/chapters/test_ch04_02_sqlite_http.py`
+
+```python
+from fastapi.testclient import TestClient
+from app.gateway.main import create_app
+from myagentflow.agents.checkpointer import get_checkpointer, reset_checkpointer
+from myagentflow.agents.checkpointer.thread_state_reader import read_thread_state
+from myagentflow.persistence import db
+
+
+def test_http_sqlite_survives_reopen(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "messages.db"))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "sqlite")
+    monkeypatch.setenv("MYAF_CHECKPOINT_SQLITE_PATH", str(tmp_path / "state.db"))
+    reset_checkpointer()
+    db.reset_db()
+    try:
+        for text in ["第一轮", "第二轮"]:
+            with TestClient(create_app()) as client:
+                reply = client.post("/api/chat", json={"thread_id": "sqlite", "text": text})
+            assert "event: done" in reply.text and f"echo: {text}" in reply.text
+            reset_checkpointer()
+        values = read_thread_state(get_checkpointer(), "sqlite")["values"]
+        assert [m.content for m in values["messages"]] == [
+            "第一轮", "echo: 第一轮", "第二轮", "echo: 第二轮"]
+    finally:
+        reset_checkpointer()
+        db.reset_db()
+```
+
+在 harness 的依赖列表加入 SQLite saver 后，在 backend 执行 `uv sync --group dev`。
+
+`my-agent-flow/backend/packages/harness/pyproject.toml`
+
+```diff
+--- a/packages/harness/pyproject.toml
++++ b/packages/harness/pyproject.toml
+@@ -2,7 +2,7 @@
+ name = "myagentflow-harness"
+ version = "0.1.0"
+ requires-python = ">=3.12"
+-dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6"]
++dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6", "langgraph-checkpoint-sqlite>=3,<4"]
+
+ [build-system]
+ requires = ["setuptools>=68"]
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 覆盖矩阵
 
@@ -228,11 +698,11 @@ def test_unpaired_tool_call_is_kept():
 
 ### 3.2 运行
 
-在 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/test_omit_transcript_minimal.py -q
+uv run pytest tests/test_omit_transcript_minimal.py -q
 ```
 
 历史测试结果（未由本轮复跑）：5 + 1 = 6 passed。
@@ -271,24 +741,24 @@ class StreamingE2EModel(BaseChatModel):
         return f"回答{len(self.calls)}"
 
     def _generate(
-            """非流式路径：LangChain 回退调用它时也要能产出完整回答。"""
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
         run_manager: Any = None,
         **kwargs: Any,
     ) -> ChatResult:
+        """非流式路径：LangChain 回退调用它时也要能产出完整回答。"""
         del stop, run_manager, kwargs
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self._reply(messages)))])
 
     def _stream(
-            """流式路径：逐字符 yield，模拟真实模型的 token 流。"""
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
         run_manager: Any = None,
         **kwargs: Any,
     ):
+        """流式路径：逐字符 yield，模拟真实模型的 token 流。"""
         del stop, run_manager, kwargs
         for ch in self._reply(messages):
             yield ChatGenerationChunk(message=AIMessageChunk(content=ch))
@@ -296,12 +766,12 @@ class StreamingE2EModel(BaseChatModel):
 def _sse_text(response) -> str:
     """把 token 事件里的文本拼回来；SSE 每帧是独立 JSON。"""
     parts = []
+    event = ""
     for line in response.text.splitlines():
-        if not line.startswith("data:"):
-            continue
-        data = json.loads(line[5:].strip())
-        if "text" in data:
-            parts.append(data["text"])
+        if line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:") and event == "token":
+            parts.append(json.loads(line[5:].strip()).get("text", ""))
     return "".join(parts)
 
 def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
@@ -358,7 +828,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
     test_omit_switch_off()             开关关闭时原样写入，不剥对话。
 
 三、运行
-    uv run pytest backend/tests/chapters/test_ch02_01_checkpointer.py -q
+    uv run pytest tests/chapters/test_ch02_01_checkpointer.py -q
 """
 
 from __future__ import annotations
@@ -518,6 +988,12 @@ def test_omit_wrapper_accepted_by_langgraph(monkeypatch):
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/test_omit_transcript_minimal.py tests/chapters/test_ch04_02_sqlite_http.py tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch02_01_checkpointer.py -q
+```
+
 ### 4.1 验收
 
 执行目录：`my-agent-flow` 项目根目录
@@ -528,7 +1004,7 @@ def test_omit_wrapper_accepted_by_langgraph(monkeypatch):
 
 ### 4.2 空目录验收命令
 
-空目录仍沿用01.1初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
+空目录仍沿用03篇阶段基线初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

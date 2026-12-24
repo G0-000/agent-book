@@ -10,22 +10,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    └── app/
-        └── gateway/
-            ├── routers/
-            │   └── compat.py ← 本章新建/修改
-            └── main.py ← 本章新建/修改
-```
+- `app/gateway/routers/` 中的 `compat.py`。
+- `app/gateway/` 中的 `main.py`。
+- `tests/chapters/` 中的 `test_ch09_2_entry.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -41,7 +36,7 @@
 
 ### 2.1 本章实现步骤
 
-在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用 01.1、01.4。运行“4. 测试”的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
+在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用03篇阶段基线。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
 
 my-agent-flow/backend/app/gateway/routers/compat.py
 
@@ -49,7 +44,7 @@ my-agent-flow/backend/app/gateway/routers/compat.py
 # 文件职责：compat.py；本段实现“2.1 本章实现步骤”涉及的输入、输出和边界处理。
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -62,25 +57,40 @@ class CompatIn(BaseModel):
 def _last_user(messages: list[dict]) -> str:
     for message in reversed(messages):
         if message.get("role") == "user":
-            return str(message.get("content", ""))
-    return ""
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+            break
+    raise HTTPException(status_code=422, detail="需要非空的用户文本消息")
 
 @router.post("/v1/chat/completions")
 def completions(body: CompatIn) -> dict:
-    from langchain_core.messages import HumanMessage
+    from langchain_core.messages import AIMessage, HumanMessage
     from myagentflow.agents.lead_agent.graph import build_graph
     from myagentflow.models.factory import create_chat_model
 
+    if body.stream:
+        raise HTTPException(status_code=501, detail="本章兼容路由仅提供非流式 JSON")
+    user_text = _last_user(body.messages)
     graph = build_graph(create_chat_model())
     out = graph.invoke(
-        {"messages": [HumanMessage(content=_last_user(body.messages))]},
+        {"messages": [HumanMessage(content=user_text)]},
         {"configurable": {"thread_id": "compat"}},
     )
-    text = out["messages"][-1].content
+    messages = out.get("messages") or []
+    final = messages[-1] if messages else None
+    if (
+        not isinstance(final, AIMessage)
+        or final.tool_calls
+        or final.invalid_tool_calls
+        or not isinstance(final.content, str)
+        or not final.content.strip()
+    ):
+        raise HTTPException(status_code=502, detail="模型未返回最终文本")
     return {
         "id": "chatcmpl-myaf",
         "object": "chat.completion",
-        "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": final.content},
                      "finish_reason": "stop"}],
         "model": body.model,
     }
@@ -90,7 +100,107 @@ def completions(body: CompatIn) -> dict:
 
 仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/compat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/compat.py)。
 
+### 按顺序保存本章文件
+
+兼容端点使用 /v1 路径，直接挂载到同一个应用工厂。
+
+在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
+
+`my-agent-flow/backend/app/gateway/main.py`
+
+```diff
+--- a/app/gateway/main.py
++++ b/app/gateway/main.py
+@@ -8,2 +8,3 @@
+ from app.gateway.routers.approvals import router as approvals_router
++from app.gateway.routers.compat import router as compat_router
+ from app.gateway.routers.chat import router as chat_router
+@@ -34,2 +35,3 @@
+     app.include_router(approvals_router, prefix="/api")
++    app.include_router(compat_router)
+     app.include_router(chat_router, prefix="/api")
+```
+
+### 按顺序保存本章文件
+
+把下面的断言保存在测试目录，后续章节运行累计测试时也会复验本章入口。§3 保留可直接执行的交互示范。
+
+`my-agent-flow/backend/tests/chapters/test_ch09_2_entry.py`
+
+```python
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+
+def test_chapter_entry_point():
+    from unittest.mock import patch
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.gateway.routers.compat import router
+    from myagentflow.models.providers.stub import StubChatModel
+
+    app = FastAPI()
+    app.include_router(router)
+    with patch("myagentflow.models.factory.create_chat_model", return_value=StubChatModel()):
+        response = TestClient(app).post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "你好"}],
+        })
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "echo: 你好"
+
+
+def test_gateway_rejects_unsupported_completion_requests():
+    from fastapi.testclient import TestClient
+    from app.gateway.main import create_app
+
+    client = TestClient(create_app())
+    path = "/v1/chat/completions"
+    assert client.post(path, json={"messages": []}).status_code == 422
+    assert client.post(path, json={"messages": [{"role": "user", "content": "你好"}],
+                                   "stream": True}).status_code == 501
+
+
+def test_gateway_keeps_memory_worker_lifespan():
+    from fastapi.testclient import TestClient
+    from app.gateway.main import create_app
+    from myagentflow.memory import worker
+
+    worker.stop_worker()
+    with TestClient(create_app()) as client:
+        assert client.get("/health").json() == {"ok": True}
+        assert worker._worker is not None
+        thread = worker._worker._thread
+        assert thread is not None and thread.is_alive()
+    assert not thread.is_alive()
+    assert worker._worker is None
+
+
+@pytest.mark.parametrize("reply", [
+    AIMessage(content="  "),
+    AIMessage(content="正在查资料", tool_calls=[{"name": "lookup", "args": {}, "id": "c1"}]),
+    AIMessage(content="正在查资料", invalid_tool_calls=[{"name": "lookup", "args": "{", "id": "c2"}]),
+])
+def test_gateway_rejects_unfinished_model_reply(monkeypatch, reply):
+    from app.gateway.main import create_app
+    from myagentflow.models import factory
+
+    class OfflineModel:
+        def invoke(self, messages):
+            return reply
+
+    monkeypatch.setattr(factory, "create_chat_model", OfflineModel)
+    response = TestClient(create_app()).post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "你好"}],
+    })
+    assert response.status_code == 502
+    assert "choices" not in response.json()
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -119,10 +229,16 @@ PYTHON
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch09_2_entry.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ## 5. 完整化与边界
 
-仿写仓已有最小非流式兼容路由，主 Gateway create_app 尚未挂载。上面的离线练习独立挂载路由并验证 JSON。主 Gateway 的装配、兼容流式和语音调用各有独立的验收入口。
+本章将非流式兼容路由挂到主应用。请求缺少有效用户文本返回 422，要求流式响应返回 501。模型只返回空白、非文本内容或待处理的工具调用时，接口返回 502。只有最终助手文本能产生带 `finish_reason: stop` 的成功响应。ASR、TTS 和线上代理仍需各自的验收。
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

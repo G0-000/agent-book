@@ -215,7 +215,7 @@ make test                                  # 全量
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make test        # 期望 17 passed（01.1 的 11 + 本章 6）
 make lint        # All checks passed!
 ```
@@ -242,7 +242,7 @@ make lint        # All checks passed!
 再手动走一遍回读：
 
 ```bash
-export AGENTFLOWBOT_DB_PATH=/tmp/t.db                    # 别污染真实库
+export AGENTFLOWBOT_DB_PATH="$(mktemp -d)/demo.sqlite"                    # 别污染真实库
 .venv/bin/python3.12 -m agentflowbot ask "你好" --thread t1
 .venv/bin/python3.12 -m agentflowbot ask "再说一句" --thread t1
 .venv/bin/python3.12 -m agentflowbot history t1          # seq=1..4

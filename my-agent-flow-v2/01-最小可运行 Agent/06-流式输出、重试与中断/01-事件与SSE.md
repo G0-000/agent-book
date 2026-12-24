@@ -146,7 +146,7 @@ data: {"text": "你"}
 ## 5. 自己动手验证
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 .venv/bin/python3.12 -c "
 from agentflowbot.runtime.events import StreamEvent
 print(repr(StreamEvent.delta('你好').to_sse()))

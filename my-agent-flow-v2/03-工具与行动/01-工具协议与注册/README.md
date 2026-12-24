@@ -8,30 +8,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一工程与依赖环境；本章从零创建ToolSpec和ToolRegistry，不依赖后续执行器。
+**前置/工程切换**：01–02 在 `AgentFlowBot/backend`（包 `agentflowbot`）完成后，03–10 改用独立 `my-agent-flow/backend`（包 `myagentflow`）。在空目录按[03篇阶段基线](/my-agent-flow-v2/03-工具与行动/03-stage-baseline)创建全部共享文件，再执行 `uv sync --group dev`、复制 `config.example.yaml` 为 `config.yaml` 并运行基线自检。不从 AgentFlowBot 或现成 my-agent-flow checkout 复制实现/配置/测试。命令均从 `my-agent-flow/backend` 执行。本章随后新建 `ToolSpec` 与 `ToolRegistry`。
 
 **本章结束后你能**：注册 `echo`，把 registry 传给01.5的工具图；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── tools/
-    │               ├── builtins/
-    │               │   ├── __init__.py ← 本章新建/修改
-    │               │   └── echo.py ← 本章新建/修改
-    │               ├── __init__.py ← 本章新建/修改
-    │               └── registry.py ← 本章新建/修改
-    └── tests/
-        └── tools/
-            ├── __init__.py ← 本章新建/修改
-            └── test_ch03_01_registry_body.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/tools/` 中的 `registry.py`、`__init__.py`。
+- `packages/harness/myagentflow/tools/builtins/` 中的 `echo.py`、`__init__.py`。
+- `tests/tools/` 中的 `test_ch03_01_registry_body.py`、`test_ch03_01_graph_boundaries.py`、`__init__.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成本篇独立阶段基线。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -159,12 +146,12 @@ def register_echo(registry: ToolRegistry) -> None:
     ))
 ```
 
-把下方代码放入本章测试文件。除schema和调用边界外，再用01.5的 `build_graph` 验证模型工具请求确实经过registry并回到模型：
+把下方代码放入本章测试文件。除schema和调用边界外，再用03篇阶段基线的 `build_graph` 验证模型工具请求确实经过registry并回到模型：
 
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
 # 文件：backend/tests/tools/test_ch03_01_registry_body.py
-# 验证点：schema 形状与必填项；重名/未注册两条失败路径；echo 能真正走通 01.5 的工具循环图。
+# 验证点：schema 形状与必填项；重名/未注册两条失败路径；echo 能真正走通 03 篇阶段基线的工具循环图。
 import pytest
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.builtins.echo import register_echo
@@ -192,7 +179,7 @@ def test_unknown_and_duplicate_tools_fail():
         register_echo(registry)             # 同名注册第二次 → ValueError
 
 def test_echo_runs_through_the_01_5_graph():
-    # 跨章串联：本章的注册表直接作为 01.5 build_graph 的 tools 参数
+    # 跨章串联：本章的注册表直接作为 03 篇阶段基线 build_graph 的 tools 参数
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from myagentflow.agents.lead_agent.graph import build_graph
 
@@ -226,7 +213,7 @@ def test_echo_runs_through_the_01_5_graph():
 |---|---|---|---|
 | 1 | `tools/registry.py` | 声明 + 注册 + 调用 | `ToolSpec`、`ToolRegistry` |
 | 2 | `tools/builtins/echo.py` | 最小工具样例 | `echo`、`register_echo` |
-| 3 | `agents/lead_agent/graph.py` | 复用01.5工具请求与ToolMessage回灌 | `build_graph(model, tools=registry)` |
+| 3 | `agents/lead_agent/graph.py` | 复用03篇阶段基线的工具请求与ToolMessage回灌 | `build_graph(model, tools=registry)` |
 | 4 | `backend/tests/tools/test_ch03_01_registry_body.py` | registry单测与图集成 | 正文提供的3个用例 |
 
 ### 2.5 echo 为什么值得留着
@@ -237,7 +224,92 @@ def test_echo_runs_through_the_01_5_graph():
 
 现在 `/api/chat` 每个请求新建 `ToolRegistry`：工具集合可以按请求裁剪（比如只给只读工具），代价是注册开销重复。全局表单例省开销，但做不到「按用户/场景限权」。
 
+### 按顺序保存本章文件
+
+额外回归覆盖带工具的中间文本、无 token 事件的模型和跨用户轮次的工具预算。原注册表的 3 项门槛单独保留。
+
+`my-agent-flow/backend/tests/tools/test_ch03_01_graph_boundaries.py`
+
+```python
+import asyncio
+from langchain_core.messages import AIMessage, HumanMessage
+
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.runtime.streaming import stream_graph
+from myagentflow.tools.builtins.echo import register_echo
+from myagentflow.tools.registry import ToolRegistry
+
+
+class Model:
+    def __init__(self, *replies):
+        self.remaining = iter(replies)
+
+    def bind_tools(self, schemas):
+        return self
+
+    def invoke(self, messages):
+        return next(self.remaining)
+
+
+def tool(request):
+    return AIMessage(content="正在查询", tool_calls=[
+        {"id": request, "name": "echo", "args": {"text": "hello"}}])
+
+
+def build(*replies, **kwargs):
+    tools = ToolRegistry()
+    register_echo(tools)
+    return build_graph(Model(*replies), tools=tools, **kwargs)
+
+
+def events(graph):
+    async def collect():
+        return "".join([part async for part in stream_graph(
+            graph, {"messages": [HumanMessage(content="hi")]}, {})])
+    return asyncio.run(collect())
+
+
+def test_only_final_ai_is_reported_as_done():
+    assert "event: error" in events(build(tool("one"), AIMessage(content="")))
+    assert "event: done" not in events(build(tool("one"), max_tool_rounds=0))
+    assert '"text":"最终回答"' in events(build(tool("one"), AIMessage(content="最终回答")))
+
+
+def test_budget_resets_on_new_user_turn():
+    from langgraph.checkpoint.memory import InMemorySaver
+    graph = build(tool("one"), AIMessage(content="一"), tool("two"), AIMessage(content="二"),
+                  checkpointer=InMemorySaver(), max_tool_rounds=1)
+    config = {"configurable": {"thread_id": "thread"}}
+    for answer in ["一", "二"]:
+        state = graph.invoke({"messages": [HumanMessage(content="hi")]}, config)
+        assert state["messages"][-1].content == answer
+```
+
+### 按顺序保存本章文件
+
+目录首次出现时保存下列包入口，测试目录与实现目录分别初始化。
+
+`my-agent-flow/backend/packages/harness/myagentflow/tools/__init__.py`
+
+```python
+"""本章包入口。"""
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/__init__.py`
+
+```python
+"""本章包入口。"""
+```
+
+`my-agent-flow/backend/tests/tools/__init__.py`
+
+```python
+"""本章包入口。"""
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 覆盖矩阵
 
@@ -249,16 +321,22 @@ def test_echo_runs_through_the_01_5_graph():
 
 ### 3.2 运行
 
-从 `my-agent-flow` 运行正文测试：
+从 `my-agent-flow/backend` 运行正文测试：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_01_registry_body.py -q
+uv run pytest tests/tools/test_ch03_01_registry_body.py -q
 ```
 
 正文复现：`3 passed`。
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01_graph_boundaries.py -q
+```
 
 ### 4.1 验收
 
@@ -266,7 +344,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/tools/test_ch03_
 
 ### 4.2 空目录验收命令
 
-空目录复现仍从01.1创建的统一练习根目录执行上述命令；不要改用仓库内 `tests/chapters` 的旧用例代替正文测试。
+空目录复现仍从03篇阶段基线创建的统一练习根目录执行上述命令；不要改用仓库内 `tests/chapters` 的旧用例代替正文测试。
 
 ## 5. 完整化与边界
 

@@ -197,7 +197,7 @@ EvoFlow 同款分法：`agent_name` 在 `config/agents_config.py`，TIER 预算�
 ### 3.2 怎么跑
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make test        # 全量：25 passed
 make lint        # All checks passed!
 .venv/bin/python3.12 -m pytest tests/agents -q    # 只看本章：8 passed
@@ -208,7 +208,7 @@ make lint        # All checks passed!
 ### 4.1 三条命令
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make test
 make lint
 .venv/bin/python3.12 -c "

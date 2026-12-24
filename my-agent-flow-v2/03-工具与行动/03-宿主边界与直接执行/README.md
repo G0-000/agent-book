@@ -12,27 +12,13 @@
 
 **本章结束后你能**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── tools/
-    │               ├── builtins/
-    │               │   ├── shell.py ← 本章新建/修改
-    │               │   └── workspace_files.py ← 本章新建/修改
-    │               └── host_direct/
-    │                   ├── bridge_auth.py ← 本章新建/修改
-    │                   └── workspace_path_guard.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch03_01_guard.py ← 本章正文测试
-            └── test_ch03_03_host_tools.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/tools/host_direct/` 中的 `workspace_path_guard.py`、`bridge_auth.py`。
+- `packages/harness/myagentflow/tools/builtins/` 中的 `shell.py`、`workspace_files.py`。
+- `tests/chapters/` 中的 `test_ch03_01_guard.py`、`test_ch03_03_host_tools.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -338,11 +324,11 @@ def register_workspace_files(registry: ToolRegistry) -> None:
 
 ### 2.3 本章实现步骤
 
-从 `my-agent-flow` 项目根目录运行内嵌测试：
+在 `my-agent-flow/backend` 运行内嵌测试：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 路径守卫 4 项、同步命令与文件操作 3 项，共 7 项；后台任务测试在下一章实现并运行。
@@ -375,6 +361,8 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 ## 3. 内嵌测试
 
+本节测试命令均在 `my-agent-flow/backend` 执行。
+
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
@@ -389,11 +377,11 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
 
 ### 3.2 运行
 
-从 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_01_guard.py backend/tests/chapters/test_ch03_03_host_tools.py -q
+uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
 ```
 
 本轮同一新练习工程复现：7 passed。
@@ -512,6 +500,12 @@ def test_file_tools_confine_to_workspace(tmp_path):
 ```
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_host_tools.py -q
+```
 
 从统一练习根目录运行 §3.2 命令。本批独立目录结果为 7 passed；覆盖路径约束、同步命令、文件工具和桥接令牌。
 

@@ -10,25 +10,15 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── app/
-    │   └── gateway/
-    │       └── routers/
-    │           └── chat.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch01_02_r0_e2e.py ← 本章正文测试
-            └── test_ch13_01_e2e.py ← 本章正文测试
-```
+- `tests/chapters/` 中的 `test_ch10_01_handoff.py`、`test_ch01_02_r0_e2e.py`、`test_ch13_01_e2e.py`。
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -45,7 +35,9 @@
 
 在 `my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py` 先定义固定回复的 `ScriptedModel`，再按顺序测试计划解析、图回复、消息与记忆落库、SSE 输出。运行 `uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q`，检查同一回复能从消息表、任务记忆和 SSE 读回。
 
-my-agent-flow/backend/tests/chapters/test_ch13_01_e2e.py
+链路回归单独保存，§3 的原组件测试继续保留。
+
+my-agent-flow/backend/tests/chapters/test_ch10_01_handoff.py
 
 ```python
 class ScriptedModel:
@@ -105,6 +97,8 @@ def test_full_chain(monkeypatch, tmp_path):
 仿写代码对照见 [`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
@@ -172,12 +166,12 @@ class StreamingE2EModel(BaseChatModel):
 def _sse_text(response) -> str:
     """把 token 事件里的文本拼回来；SSE 每帧是独立 JSON。"""
     parts = []
+    event = ""
     for line in response.text.splitlines():
-        if not line.startswith("data:"):
-            continue
-        data = json.loads(line[5:].strip())
-        if "text" in data:
-            parts.append(data["text"])
+        if line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:") and event == "token":
+            parts.append(json.loads(line[5:].strip()).get("text", ""))
     return "".join(parts)
 
 def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
@@ -288,14 +282,19 @@ def test_full_chain(monkeypatch, tmp_path):
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch10_01_handoff.py tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
+```
+
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch01_02_r0_e2e.py backend/tests/chapters/test_ch13_01_e2e.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

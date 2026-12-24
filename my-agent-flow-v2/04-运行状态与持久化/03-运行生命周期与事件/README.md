@@ -8,25 +8,17 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.6事件流与04.2 checkpoint；本章为thread/run建立生命周期状态和取消边界。
+**前置**：沿用03篇阶段基线的事件流与04.2 checkpoint；本章为thread/run建立生命周期状态和取消边界。
 
 **本章结束后你能**：同 thread 第二次 start 抛错，finish 后可再开；cancel 后 finish 仍是 cancelled；取消别的 thread 的 run 不受影响。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── session_execution/
-    │               └── lifecycle.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch02_02_lifecycle.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/session_execution/` 中的 `lifecycle.py`。
+- `app/gateway/routers/` 中的 `chat.py`。
+- `tests/chapters/` 中的 `test_ch02_02_lifecycle.py`。
 
-> **复现状态**：RunRegistry 正文模块与4项状态测试已在同一练习工程复现；HTTP 路由及数据库持久化尚未接入。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -78,13 +70,7 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
 ```python
-# 一个线程同时只允许一个 run：否则两个请求会抢同一份检查点，历史互相覆盖。
-# 这条检查必须在加锁区间内做，否则两个请求可能同时通过检查。
-active = self.active_for_thread(thread_id)
-if active is not None:
-    raise RuntimeError(f"线程 {thread_id} 已有活跃 run：{active.run_id}")
-```
-
+"""单活 run 注册、按 run 取消与幂等终态收尾。"""
 import threading
 import time
 import uuid
@@ -139,7 +125,7 @@ class RunRegistry:
             return True
 
     def finish(self, run_id: str, status: str = "finished") -> None:
-            """把 run 置为终态。只接受 ALLOWED_END 里的值；取消过的 run 不许报 finished。"""
+        """白名单外拒绝；已取消记录保持 cancelled，其他终态只写一次。"""
         if status not in ALLOWED_END:
             raise ValueError(f"非法终态：{status}")
         with self._lock:
@@ -147,25 +133,12 @@ class RunRegistry:
             if rec is None or rec.status != "running":
                 return
             if rec.cancelled.is_set() and status == "finished":
-            # 取消优先：用户点了停止，之后无论代码怎么收尾，都不能显示成「成功」
-                status = "cancelled"   # 取消过的 run 不许报成功
+                status = "cancelled"
             rec.status = status
-            # 先改状态再记时间：中间没有 await，不需要担心被观测到半完成状态
             rec.ended_at = time.time()
 ```
 
-单活由 `start()` 在锁内检查并登记；取消只处理仍在运行的记录，终态不会被第二次写入。`is_cancelled()` 可直接交给01.6 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
-
-my-agent-flow/backend/packages/harness/myagentflow/session_execution/lifecycle.py
-```python
-# 两条不变式：① 终态只能来自白名单 ② 取消标记永远压过 finished
-if status not in ALLOWED_END:
-    raise ValueError(f"非法终态：{status}")
-...
-# 这里是同一段逻辑的骨架版：省略了加锁与空值判断，便于先看清判定顺序
-if rec.cancelled.is_set() and status == "finished":
-    status = "cancelled"
-```
+单活由 `start()` 在锁内检查并登记；取消只处理仍在运行的记录，终态不会被第二次写入。`is_cancelled()` 可直接交给03篇阶段基线 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
 
 取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 `cancelled`。本节注册表提供的是进程内状态；HTTP 路由与数据库持久化还需在聊天 Gateway 中接入，本页测试只验证生命周期模块本身。
 
@@ -191,7 +164,97 @@ if rec.cancelled.is_set() and status == "finished":
 
 进程内表简单，但重启丢；数据库表能查历史，但要处理「孤儿 running」。当前选进程内，孤儿检测列进完整化。
 
+保留 04.2 的读取逻辑，给聊天入口注册 run，将工具结果和取消接到 03.4 的后台任务表。
+
+`my-agent-flow/backend/app/gateway/routers/chat.py`
+
+```diff
+--- a/app/gateway/routers/chat.py
++++ b/app/gateway/routers/chat.py
+@@ -3,7 +3,10 @@
+
+ import logging
+
+-from fastapi import APIRouter
++from fastapi import APIRouter, HTTPException
++from myagentflow.session_execution.lifecycle import RunRegistry
++from myagentflow.runtime.background_run_links import BackgroundRunLinks
++from myagentflow.tools.builtins.shell import stop_background_command
+ from fastapi.responses import StreamingResponse
+ from pydantic import BaseModel
+ from myagentflow.agents.lead_agent.graph import build_graph
+@@ -11,6 +14,8 @@
+ from myagentflow.runtime.streaming import stream_graph
+
+ router = APIRouter()
++_RUNS = RunRegistry()
++_LINKS = BackgroundRunLinks()
+ logger = logging.getLogger(__name__)
+
+
+@@ -132,7 +137,7 @@
+     executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
+     from myagentflow.agents.checkpointer import get_checkpointer
+
+-    return build_graph(create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor)
++    return build_graph(create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor, on_tool_result=_LINKS.remember_tool_result)
+
+
+ @router.post("/chat")
+@@ -141,12 +146,44 @@
+     config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
+     history = _history_from_table(body.thread_id)
+     state = _initial_state(graph, config, body.thread_id, body.text, history)
++    try:
++        run = _RUNS.start(body.thread_id)
++    except RuntimeError as exc:
++        raise HTTPException(status_code=409, detail=str(exc)) from exc
++    config["configurable"]["run_id"] = run.run_id
+     _safe_append(body.thread_id, "user", body.text)
+
+     def on_final(text: str) -> None:
+         _safe_append(body.thread_id, "assistant", text)
++        _RUNS.finish(run.run_id, "finished")
+
+-    return StreamingResponse(
+-        stream_graph(graph, state, config, on_final=on_final),
+-        media_type="text/event-stream",
+-    )
++    def on_cancel() -> None:
++        _LINKS.cancel_run(run.run_id, stop_background_command)
++        _RUNS.finish(run.run_id, "cancelled")
++
++    async def generate():
++        try:
++            async for part in stream_graph(
++                graph, state, config, on_final=on_final,
++                on_error=lambda _: _RUNS.finish(run.run_id, "error"),
++                should_cancel=lambda: _RUNS.is_cancelled(run.run_id), on_cancel=on_cancel,
++            ):
++                yield part
++        finally:
++            if run.status == "running":
++                on_cancel()
++
++    return StreamingResponse(generate(), media_type="text/event-stream")
++
++
++class CancelIn(BaseModel):
++    thread_id: str
++
++
++@router.post("/chat/cancel")
++def cancel_chat(body: CancelIn):
++    run = _RUNS.active_for_thread(body.thread_id)
++    if run is None or not _RUNS.cancel(run.run_id):
++        raise HTTPException(status_code=404, detail="没有可取消的运行")
++    _LINKS.cancel_run(run.run_id, stop_background_command)
++    return {"ok": True, "run_id": run.run_id}
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 覆盖矩阵
 
@@ -204,11 +267,11 @@ if rec.cancelled.is_set() and status == "finished":
 
 ### 3.2 运行
 
-在 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
+uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
 历史测试结果（未由本轮复跑）：`4 passed`。
@@ -228,7 +291,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
     test_cancel_unknown_and_done()    取消不存在/已收尾的 run 返回 False，不抛异常。
 
 三、运行
-    uv run pytest backend/tests/chapters/test_ch02_02_lifecycle.py -q
+    uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 """
 
 from __future__ import annotations
@@ -282,13 +345,19 @@ def test_cancel_unknown_and_done():
 
 ## 4. 验收
 
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
+```
+
 ### 4.1 验收
 
 按§3.2命令运行；预期 `4 passed`。失败时检查终态白名单、取消幂等和 thread_id。
 
 ### 4.2 空目录验收命令
 
-空目录仍沿用01.1初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
+空目录仍沿用03篇阶段基线初始化的工程；按§3.2命令运行，不在 backend 子目录重复拼接 backend 路径。
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 

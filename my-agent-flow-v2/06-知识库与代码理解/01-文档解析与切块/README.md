@@ -6,26 +6,16 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.1建立的同一练习工程与环境；本章需要的新模块按本页§2顺序创建。尚未学习的后续章节不作为前置。
+**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── knowledge/
-    │           │   ├── __init__.py ← 本章新建/修改
-    │           │   └── chunker.py ← 本章新建/修改
-    │           └── __init__.py ← 本章新建/修改
-    └── tests/
-        └── knowledge/
-            ├── __init__.py ← 本章新建/修改
-            └── test_ch06_01_chunker_minimal.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/knowledge/` 中的 `chunker.py`、`__init__.py`。
+- `tests/knowledge/` 中的 `test_ch06_01_chunker_minimal.py`、`__init__.py`。
+
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -57,8 +47,6 @@ flowchart TD
 # 运行本节给出的正文测试，确认当前步骤的行为。
 mkdir -p backend/packages/harness/myagentflow/knowledge backend/tests/knowledge
 touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/knowledge/__init__.py backend/tests/knowledge/__init__.py
-uv init --bare
-uv add pytest
 ```
 
 在模块中按顺序写入 token 估算、段落解析、块结构、长段落切分和主入口。每个返回块的字符区间都对应原文坐标。
@@ -194,7 +182,7 @@ def test_overlap_preserves_budget_and_source_offsets():
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
+uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
 预期 `5 passed`。测试覆盖 `_count_tokens` 定义与计数、原文偏移、段落分隔符预算、重叠后的预算和硬切。
@@ -205,13 +193,37 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_c
 
 本章没有测试真实文件格式解析、索引构建或向量写入；这些步骤不属于本练习的输入闭环。
 
+### 按顺序保存本章文件
+
+目录首次出现时保存下列包入口，测试目录与实现目录分别初始化。
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/__init__.py`
+
+```python
+"""本章包入口。"""
+```
+
+`my-agent-flow/backend/tests/knowledge/__init__.py`
+
+```python
+"""本章包入口。"""
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
-`backend/tests/knowledge/test_ch06_01_chunker_minimal.py` 不在 my-agent-flow 仓库中（审计登记的是练习目录里的最小测试，正文 §3 已给出测试代码）。
+正文 §3 已提供独立最小测试的完整源码；它属于本练习工程，不要求从现成仓库复制。
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py -q
+```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
@@ -219,8 +231,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_c
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/knowledge/test_ch06_01_chunker_minimal.py -q
+uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

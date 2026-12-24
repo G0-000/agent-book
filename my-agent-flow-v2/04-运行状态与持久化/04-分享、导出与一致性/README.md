@@ -12,22 +12,15 @@
 
 **本章结束后你能**：创建 token 能解析到 `t1`；乱码 token 为 `missing`；revoke 后变 `revoked`；ttl 到期变 `expired`。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           └── collab/
-    │               └── shares.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            ├── test_ch02_04_shares.py ← 本章正文测试
-            └── test_ch04_04_shares_api.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/collab/` 中的 `shares.py`、`export.py`。
+- `app/gateway/routers/` 中的 `shares.py`。
+- `app/gateway/` 中的 `main.py`。
+- `packages/harness/myagentflow/config/` 中的 `paths.py`。
+- `tests/chapters/` 中的 `test_ch02_04_shares.py`、`test_ch04_04_shares_api.py`。
 
-> **复现状态**：ShareStore 的3项正文存储测试已在同一练习工程复现；HTTP快照、导出脱敏及应用挂载尚未闭环。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -74,120 +67,9 @@ flowchart TD
     L -- 否 --> N[ok + thread_id]
 ```
 
-### 2.1 创建、解析与撤销
+### 2.1 先确定分享内容
 
-将前面的零散SQL片段合并为 `collab/shares.py` 的完整存储模块。明文 token 只在创建时返回，表内仅保留 SHA-256；`resolve` 按 missing、revoked、expired、ok 的顺序给出状态。
-
-my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
-```python
-# 只把 token 的哈希存库、明文只返回一次：库泄露也拿不到可用链接。
-# 24 字节 urlsafe ≈ 32 个字符，足够抗暴力枚举。
-token = secrets.token_urlsafe(24)
-self._conn.execute(
-# expires_at 在建库时就写死：过期判断只比时间戳，不依赖任何定时任务
-    "INSERT INTO shares (token_hash, thread_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-    (_hash(token), thread_id, time.time(), time.time() + ttl_seconds),
-)
-```
-
-import hashlib
-import secrets
-import sqlite3
-import time
-from dataclasses import dataclass
-from pathlib import Path
-
-
-@dataclass(frozen=True)
-class ShareResult:
-    status: str
-    thread_id: str | None = None
-
-
-def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-class ShareStore:
-    def __init__(self, path: str | Path) -> None:
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
-        self._conn.execute("""
-            CREATE TABLE IF NOT EXISTS shares (
-                token_hash TEXT PRIMARY KEY,
-                thread_id TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                expires_at REAL,
-                revoked_at REAL
-            )
-        """)
-        self._conn.commit()
-
-    def create(self, thread_id: str, ttl_seconds: int = 3600) -> str:
-        if ttl_seconds <= 0:
-            raise ValueError("ttl_seconds 必须大于0")
-        token = secrets.token_urlsafe(24)
-        now = time.time()
-        self._conn.execute(
-            "INSERT INTO shares(token_hash, thread_id, created_at, expires_at, revoked_at) "
-            "VALUES (?, ?, ?, ?, NULL)",
-            (_hash(token), thread_id, now, now + ttl_seconds),
-        )
-        self._conn.commit()
-        return token
-
-    def resolve(self, token: str, now: float | None = None) -> ShareResult:
-            """把 token 解析成分享状态：missing / revoked / expired / ok。
-            now 参数只为测试注入「未来时间」，生产调用不传。
-            """
-        row = self._conn.execute(
-            "SELECT thread_id, expires_at, revoked_at FROM shares WHERE token_hash = ?",
-            (_hash(token),),
-        ).fetchone()
-        if row is None:
-        # 查不到一律 missing：不区分「从没存在」和「拼错」，避免给枚举者反馈
-            return ShareResult("missing")
-        thread_id, expires_at, revoked_at = row
-        if revoked_at is not None:
-            return ShareResult("revoked")
-        if expires_at is not None and (time.time() if now is None else now) > expires_at:
-            return ShareResult("expired")
-        return ShareResult("ok", thread_id)
-
-    def revoke(self, token: str) -> bool:
-        cur = self._conn.execute(
-            "UPDATE shares SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
-            (time.time(), _hash(token)),
-        )
-        self._conn.commit()
-        return cur.rowcount == 1
-
-    def revoke_thread(self, thread_id: str) -> int:
-        cur = self._conn.execute(
-            "UPDATE shares SET revoked_at = ? WHERE thread_id = ? AND revoked_at IS NULL",
-            (time.time(), thread_id),
-        )
-        self._conn.commit()
-        return cur.rowcount
-```
-
-撤销只更新状态，不删除记录；审计仍能区分「token错误」与「已撤销」。`revoke_thread` 用于按会话批量作废。
-
-### 2.2 实现步骤
-
-先保存本节完整 `ShareStore`，再运行§3.2的存储用例。快照、HTTP路由与导出脱敏仍需接入消息仓储和 `create_app()`；未完成这些步骤前，本章的最小状态测试不代表分享API已闭环。
-
-### 2.3 解析顺序
-
-my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py
-```python
-# 四种状态的判定顺序：存在性 → 撤销 → 过期 → 正常，前一步不成立才看下一步
-if row is None: return ShareResult("missing")
-if revoked_at is not None: return ShareResult("revoked")
-if expires_at is not None and (now or time.time()) > expires_at: return ShareResult("expired")
-return ShareResult("ok", thread_id)
-```
-
-先 revoked 后 expired：已撤销的链接不该因为「还没过期」而看起来可用。
+创建时复制当前消息并保存 token 摘要；之后追加的消息只出现在原会话。读取时先检查撤销与过期，再返回该 token 的快照。导出同时提供 Markdown 与 JSON，两种格式都经过脱敏。撤销保留记录，方便区分无效链接与已撤销链接。
 
 ### 2.4 失败点
 
@@ -211,7 +93,412 @@ return ShareResult("ok", thread_id)
 
 新建 HTTP 分享采用冻结快照；没有快照的旧记录读取实时消息。
 
+### 按顺序保存本章文件
+
+依次保存存储、序列化、HTTP 路由和应用工厂。导出从消息表读取，分享从创建时的快照读取；两个入口分别有 HTTP 断言。
+
+`my-agent-flow/backend/packages/harness/myagentflow/collab/shares.py`
+
+```python
+"""分享链接：创建、解析、撤销。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+# 分享表只存 token 的哈希，不存明文：库泄露也拿不到可用链接（明文下发仅一次）。
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS shares (
+    token_hash TEXT PRIMARY KEY,
+    thread_id  TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL,
+    revoked_at REAL,
+    snapshot_json TEXT
+);
+"""
+
+
+@dataclass(frozen=True)
+class ShareResult:
+    """分享 token 的解析结果：状态与对应线程。"""
+    status: str          # ok | expired | revoked | missing
+    thread_id: str | None = None
+
+
+def _hash(token: str) -> str:
+    """对分享 token 做 SHA-256；库里只存哈希，不存明文。"""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class ShareStore:
+    """分享记录的 SQLite 存储：创建、解析、吊销。"""
+    def __init__(self, db_path: str | Path):
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.executescript(_SCHEMA)
+        # 兼容旧库：新增列不能靠 CREATE TABLE IF NOT EXISTS 补上。
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(shares)")}
+        if "snapshot_json" not in columns:
+            self._conn.execute("ALTER TABLE shares ADD COLUMN snapshot_json TEXT")
+            self._conn.commit()
+
+    def create(
+        self,
+        thread_id: str,
+        ttl_seconds: int = 7 * 86400,
+        *,
+        snapshot: list[dict[str, Any]] | None = None,
+    ) -> str:
+        token = secrets.token_urlsafe(24)
+        payload = json.dumps(snapshot, ensure_ascii=False) if snapshot is not None else None
+        self._conn.execute(
+            "INSERT INTO shares (token_hash, thread_id, created_at, expires_at, snapshot_json)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (_hash(token), thread_id, time.time(), time.time() + ttl_seconds, payload),
+        )
+        self._conn.commit()
+        return token          # 明文只在这里出现一次
+
+    def snapshot(self, token: str) -> list[dict[str, Any]] | None:
+        """创建分享时冻结的消息；没有快照返回 None，由调用方决定是否读实时表。"""
+        row = self._conn.execute(
+            "SELECT snapshot_json FROM shares WHERE token_hash = ?",
+            (_hash(token),),
+        ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        try:
+            data = json.loads(row[0])
+        except json.JSONDecodeError:
+            return None
+        return data if isinstance(data, list) else None
+
+    def resolve(self, token: str, now: float | None = None) -> ShareResult:
+        row = self._conn.execute(
+            "SELECT thread_id, expires_at, revoked_at FROM shares WHERE token_hash = ?",
+            (_hash(token),),
+        ).fetchone()
+        if row is None:
+            return ShareResult("missing")
+        thread_id, expires_at, revoked_at = row
+        if revoked_at is not None:
+            return ShareResult("revoked")
+        if expires_at is not None and (now or time.time()) > expires_at:
+            return ShareResult("expired")
+        return ShareResult("ok", thread_id)
+
+    def revoke(self, token: str) -> int:
+        """吊销单个 token；返回受影响行数，0 表示 token 不存在或早已吊销。"""
+        cur = self._conn.execute(
+            "UPDATE shares SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+            (time.time(), _hash(token)),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
+    def revoke_thread(self, thread_id: str) -> int:
+        """按会话批量吊销：分享泄露时不必逐个找 token。"""
+        cur = self._conn.execute(
+            "UPDATE shares SET revoked_at = ? WHERE thread_id = ? AND revoked_at IS NULL",
+            (time.time(), thread_id),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/collab/export.py`
+
+```python
+"""分享视图的导出与脱敏：分享是给外部看的，不能把密钥和本机路径带出去。"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+# 只处理高置信度模式：宁可漏掉一个奇怪格式，也不要把正常正文改成乱码。
+_SECRET_PATTERNS = (
+    (re.compile(r"sk-[A-Za-z0-9_\-]{8,}"), "sk-***"),
+    (
+        re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|token|password|secret|authorization)\b(\s*[=:]\s*)\S+"),
+        r"\1\2***",
+    ),
+)
+_HOME_PATTERNS = (
+    re.compile(r"/Users/[^/\s\"']+"),
+    re.compile(r"/home/[^/\s\"']+"),
+)
+
+
+def redact_text(text: str) -> str:
+    """密钥与本机用户目录打码；返回新字符串，不修改入参。"""
+    out = str(text or "")
+    for pattern, replacement in _SECRET_PATTERNS:
+        out = pattern.sub(replacement, out)
+    for pattern in _HOME_PATTERNS:
+        out = pattern.sub("~", out)
+    return out
+
+
+def redact_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """逐条脱敏，保留 seq/role 等结构字段。"""
+    cleaned: list[dict[str, Any]] = []
+    for row in messages:
+        item = dict(row)
+        item["content"] = redact_text(str(item.get("content") or ""))
+        cleaned.append(item)
+    return cleaned
+
+
+def render_markdown(thread_id: str, messages: list[dict[str, Any]]) -> str:
+    """Markdown 导出：角色加粗，正文逐段；适合直接发给别人看。"""
+    lines = [f"# 会话 {thread_id}", ""]
+    for row in redact_messages(messages):
+        role = str(row.get("role") or "unknown")
+        lines.append(f"**{role}**")
+        lines.append("")
+        lines.append(str(row.get("content") or ""))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_json(thread_id: str, messages: list[dict[str, Any]]) -> str:
+    """JSON 导出：保留 seq，便于程序再处理。"""
+    payload = {"thread_id": thread_id, "messages": redact_messages(messages)}
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+```
+
+`my-agent-flow/backend/app/gateway/routers/shares.py`
+
+```python
+"""分享接口：创建只读链接、查看快照、导出、吊销。"""
+from __future__ import annotations
+
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel
+
+router = APIRouter()
+
+_store = None
+
+
+def get_share_store():
+    """进程内单例；路径跟其它运行数据一样放 $MYAF_DATA_DIR。"""
+    global _store
+    if _store is None:
+        from myagentflow.collab.shares import ShareStore
+
+        from myagentflow.config.paths import Paths
+        base = Paths().base_dir
+        _store = ShareStore(base / "shares.sqlite")
+    return _store
+
+
+def reset_share_store() -> None:
+    """测试用：换数据目录后必须丢掉旧连接。"""
+    global _store
+    _store = None
+
+
+class ShareIn(BaseModel):
+    thread_id: str
+    ttl_seconds: int = 7 * 86400
+
+
+def _load_messages(thread_id: str) -> list[dict]:
+    from myagentflow.persistence.chat_message_repositories import list_messages
+
+    return list_messages(thread_id)
+
+
+def _resolve_or_raise(token: str):
+    result = get_share_store().resolve(token)
+    if result.status == "missing":
+        raise HTTPException(status_code=404, detail="分享不存在")
+    if result.status in {"revoked", "expired"}:
+        raise HTTPException(status_code=410, detail=f"分享已{result.status}")
+    return result
+
+
+@router.post("/shares")
+def create_share(body: ShareIn) -> dict:
+    from myagentflow.persistence.chat_message_repositories import count_messages
+
+    if count_messages(body.thread_id) == 0:
+        raise HTTPException(status_code=404, detail=f"session {body.thread_id} 没有消息")
+    snapshot = _load_messages(body.thread_id)
+    token = get_share_store().create(
+        body.thread_id,
+        ttl_seconds=body.ttl_seconds,
+        snapshot=snapshot,
+    )
+    return {"token": token, "thread_id": body.thread_id, "count": len(snapshot)}
+
+
+@router.delete("/shares/thread/{thread_id}")
+def revoke_thread_shares(thread_id: str) -> dict:
+    revoked = get_share_store().revoke_thread(thread_id)
+    return {"thread_id": thread_id, "revoked": revoked}
+
+
+@router.get("/shares/{token}")
+def read_share(token: str) -> dict:
+    result = _resolve_or_raise(token)
+    snapshot = get_share_store().snapshot(token)
+    frozen = snapshot is not None
+    messages = snapshot if frozen else _load_messages(result.thread_id or "")
+    return {
+        "thread_id": result.thread_id,
+        "messages": messages,
+        "count": len(messages),
+        "snapshot": frozen,
+    }
+
+
+@router.get("/shares/{token}/export")
+def export_share(
+    token: str,
+    format: str = Query(default="markdown", pattern="^(markdown|json)$"),
+) -> Response:
+    from myagentflow.collab.export import render_json, render_markdown
+
+    result = _resolve_or_raise(token)
+    snapshot = get_share_store().snapshot(token)
+    messages = snapshot if snapshot is not None else _load_messages(result.thread_id or "")
+    if format == "json":
+        return Response(
+            content=render_json(result.thread_id or "", messages),
+            media_type="application/json",
+        )
+    return Response(
+        content=render_markdown(result.thread_id or "", messages),
+        media_type="text/markdown; charset=utf-8",
+    )
+
+
+@router.delete("/shares/{token}")
+def revoke_share(token: str) -> dict:
+    revoked = get_share_store().revoke(token)
+    if revoked == 0:
+        raise HTTPException(status_code=404, detail="分享不存在或已吊销")
+    return {"token": token, "revoked": True}
+```
+
+`my-agent-flow/backend/app/gateway/main.py`
+
+```python
+"""课程 Gateway，集中装配已学路由。"""
+from fastapi import FastAPI
+from app.gateway.routers.cua import router as cua_router
+from app.gateway.routers.approvals import router as approvals_router
+from app.gateway.routers.chat import router as chat_router
+from app.gateway.routers.sessions import router as sessions_router
+from app.gateway.routers.shares import router as shares_router
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="my-agent-flow")
+    app.get("/health")(lambda: {"ok": True})
+    app.include_router(cua_router, prefix="/api")
+    app.include_router(approvals_router, prefix="/api")
+    app.include_router(chat_router, prefix="/api")
+    app.include_router(sessions_router, prefix="/api")
+    app.include_router(shares_router, prefix="/api")
+    return app
+
+
+app = create_app()
+```
+
+### 按顺序保存本章文件
+
+分享、知识库和记忆文件共用同一数据根目录。Paths 支持为每次实验显式设置 MYAF_DATA_DIR。
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/paths.py`
+
+```python
+"""数据目录解析：记忆、线程、Agent 文件都从这里取路径。"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+from pathlib import Path
+
+_SAFE_THREAD_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+class Paths:
+    """所有数据路径的根；base_dir 默认 $MYAF_DATA_DIR 或 ~/.myagentflow。"""
+
+    def __init__(self, base_dir: str | Path | None = None) -> None:
+        self._base_dir = Path(
+            base_dir
+            or os.environ.get("MYAF_DATA_DIR")
+            or (Path.home() / ".myagentflow")
+        )
+
+    @property
+    def base_dir(self) -> Path:
+        return self._base_dir
+
+    @property
+    def memory_file(self) -> Path:
+        """全局记忆文件：{base_dir}/memory.json。"""
+        return self.base_dir / "memory.json"
+
+    @property
+    def agents_dir(self) -> Path:
+        return self.base_dir / "agents"
+
+    def agent_dir(self, name: str) -> Path:
+        """单个 Agent 目录：{base_dir}/agents/{name}/（名字统一小写）。"""
+        return self.agents_dir / name.lower()
+
+    def agent_memory_file(self, name: str) -> Path:
+        """Agent 记忆文件：{base_dir}/agents/{name}/memory.json。"""
+        return self.agent_dir(name) / "memory.json"
+
+    def thread_dir(self, thread_id: str) -> Path:
+        """线程目录：{base_dir}/threads/{thread_id}/；id 做安全校验。"""
+        tid = str(thread_id or "").strip()
+        if not _SAFE_THREAD_ID_RE.match(tid):
+            raise ValueError(f"Invalid thread_id {thread_id!r}")
+        return self.base_dir / "threads" / tid
+
+
+_paths_lock = threading.Lock()
+_paths_instance: Paths | None = None
+
+
+def get_paths() -> Paths:
+    """进程内单例，避免每轮重复解析。"""
+    global _paths_instance
+    with _paths_lock:
+        if _paths_instance is None:
+            _paths_instance = Paths()
+        return _paths_instance
+
+
+def reset_paths_cache() -> None:
+    """测试换目录后清缓存。"""
+    global _paths_instance
+    with _paths_lock:
+        _paths_instance = None
+```
+
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 覆盖矩阵
 
@@ -223,14 +510,14 @@ return ShareResult("ok", thread_id)
 
 ### 3.2 运行
 
-在 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch02_04_shares.py -q
+uv run pytest tests/chapters/test_ch02_04_shares.py -q
 ```
 
-预期 `3 passed`；快照API、导出脱敏和路由挂载尚未完成，不能以这3项宣称本章闭环。
+预期 `3 passed`；另运行 `uv run pytest tests/chapters/test_ch04_04_shares_api.py -q` 检查冻结快照、导出脱敏和两种撤销入口。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -246,7 +533,7 @@ PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch
     test_share_expired()          ttl 到期后变成 expired，且不依赖撤销。
 
 三、运行
-    uv run pytest backend/tests/chapters/test_ch02_04_shares.py -q
+    uv run pytest tests/chapters/test_ch02_04_shares.py -q
 """
 
 from __future__ import annotations
@@ -409,6 +696,12 @@ def test_revoke_single_and_by_thread(monkeypatch, tmp_path):
 ```
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch02_04_shares.py tests/chapters/test_ch04_04_shares_api.py -q
+```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 

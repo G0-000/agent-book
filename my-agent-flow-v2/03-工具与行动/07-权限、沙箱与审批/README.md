@@ -8,36 +8,19 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.5的build_graph、03.1的ToolRegistry、03.2的ToolExecutor和03.5的create_app；本章把审批策略接入执行器，并在同一个应用测试CUA与审批路由。
+**前置**：沿用03篇阶段基线的build_graph、03.1的ToolRegistry、03.2的ToolExecutor和03.5的create_app；本章把审批策略接入执行器，并在同一个应用测试CUA与审批路由。
 
 **本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-├── backend/
-│   ├── app/
-│   │   └── gateway/
-│   │       ├── routers/
-│   │       │   └── approvals.py ← 本章新建/修改
-│   │       └── main.py ← 本章新建/修改
-│   ├── packages/
-│   │   └── harness/
-│   │       └── myagentflow/
-│   │           ├── agents/
-│   │           │   └── middlewares/
-│   │           │       └── policy.py ← 本章新建/修改
-│   │           └── sandbox/
-│   │               ├── approvals.py ← 本章新建/修改
-│   │               └── policy.py ← 本章新建/修改
-│   └── tests/
-│       └── chapters/
-│           ├── test_ch03_07_policy.py ← 本章正文测试
-│           └── test_ch06_03_approvals.py ← 本章正文测试
-└── config.yaml ← 前文已建/本章复用
-```
+- `packages/harness/myagentflow/sandbox/` 中的 `policy.py`、`approvals.py`。
+- `packages/harness/myagentflow/agents/middlewares/` 中的 `policy.py`。
+- `app/gateway/routers/` 中的 `approvals.py`。
+- `app/gateway/` 中的 `main.py`。
+- `tests/chapters/` 中的 `test_ch03_07_mcp_policy.py`、`test_ch03_07_policy.py`、`test_ch06_03_approvals.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -234,7 +217,7 @@ class ApprovalStore:
         return ap.tool == tool and ap.args == dict(args)
 
     def resolve(self, approval_id: str, decision: str, now: float | None = None) -> Approval:
-            """人工批复：只接受 approved/rejected；已终态再改会抛，超时优先记为 expired。"""
+        """人工批复：只接受 approved/rejected；已终态再改会抛，超时优先记为 expired。"""
         ap = self._items[approval_id]
         now = now or time.time()
         if ap.status != "pending":
@@ -248,8 +231,7 @@ class ApprovalStore:
         return ap
 
     def cancel_run(self, run_id: str) -> int:
-            """（下文）逐条改状态并计数，供「用户中断整轮」时清理审批列表。"""
-            """把某个 run 下所有 pending 单置 cancelled，返回取消数量。"""
+        """把某个 run 下所有 pending 单置 cancelled，返回取消数量。"""
         n = 0
         for ap in self._items.values():
             if ap.run_id == run_id and ap.status == "pending":
@@ -312,11 +294,11 @@ class PolicyMiddleware(Middleware):
         raise ApprovalRequired(ap.id, reason)
 
     def wrap_tool_call(self, request: Any, handler: Any) -> Any:
-            """三道判定，顺序不能乱：
-            ① MCP 外部工具：白名单内直通，否则一律走审批
-            ② 非 shell 工具：与策略无关，直通
-            ③ shell 命令：deny 直接抛，ask 走审批，allow 直通
-            """
+        """三道判定，顺序不能乱：
+        ① MCP 外部工具：白名单内直通，否则一律走审批
+        ② 非 shell 工具：与策略无关，直通
+        ③ shell 命令：deny 直接抛，ask 走审批，allow 直通
+        """
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
 
@@ -443,19 +425,82 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
 
 my-agent-flow/backend/app/gateway/main.py
 ```python
-# 文件职责：main.py；本段实现“2.7 审批 HTTP 入口”涉及的输入、输出和边界处理。
+"""课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
 from app.gateway.routers.cua import router as cua_router
 from app.gateway.routers.approvals import router as approvals_router
 
+
 def create_app() -> FastAPI:
     app = FastAPI(title="my-agent-flow")
+    app.get("/health")(lambda: {"ok": True})
     app.include_router(cua_router, prefix="/api")
     app.include_router(approvals_router, prefix="/api")
     return app
+
+
+app = create_app()
+```
+
+### 按顺序保存本章文件
+
+在 MCP 工具已经能注册、审批中间件已经装入执行器后，增加以下两项交叉回归，分别检查默认审批及显式白名单。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_07_mcp_policy.py`
+
+```python
+import pytest
+
+def test_mcp_tool_requires_approval_by_default():
+    from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyMiddleware
+    from myagentflow.sandbox.approvals import ApprovalStore
+    from myagentflow.tools.executor import ToolCallRequest
+
+    store = ApprovalStore()
+    middleware = PolicyMiddleware(store)
+    request = ToolCallRequest(
+        tool_call={"name": "mcp__fs__read_file", "args": {"path": "a.md"}, "id": "c1"},
+        run_id="run-1",
+    )
+
+    # 第一次调用必须被拦下：外部工具默认不可信
+    with pytest.raises(ApprovalRequired) as exc:
+        middleware.wrap_tool_call(request, lambda r: "ok")
+
+    approval_id = exc.value.approval_id
+    store.resolve(approval_id, "approved")          # 人工批准
+    request.metadata = {"approval_id": approval_id}  # 带上批准号重试
+    assert middleware.wrap_tool_call(request, lambda r: "ok") == "ok"
+
+def test_mcp_tool_allow_via_config_or_env(monkeypatch):
+    from myagentflow.agents.middlewares.policy import PolicyMiddleware
+    from myagentflow.config.app_config import (
+        AppConfig,
+        reset_app_config,
+        set_app_config,
+    )
+    from myagentflow.config.mcp_config import McpConfig
+    from myagentflow.sandbox.approvals import ApprovalStore
+    from myagentflow.tools.executor import ToolCallRequest
+
+    request = ToolCallRequest(tool_call={"name": "mcp__fs__read_file", "args": {}, "id": "c1"})
+
+    # 环境变量 MYAF_MCP_ALLOW：运行时覆盖仍然有效
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "mcp__fs__read_file")
+    assert PolicyMiddleware(ApprovalStore()).wrap_tool_call(request, lambda r: "ok") == "ok"
+
+    # config.yaml 的 mcp.allow：结构化配置同样放行（此时不带环境变量）
+    monkeypatch.delenv("MYAF_MCP_ALLOW", raising=False)
+    set_app_config(AppConfig(mcp=McpConfig(allow=["mcp__fs__read_file"])))
+    try:
+        assert PolicyMiddleware(ApprovalStore()).wrap_tool_call(request, lambda r: "ok") == "ok"
+    finally:
+        reset_app_config()  # 还原「未加载」状态，避免污染其它测试
 ```
 
 ## 3. 内嵌测试
+
+本节测试命令均在 `my-agent-flow/backend` 执行。
 
 ### 3.1 覆盖矩阵
 
@@ -473,12 +518,11 @@ def create_app() -> FastAPI:
 
 ### 3.2 运行
 
-从课程练习根目录、在已初始化的 my-agent-flow 工程中执行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd my-agent-flow
-PYTHONPATH=backend/packages/harness:backend uv run pytest backend/tests/chapters/test_ch03_07_policy.py backend/tests/chapters/test_ch06_03_approvals.py -q
+uv run pytest tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
 ```
 
 本轮结果以独立练习目录的运行输出为准。
@@ -775,6 +819,12 @@ def test_terminal_and_cancel():
 ```
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch03_07_mcp_policy.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
+```
 
 从统一练习根目录运行 §3.2 命令，本批独立目录结果为 9 passed；确认拒绝、待审批、批准重试与终态规则。
 

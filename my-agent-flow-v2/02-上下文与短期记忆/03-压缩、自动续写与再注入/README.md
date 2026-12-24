@@ -4,7 +4,7 @@
 
 **一句话**：把 02.2 的预算判断和「回答被截断就自动续写」包成一个模型适配器，图把它当普通模型用；再用 checkpointer 让第二轮自动带上第一轮。
 
-本章**新建 1 个代码文件 + 1 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），收口线从 66 涨到 **78 passed**。
+本章**新建 1 个代码文件 + 3 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），原门槛为 66 → 78。承接前篇 12 项回归，另加轮次边界 4 项和适配器流式 4 项，累计 98 项。
 
 ## 0. 前置与目录结构
 
@@ -14,7 +14,7 @@
 
 - 说清为什么用适配器包模型，而不是改图的 model 节点
 - 只凭 `response_metadata.finish_reason` 判断是否续写，并说出为什么不看回答长度
-- 解释「摘要不写回 checkpointer」的取舍
+- 解释为什么摘要只进模型输入，而启用 checkpointer 后下一轮能读到合并答复
 - 用 `make context` 看到本轮用了哪种策略
 - 把 `InMemorySaver()` 传给 `build_graph`，第二轮 invoke 自动带回第一轮
 
@@ -31,7 +31,9 @@ packages/harness/agentflowbot/
 └── cli/
     └── ✏️ main.py                    _context_aware / _selected_model_config；run --thread；context 子命令
 tests/context/
-└── ⏩ test_ch02_03_continuation.py    13 个用例
+├── ⏩ test_ch02_03_continuation.py    原阶段 12 项
+├── ⏩ test_ch02_03_turn_boundaries.py    轮次回归 4 项
+└── ⏩ test_ch02_03_stream_context.py     适配器流式回归 4 项
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -82,7 +84,7 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 3 | `ContextAwareModel` | 旧轮被摘要、摘要进当轮输入 | 同上 |
 | 4 | `graph.py` 加 `checkpointer`、`run_once(history=)` | 第二轮 state 有四条 | `agents/thread_state.py:77` |
 | 5 | CLI：`run --thread`、`context` | 两次 `run-t` 后 `history` 有 4 条 | `app/gateway/routers/chat.py` |
-| 6 | 13 个用例 | 78 passed | — |
+| 6 | 12 个原用例 + 回归 | 98 passed | — |
 
 ### 2.2 文件页
 
@@ -91,7 +93,7 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | `context/continuation.py` | [01 截断续写与上下文模型](./01-截断续写与上下文模型.md) | `CONTINUATION_PROMPT`、`needs_continuation`、`continue_truncated_answer`、`make_summarizer`、`ContextAwareModel` |
 | `agents/lead_agent/graph.py` + `config/model_config.py`（改） | [02 图接检查点](./02-图接检查点.md) | `build_graph(checkpointer=)`、`run_once(history=)`、`ModelConfig.context_length` |
 | `cli/main.py`（改） | [03 命令行-会话与窗口](./03-命令行-会话与窗口.md) | `_context_aware`、`_selected_model_config`、`run_agent`、`context` 子命令 |
-| `tests/context/test_ch02_03_continuation.py` | [04 测试-十二个用例](./04-测试-十二个用例.md) | 13 个用例 |
+| `tests/context/test_ch02_03_continuation.py` | [04 测试-十二个用例](./04-测试-十二个用例.md) | 12 个用例 |
 
 ### 2.3 三个取舍
 
@@ -103,7 +105,7 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（13 个用例）
+### 3.1 覆盖矩阵（12 个用例）
 
 | # | 用例 | 挡什么错 |
 |---|---|---|
@@ -120,16 +122,16 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 11 | `test_make_summarizer_calls_model_and_returns_text` | 摘要器没调模型 |
 | 12 | `test_cli_run_with_thread_persists_both_turns` | CLI 会话没落库 |
 
-**66 + 12 = 78 passed**（02.1–02.3 合计 30 个）。
+**原门槛 66 + 12 = 78；含 20 项回归，累计 98 passed**（02.1–02.3 原阶段共 30 项）。
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 81 passed（02.3 收口时 78）
+cd AgentFlowBot/backend
+make test      # 98 passed（原门槛 78 + 同步 2 + 流式 10 + 轮次 4 + 上下文流式 4）
 make lint
 
-export AGENTFLOWBOT_DB_PATH=/tmp/afb_demo.db
+export AGENTFLOWBOT_DB_PATH="$(mktemp -d)/demo.sqlite"
 make run-t q="第一句" t=demo
 make context q="第二句" t=demo w=60      # stderr：窗口 60 token，本轮策略：sliding_window
 ```
@@ -147,7 +149,7 @@ make context q="第二句" t=demo w=60      # stderr：窗口 60 token，本轮�
 
 ### 5.1 坑：`build_graph(model.bind_tools(...))` 与适配器的 `bind_tools` 顺序
 
-图在编译时会调用 `model.bind_tools(registry.schemas())`。传进去的是 `ContextAwareModel`，所以它的 `bind_tools` 必须做两件事：把 schema 真的绑到内部模型上，并把 schema 的 token 占用记下来。只做前者，`prepare_context` 会以为还有空间。
+run 和 stream 先由 _context_aware 调用适配器的 bind_tools，绑定工具并登记 schema 预算，再传 bind_tools=False 给 build_graph。若在编译图时再次绑定，适配器会用缺省值 0 覆盖预留，给历史消息多分空间。
 
 ### 5.2 坑：续写后的 `AIMessage` 没有id
 

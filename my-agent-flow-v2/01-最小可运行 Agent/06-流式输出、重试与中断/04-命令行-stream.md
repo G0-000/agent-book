@@ -13,6 +13,9 @@
 
 `run` 只能拿到「最终答案」，看不到「正在生成」。`stream` 子命令把 `run_stream()` 的每条事件原样打成 SSE：在终端里能看见逐字滚出，接 HTTP 时把 `print` 换成 `yield` 就完事。
 
+
+失败可以发生在已发出 delta 之后。客户端应以最后一帧判定运行结果：CLI 把终态校验的 ValueError 转成 error，退出码为 1。主动停止有独立的 end.stopped 标记。
+
 ## 2. 完整代码
 
 **完整文件，整段覆盖**：`backend/packages/harness/agentflowbot/cli/main.py`（含 01.1 的 `ask`、01.2 的 `history`、01.4 的 `run`、01.6 的 `stream`）
@@ -237,13 +240,9 @@ from agentflowbot.cli.main import main
 raise SystemExit(main())
 ```
 
-`Makefile` 里本章新增的两行目标（其余目标 01.1–01.2 已有）：
+`Makefile` 里本章新增的目标（run 沿用 01.4）：
 
 ```make
-# 走图：01.4 的单轮图，01.5 起带工具。
-run:
-	$(PY) -m agentflowbot run "$(q)" --config $(config)
-
 # 流式：按 SSE 报文逐条打印事件（start / delta / end）。
 stream:
 	$(PY) -m agentflowbot stream "$(q)" --config $(config)
@@ -298,7 +297,7 @@ argparse 的属性名是 `thread`（因为 `add_argument("--thread")`），而�
 ## 5. 自己动手验证
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 make stream q="你好"                      # 三条 SSE（stub 走退化，只有一条 delta）
 make stream q="你好" | grep -c '^event:'  # 3
 .venv/bin/python3.12 -m agentflowbot stream "x" --config /nope.yaml; echo "exit=$?"   # 一条 error 事件 + exit=1

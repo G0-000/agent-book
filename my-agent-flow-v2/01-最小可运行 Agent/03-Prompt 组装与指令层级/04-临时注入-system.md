@@ -120,7 +120,7 @@ def messages_for_model(
 ## 5. 自己动手验证
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
+cd AgentFlowBot/backend
 .venv/bin/python3.12 -c "
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from agentflowbot.agents.lead_agent.messages import messages_for_model

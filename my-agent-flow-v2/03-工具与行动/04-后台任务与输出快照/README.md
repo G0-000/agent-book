@@ -8,31 +8,18 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03.3宿主工具、01.5工具图及01.6事件流；本章接入后台任务，并将图运行取消映射到stop_task。持久化run状态由04.3完成。
+**前置**：沿用03.3宿主工具、01.5工具图及01.6事件流；本章实现后台任务登记、快照和独立停止。run 级自动取消接线要修改工具图与流式接口，见本页 2.3 的接口差异说明；持久化 run 状态由04.3完成。
 
 **本章结束后你能**：启动 `echo bg-done` → 读到 `bg-done` 且状态离开 running；启动 `sleep 30` → stop 后状态 `cancelled`。
 
-**本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
+**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-```text
-└── backend/
-    ├── packages/
-    │   └── harness/
-    │       └── myagentflow/
-    │           ├── runtime/
-    │           │   ├── background_run_links.py ← 本章新建/修改
-    │           │   └── chat_run.py ← 本章新建/修改
-    │           └── tools/
-    │               ├── builtins/
-    │               │   └── shell.py ← 本章新建/修改
-    │               └── host_direct/
-    │                   └── background_bash.py ← 本章新建/修改
-    └── tests/
-        └── chapters/
-            └── test_ch03_02_host_direct.py ← 本章正文测试
-```
+- `packages/harness/myagentflow/tools/host_direct/` 中的 `background_bash.py`。
+- `packages/harness/myagentflow/tools/builtins/` 中的 `shell.py`。
+- `packages/harness/myagentflow/runtime/` 中的 `background_run_links.py`、`chat_run.py`。
+- `tests/chapters/` 中的 `test_ch03_02_host_direct.py`。
 
-> **复现状态**：本章正文测试已在独立练习目录复现；未闭合功能见逐章审计。
+> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
@@ -46,7 +33,7 @@
 
 任务表是进程内 `dict`，`list_tasks(running_only, thread_id)` 供面板查询。
 
-**与01.6取消的连接**：工具返回 `started: <task_id>` 后，图的 `on_tool_result` 按 `run_id` 记录 task_id。01.6 的流在取消边界调用 `on_cancel`，本章回调取出该 run 的 task_id 并调用 `stop_background_command`，再由 `stream_graph` 发出 `cancelled`。这里验证图事件回调的最小接点；持久化 run 状态仍由04.3实现。
+本章使用 03 篇阶段基线中的 `build_graph(..., on_tool_result=...)` 和异步 `stream_graph(..., should_cancel=..., on_cancel=...)`。图节点会把 run_id、工具名、参数、结果和 RunnableConfig 交给回调；流取消分支只调用一次 `on_cancel`，然后结束 SSE 迭代。`BackgroundRunLinks` 按 run_id 记任务，取消时先原子弹出集合再逐个停止，因此重复取消无副作用、别的 run 不受影响。
 
 ### 知识点如何体现
 
@@ -411,45 +398,65 @@ def register_shell(registry: ToolRegistry) -> None:
 
 ### 2.3 把后台任务接到 run 取消
 
-新建下方 `background_run_links.py`。图在工具成功返回后记录 task_id；流收到取消时只停止该 run 启动的任务。01.5 已给 `build_graph` 留出 `on_tool_result` 接口，01.6 已提供 `stream_graph` 的 `should_cancel` 与 `on_cancel`。
+新建下方 `background_run_links.py`。`build_graph` 与 `stream_graph` 的基础接口由[03篇阶段基线](/my-agent-flow-v2/03-工具与行动/03-stage-baseline)提供；本章只给图加工具结果通知钩子，并用已有流取消钩子接到 run 任务表。
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/background_run_links.py
 ```python
-# 文件职责：background_run_links.py；本段实现“2.3 把后台任务接到 run 取消”涉及的输入、输出和边界处理。
+"""把后台 task_id 关联到启动它的 run，并保证取消按 run 隔离。"""
 from __future__ import annotations
 
 import re
+import threading
 from collections import defaultdict
 from typing import Any, Callable
 
+_STARTED = re.compile(r"(?m)^started:\s*([A-Za-z0-9_-]+)\s*$")
+
 
 class BackgroundRunLinks:
+    """线程安全的 run_id → task_id 集合；取消会原子摘除，重复调用为空操作。"""
+
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._tasks: dict[str, set[str]] = defaultdict(set)
 
-    def remember_tool_result(self, name: str, args: dict, output: Any, config: dict) -> None:
+    def remember_tool_result(
+        self,
+        name: str,
+        args: dict[str, Any],
+        output: Any,
+        config: dict[str, Any] | None,
+    ) -> None:
+        """只登记成功启动返回的 task id；缺 run_id 或格式错误时忽略。"""
         if name != "start_background_command":
             return
-        run_id = str(((config or {}).get("configurable") or {}).get("run_id") or "")
-        match = re.search(r"(?m)^started:\s*([a-zA-Z0-9_-]+)\s*$", str(output))
-        if run_id and match:
+        configurable = (config or {}).get("configurable") or {}
+        run_id = str(configurable.get("run_id") or "")
+        match = _STARTED.search(str(output))
+        if not run_id or match is None:
+            return
+        with self._lock:
             self._tasks[run_id].add(match.group(1))
 
     def task_ids(self, run_id: str) -> set[str]:
-        return set(self._tasks.get(run_id, set()))
+        """返回副本，调用方不能修改内部集合。"""
+        with self._lock:
+            return set(self._tasks.get(run_id, set()))
 
     def cancel_run(self, run_id: str, stop_task: Callable[[str], Any]) -> list[str]:
-        task_ids = sorted(self._tasks.pop(run_id, set()))
+        """只停止本 run 记录的任务；先摘除映射，重复取消不会二次停止。"""
+        with self._lock:
+            task_ids = sorted(self._tasks.pop(run_id, set()))
         for task_id in task_ids:
             stop_task(task_id)
         return task_ids
 ```
 
-建图时传 `on_tool_result=links.remember_tool_result`；流式执行时把 run id 固定在闭包中，并将取消回调接到 `stop_background_command`：
+03篇阶段基线的完整 `graph.py` 已包含 `on_tool_result` 参数与成功结果回调，不需要再次插入代码。它在工具成功返回后、构造 `ToolMessage` 前调用观察器；工具异常不会触发成功回调，观察器异常只记录日志，不改变工具结果。`run_id` 从 `RunnableConfig.configurable` 读取，不进入模型可控的工具参数。若读者此前已按旧草稿改过图文件，请用[阶段基线中的完整 `graph.py`](/my-agent-flow-v2/03-工具与行动/03-stage-baseline#stage-graph)恢复，再继续本节。
 
 my-agent-flow/backend/packages/harness/myagentflow/runtime/chat_run.py
 ```python
-# 文件职责：chat_run.py；显式接收01.5已教的模型和注册表，建立单次运行的图与取消接点。
+"""本章的单次聊天运行装配：建图、保留 run_id 并处理流取消。"""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
@@ -462,10 +469,7 @@ from myagentflow.tools.builtins.shell import stop_background_command
 
 
 class ChatRun:
-    """将模型、工具图和一次流式运行的取消边界接在一起。"""
-
     def __init__(self, model: Any, registry: Any) -> None:
-        # model 与 registry 由01.1/03.1创建；这里不依赖全局变量。
         self.links = BackgroundRunLinks()
         self.graph = build_graph(
             model,
@@ -477,27 +481,23 @@ class ChatRun:
         self,
         run_id: str,
         thread_id: str,
-        inputs: dict[str, Any],
-        config: dict[str, Any] | None = None,
+        payload: dict[str, Any],
+        *,
         should_cancel: Callable[[], bool] | None = None,
     ) -> AsyncIterator[str]:
-        """保留调用方配置，并确保图回调和取消回调使用相同run/thread ID。"""
-        run_config = dict(config or {})
-        configurable = dict(run_config.get("configurable") or {})
-        configurable.update(run_id=run_id, thread_id=thread_id)
-        run_config["configurable"] = configurable
-
+        """SSE取消时仅停止该 run 登记的后台任务；流以 done/cancelled 结束。"""
+        config = {"configurable": {"run_id": run_id, "thread_id": thread_id}}
         async for event in stream_graph(
             self.graph,
-            inputs,
-            config=run_config,
+            payload,
+            config,
             should_cancel=should_cancel,
             on_cancel=lambda: self.links.cancel_run(run_id, stop_background_command),
         ):
             yield event
 ```
 
-取消接线的完整行为测试放在§3.3唯一可保存的测试文件中，避免先贴函数片段、后又重复贴整份文件。测试通过 `ChatRun` 走建图、工具结果回调和 `stream_graph` 取消边界。
+在 `graph.py` 按上面的两个插入点完成接口更新后，运行§3.3完整测试文件。测试通过 `ChatRun` 走建图、真实工具结果回调和 `stream_graph` 取消分支；两个 run 各启动一个假后台任务，取消 r1 后断言只 kill r1，r2 仍 running，再次取消 r1 不重复 stop。
 ### 2.4 本章实现步骤
 
 按顺序保存 `background_bash.py`、替换 `shell.py`、创建 `background_run_links.py`，最后将回调接入建图和流式调用。再运行下方本章测试；03.3同步命令、文件测试已在前一章运行，不重复执行。
@@ -524,6 +524,8 @@ class ChatRun:
 
 ## 3. 内嵌测试
 
+本节测试命令均在 `my-agent-flow/backend` 执行。
+
 ### 3.1 覆盖矩阵
 
 | 类型 | 用例 | 验证什么 |
@@ -534,18 +536,18 @@ class ChatRun:
 | 安全 | `test_bridge_token` | 未配 token 拒绝，配了常量时间比对 |
 | 接线 | `test_background_lifecycle` | 启动 → 读 → 状态离开 running |
 | 接线 | `test_background_stop` | 停止活动任务后状态为 cancelled |
-| 集成 | `test_cancelled_graph_run_stops_its_background_task` | 图启动任务后，01.6取消回调确实调用 `stop_background_command` |
+| 集成 | `test_cancelled_graph_run_stops_only_its_tasks` | 两个 run 各启动任务；取消 r1 仅停止 r1，r2 保持运行，重复取消幂等 |
 
 ### 3.2 运行
 
-从 `my-agent-flow` 项目根目录运行：
+在 `my-agent-flow/backend` 运行：
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch03_02_host_direct.py -q
+uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
 ```
 
-预期：`7 passed`，包括图事件流取消后停止对应后台任务。
+预期：`7 passed`，包括两个 run 隔离、工具结果登记和重复取消幂等。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -572,6 +574,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.runtime.chat_run import ChatRun
 
@@ -692,45 +695,69 @@ def test_background_stop(monkeypatch, tmp_path):
     assert stopped.endswith("cancelled")
     assert get_task(task_id).status == "cancelled"
 
-def test_cancelled_graph_run_stops_its_background_task(tmp_path):
-    """经 ChatRun 真实图与01.6流取消边界，停止本run登记的后台进程。"""
+def test_cancelled_graph_run_stops_only_its_tasks(tmp_path):
+    """真实图回调把工具结果按 run_id 记录，取消一个 run 不误停另一个。"""
     from myagentflow.tools.host_direct.background_bash import (
         BackgroundBashTask, get_task, register_task,
     )
-    task_id = "task-cancel-03-4"
+
     class FakeProcess:
         def __init__(self): self.killed = False
         def kill(self): self.killed = True
-    proc = FakeProcess()
-    register_task(BackgroundBashTask(task_id=task_id, command="sleep 30",
-        description="fake", output_path=tmp_path / "fake.log", proc=proc))
+
+    processes = {"task-r1": FakeProcess(), "task-r2": FakeProcess()}
+    for task_id, proc in processes.items():
+        register_task(BackgroundBashTask(task_id=task_id, command="sleep 30",
+            description=task_id, output_path=tmp_path / f"{task_id}.log", proc=proc))
+
     class Model:
+        def __init__(self): self.calls = 0
         def bind_tools(self, schemas): return self
         def invoke(self, messages):
-            if any(getattr(m, "type", "") == "tool" for m in messages):
-                return AIMessage(content="完成")
-            return AIMessage(content="", tool_calls=[{"name": "start_background_command",
-                "args": {"command": "sleep 30"}, "id": "call-bg"}])
+            self.calls += 1
+            if self.calls == 1:
+                return AIMessage(content="", tool_calls=[{"name": "start_background_command",
+                    "args": {"command": "sleep 30"}, "id": "call-bg"}])
+            return AIMessage(content="完成")
+
     class Tools:
+        def __init__(self, task_id): self.task_id = task_id
         def schemas(self): return [{"name": "start_background_command"}]
-        def call(self, name, args): return f"started: {task_id}\noutput: {tmp_path / 'fake.log'}"
-    run = ChatRun(Model(), Tools())
-    async def collect():
+        def call(self, name, args):
+            return f"started: {self.task_id}\noutput: {tmp_path / (self.task_id + '.log')}"
+
+    async def collect(run, run_id, cancel):
         frames = []
-        async for frame in run.stream("r1", "t1", {"messages": [HumanMessage(content="start")]},
-                should_cancel=lambda: bool(run.links.task_ids("r1"))):
+        async for frame in run.stream(run_id, f"thread-{run_id}",
+                {"messages": [HumanMessage(content="start")]}, should_cancel=cancel):
             frames.append(frame)
         return frames
-    frames = asyncio.run(collect())
-    assert proc.killed is True
-    assert get_task(task_id).status == "cancelled"
-    assert any("event: cancelled" in frame for frame in frames)
 
+    run1 = ChatRun(Model(), Tools("task-r1"))
+    frames1 = asyncio.run(collect(run1, "r1", lambda: bool(run1.links.task_ids("r1"))))
+    assert processes["task-r1"].killed is True
+    assert get_task("task-r1").status == "cancelled"
+    assert run1.links.cancel_run("r1", lambda _task: pytest.fail("second stop")) == []
+    assert any("event: cancelled" in frame for frame in frames1)
+
+    run2 = ChatRun(Model(), Tools("task-r2"))
+    frames2 = asyncio.run(collect(run2, "r2", lambda: False))
+    assert any("event: done" in frame for frame in frames2)
+    assert processes["task-r2"].killed is False
+    assert get_task("task-r2").status == "running"
+    assert run1.links.task_ids("r1") == set()
+    assert run2.links.task_ids("r2") == {"task-r2"}
 
 ```
 
 
 ## 4. 验收
+
+本章定向回归（工作目录为 `my-agent-flow/backend`）：
+
+```bash
+uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
+```
 
 从统一练习根目录运行 §3.2 命令，预期 7 passed；确认启动、快照读取、停止与图取消接线按测试断言结束。
 
