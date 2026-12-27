@@ -4,7 +4,7 @@
 
 **一句话**：把 02.2 的预算判断和「回答被截断就自动续写」包成一个模型适配器，图把它当普通模型用；再用 checkpointer 让第二轮自动带上第一轮。
 
-本章**新建 1 个代码文件 + 3 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），原门槛为 66 → 78。承接前篇 12 项回归，另加轮次边界 5 项和适配器流式 4 项，累计 99 项。
+本章**新建 1 个代码文件 + 4 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），原门槛为 66 → 78。承接前篇 12 项回归，另加轮次边界 5 项和适配器流式 4 项、准入 7 项，累计 106 项。
 
 ## 0. 前置与目录结构
 
@@ -84,7 +84,7 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 3 | `ContextAwareModel` | 旧轮被摘要、摘要进当轮输入 | 同上 |
 | 4 | `graph.py` 加 `checkpointer`、`run_once(history=)` | 第二轮 state 有四条 | `agents/thread_state.py:77` |
 | 5 | CLI：`run --thread`、`context` | 两次 `run-t` 后 `history` 有 4 条 | `app/gateway/routers/chat.py` |
-| 6 | 12 个原用例 + 回归 | 99 passed | — |
+| 6 | 12 个原用例 + 回归 | 106 passed | — |
 
 ### 2.2 文件页
 
@@ -102,6 +102,8 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 适配器 vs middleware 链 | 一个类 | 少了中间件的顺序、短路、可观测 | 03.2 做中间件链时把适配器拆成两个 middleware |
 | 摘要器 = 主模型 | 不加配置 | 摘要质量和成本绑定主模型 | 09 篇加模型路由 |
 | CLI 会话用自建消息表 | 复用 01.2 | 只存 user/assistant，工具轮不落库 | 04 篇用 checkpointer 持久化 |
+
+在 [01 模型适配器](./01-截断续写与上下文模型.md) 将 `request_budget` 接入首调、内置摘要和续写，在 [04 测试](./04-测试-十二个用例.md) 保存 `AgentFlowBot/backend/tests/context/test_guarded_adapter.py`。若在模型看到超长 schema 后才报错，检查绑定的完整定义是否送进最后一次 `check`。
 
 ## 3. 内嵌测试
 
@@ -122,13 +124,13 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 11 | `test_make_summarizer_calls_model_and_returns_text` | 摘要器没调模型 |
 | 12 | `test_cli_run_with_thread_persists_both_turns` | CLI 会话没落库 |
 
-**原门槛 66 + 12 = 78；含 21 项回归，累计 99 passed**（02.1–02.3 原阶段共 30 项）。
+**原门槛 66 + 12 = 78；含 28 项回归，累计 106 passed**（02.1–02.3 原阶段共 30 项）。
 
 ## 4. 验收
 
 ```bash
 cd AgentFlowBot/backend
-make test      # 99 passed（原门槛 78 + 同步 2 + 流式 10 + 轮次 5 + 上下文流式 4）
+make test      # 106 passed（原门槛 78 + 同步 2 + 流式 10 + 轮次 5 + 上下文流式 4 + 准入 7）
 make lint
 
 export AGENTFLOWBOT_DB_PATH="$(mktemp -d)/demo.sqlite"

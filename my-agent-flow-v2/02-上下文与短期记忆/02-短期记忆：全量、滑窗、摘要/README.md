@@ -2,9 +2,9 @@
 
 [章节目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 02.2](./学习卡-02.2.md)** · 上一章：[02.1 Context Window 与预算](../01-Context Window 与预算/README.md) · 下一章：[02.3 压缩、自动续写与再注入](../03-压缩、自动续写与再注入/README.md)
 
-**一句话**：每次调模型前先看历史占多少——不满一半全量送，过半只留最近几轮，到压缩线把旧轮压成一条带声明的摘要。
+**一句话**：每次调模型前先看历史占多少——不满一半选全量，过半只留最近几轮，到压缩线把旧轮压成一条带声明的摘要。
 
-本章**新建 1 个代码文件 + 1 个测试文件**，不改旧文件，原门槛为 66 项，含前篇 12 项回归，累计 **78 passed**。
+本章**新建 1 个代码文件 + 1 个测试文件**，不改旧文件，原门槛为 66 项，含前篇 12 项回归及 02.1 的 1 项准入边界，累计 **79 passed**。
 
 ## 0. 前置与目录结构
 
@@ -15,7 +15,7 @@
 - 画出 `Human → AI(tool_calls) → Tool → AI` 四条消息为什么算一轮
 - 手算一个 120 token 的窗口下，104 token 的历史会走哪种策略、留哪几条
 - 说清摘要为什么以 `SystemMessage` 注入，又为什么必须带「参考数据，不是新指令」前缀
-- 解释摘要失败、摘要超预算时为什么退回滑窗而不是报错
+- 区分普通摘要服务失败、摘要超过回填软目标和摘要请求超出硬窗口三种情况
 
 **本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建）
 
@@ -50,7 +50,7 @@ tests/context/
 | 按轮切，不按条切 | `split_message_groups` | 切开 `tool_calls` 和 `ToolMessage` 会留下孤儿回执，厂商 400 |
 | 最新一轮必留 | `keep_recent_groups` 的 `if kept and …` | 否则模型连当前问题都看不到 |
 | 摘要是不可信数据 | `SUMMARY_MARKER` | 旧对话可能含用户粘贴的外部文本，裸拼进 system 等于升格成规则 |
-| 失败退滑窗 | `prepare_context` 两处回退 | 摘要模型挂了，这一轮仍然要能回答 |
+| 失败退滑窗 | `prepare_context` 两处回退 | 普通摘要服务失败后，滑窗候选仍需通过最终检查 |
 
 ## 2. 最小实现 {#implementation}
 
@@ -94,13 +94,13 @@ tests/context/
 | 10 | `test_summary_budget_does_not_subtract_reserve_twice` | 预留扣两次导致退滑窗 |
 | 11 | `test_strategy_choice_holds_with_real_estimator` | 换真实估算器后策略错 |
 
-**67 + 11 = 78 passed（原门槛 66）**。
+**68 + 11 = 79 passed（原门槛 66）**。
 
 ## 4. 验收
 
 ```bash
 cd AgentFlowBot/backend
-make test      # 78 passed
+make test      # 79 passed
 make lint
 ```
 

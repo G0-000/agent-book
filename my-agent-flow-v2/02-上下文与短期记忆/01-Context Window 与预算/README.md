@@ -4,7 +4,7 @@
 
 **一句话**：先算本轮能放多少 token，再决定哪些内容进上下文；工具输出超限保留头尾，特别大的落盘只回路径。
 
-本章**新建 4 个代码文件 + 1 个包标记**、**改 1 个旧文件**（`graph.py` 加 `tool_result_tokens`），原门槛为 55 项，含前篇 12 项回归，累计 **67 passed**。
+本章**新建 5 个代码文件 + 1 个包标记**、**改 1 个旧文件**（`graph.py` 加 `tool_result_tokens`），原门槛为 55 项，含前篇 12 项回归及本章 1 项准入边界，累计 **68 passed**。
 
 ## 0. 前置与目录结构
 
@@ -92,8 +92,10 @@ tests/context/
 
 | 取舍 | 本章选择 | 代价 | 什么时候换 |
 |---|---|---|---|
-| 字符估算 vs tiktoken | 字符估算 | 英文偏保守（早压缩），中文略低估 | 接真实模型并要求精确预算时 |
+| 字符估算 vs tiktoken | 字符估算 | 不同文本和模型可能高估或低估 | 接真实模型并要求精确预算时 |
 | 截断循环 vs 一次算准 | 循环试切 | 最坏情况多算几次 token | 文本特别大时改成二分 |
+
+在 [01 预算规则](./01-预算规则.md#request-admission) 完成阈值模块后，继续保存同页的 `AgentFlowBot/backend/packages/harness/agentflowbot/context/model_request_token_estimate.py`。从 [06 测试](./06-测试-七个用例.md) 同时创建 `AgentFlowBot/backend/tests/context/test_request_budget.py`，验证输入与输出预留之和恰好等于窗口。
 
 ## 3. 内嵌测试
 
@@ -109,13 +111,13 @@ tests/context/
 | 6 | `test_unwritable_dir_falls_back_to_summary` | 磁盘不可写炸图 | 无信封、≤200 token |
 | 7 | `test_graph_shrinks_tool_output_with_budget` | 图里没接预算 | 无预算原文进状态；有预算 ≤200 |
 
-**60 + 7 = 67 passed（原门槛 55）**。
+**60 + 7 + 1 = 68 passed（原门槛 55）**。
 
 ## 4. 验收
 
 ```bash
 cd AgentFlowBot/backend
-make test      # 67 passed
+make test      # 68 passed
 make lint
 ```
 
@@ -133,7 +135,7 @@ make lint
 
 ### 5.1 坑：估算低估 → 请求被厂商拒
 
-`estimate_tokens` 对英文按 3 字符 1 token，但代码、JSON、URL 常常 2 字符 1 token。低估会让 `should_compact` 判「不用压」，请求发出去才 400。**修法**：接真实模型时先跑一轮长对话，对比供应商返回的 `usage` 与估算值，偏差大就改估算口径或换 tiktoken。
+`estimate_tokens` 对英文按 3 字符 1 token，代码、JSON、URL 的实际编码长度可能更高。低估会让 `should_compact` 判「不用压」，请求发出去才 400。**修法**：接真实模型时先跑一轮长对话，对比供应商返回的 `usage` 与估算值，偏差大就改估算口径或换 tiktoken。
 
 ### 5.2 本章不做
 

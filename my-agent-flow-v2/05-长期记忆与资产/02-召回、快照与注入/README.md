@@ -330,6 +330,8 @@ def record_thread_recall(
      try:
 ```
 
+05.2 新加入的系统记忆必须在最终计数之前组装。`turn_memory` 非空时，整块内容与历史一起送给基线已有的检查；超限就返回预算错误。
+
 **`graph.py` 调用增量示意**：仅替换现有 `call_model` 的函数签名与模型调用体，保留其余预算/工具逻辑。
 
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
@@ -342,14 +344,14 @@ def record_thread_recall(
 +from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 @@ -34,3 +34,7 @@
 -    def call_model(state: AgentState) -> dict:
--        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None)
+-        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
 -        return {"messages": [reply]}
 +    def call_model(state: AgentState, config: RunnableConfig) -> dict:
 +        messages = state["messages"]
 +        background = (config or {}).get("configurable", {}).get("turn_memory")
 +        if background:
 +            messages = [SystemMessage(content=background), *messages]
-+        reply = invoke_for_turn(bound_model, messages, with_tools=tools is not None)
++        reply = invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
 +        return {"messages": [reply]}
 ```
 
@@ -1029,3 +1031,32 @@ uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_
 05.3 会在本章的 atom/召回之上做巩固、冲突与治理；本章的 `format_atoms_block` 和快照字段是后续治理审计的输入。
 
 代码测试：`tests/chapters/test_ch05_02_injection.py` 10 个用例，覆盖不可信记忆边界、chat_compact 过滤、空白 topOfMind、真实 HTTP 两轮更新与双块预算；另有 `test_ch04_01_memory.py` 的 10 项前章及快照回归。
+
+### 核对本轮记忆是否计入最终请求
+
+03 基线已完成工具回执的准入检查。05.2 多出一个输入来源：从 `RunnableConfig` 取出的本轮记忆。下面的测试把它放在系统消息中，确认它足以让原来能发的问题被拒绝。把此函数**追加**到基线测试文件末尾，沿用顶部导入和记录器。
+
+`my-agent-flow/backend/tests/test_stage_admission.py`
+
+```python
+
+
+def test_turn_memory_budget():
+    """05.2 注入的记忆先进入最终候选消息；超窗时模型没有收到请求。"""
+    model = Recorder()
+
+    def count(messages, schemas):
+        assert [m.content for m in messages] == ["背景", "q"]
+        return sum(len(m.content) for m in messages)
+
+    graph = build_graph(model, request_budget=RequestBudget(3, 1, count))
+    with pytest.raises(RequestBudgetError, match="input=3"):
+        graph.invoke({"messages": [HumanMessage(content="q")]}, {"configurable": {"turn_memory": "背景"}})
+    assert model.calls == []
+```
+
+在 `my-agent-flow/backend` 运行完整文件，预期 4 项通过。若用同一请求移除 `turn_memory`，计数器看到的输入将少一条系统消息。
+
+```bash
+uv run pytest tests/test_stage_admission.py -q
+```

@@ -816,17 +816,19 @@ def build_graph(
     tools: Any = None,
     tool_executor: Any = None,
     max_tool_rounds: int = 4,
+    request_budget=None,
     on_tool_result: Callable[[str, dict[str, Any], Any, RunnableConfig], None] | None = None,
 ):
     graph = StateGraph(AgentState)
-    bound_model = model.bind_tools(tools.schemas()) if tools is not None else model
+    schemas = tools.schemas() if tools is not None else []
+    bound_model = model.bind_tools(schemas) if tools is not None else model
 
     def call_model(state: AgentState, config: RunnableConfig) -> dict:
         messages = state["messages"]
         background = (config or {}).get("configurable", {}).get("turn_memory")
         if background:
             messages = [SystemMessage(content=background), *messages]
-        return {"messages": [invoke_for_turn(bound_model, messages, with_tools=tools is not None)]}
+        return {"messages": [invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)]}
 
     def call_tools(state: AgentState, config: RunnableConfig) -> dict:
         last = state["messages"][-1]

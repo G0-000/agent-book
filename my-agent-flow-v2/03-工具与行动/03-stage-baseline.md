@@ -24,11 +24,12 @@ my-agent-flow/
     │   └── myagentflow/
     │       ├── __init__.py
     │       ├── agents/lead_agent/{__init__.py,state.py,history.py,graph.py}
+    │       ├── context/model_request_token_estimate.py
     │       ├── config/{__init__.py,app_config.py}
     │       ├── models/{__init__.py,factory.py,providers/stub.py}
     │       └── runtime/{__init__.py,events.py,streaming.py}
     ├── app/gateway/main.py
-    └── tests/{__init__.py,test_stage_baseline.py,chapters/}
+    └── tests/{__init__.py,test_stage_baseline.py,test_stage_admission.py,chapters/}
 ```
 
 03.1 用 jsonschema 校验工具声明与入参。把它列入 harness 的运行依赖，安装后各章复用同一环境；先保存本页所有文件，再从 `my-agent-flow/backend` 运行以下命令：
@@ -316,6 +317,79 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 ```
 
+### 在真正发送前检查请求 {#request-admission}
+
+本基线从空目录开始。先在 `my-agent-flow/backend/packages/harness/myagentflow/context/` 保存下面的模块。图读取一次 schema，绑定模型；每个模型节点先修整旧检查点缺失的工具结果，然后把这份最终输入连同绑定的 schema 交给 `RequestBudget.check`。若把检查放在修整之前，补出的工具回执或后续 05.2 加入的记忆块就会漏算。首次发送与工具回灌遵循同一入口，图状态保留原历史。
+
+调用方按所选模型显式传 `build_graph(model, tools=registry, request_budget=RequestBudget(4096, 512))`。示例中的 4096 与 512 是教学参数，输出预留须匹配模型实际输出设置；未提供 `request_budget` 的旧调用继续使用原接口。本阶段的图没有自动续写，01–02 独立工程在自己的适配器里逐次检查。默认计数器用聊天格式粗估；对于模型专用格式、图片或特殊参数应注入相应计数器。[压缩与容量原理](../02-上下文与短期记忆/01-Context%20Window%20与预算/01-预算规则.md#request-admission)
+
+`my-agent-flow/backend/packages/harness/myagentflow/context/model_request_token_estimate.py`
+
+```python
+"""一、文件说明
+    在发送前核对一份完整请求和输出预留。计数器可以按实际模型适配。
+
+二、目录结构
+    context/model_request_token_estimate.py ← 本文件，最终请求检查
+    agents/lead_agent/history.py 在工具回执配对后调用检查。
+
+三、关键方法
+    estimate_request_tokens 序列化聊天消息和工具定义，估计输入开销。
+    RequestBudget.check 检查输入加输出预留，超窗或计数失败立即报错。
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from langchain_core.messages import BaseMessage, convert_to_openai_messages
+
+
+class RequestBudgetError(ValueError):
+    """最终请求超出本地预算，或输入开销无法可靠取得。"""
+
+
+def estimate_request_tokens(messages: Sequence[BaseMessage], schemas: Sequence[dict]) -> int:
+    """按聊天格式序列化角色、内容块、工具调用和回执 ID，再连同 schema 粗估。"""
+    request = {"messages": convert_to_openai_messages(list(messages))}
+    if schemas:
+        request["tools"] = list(schemas)
+    text = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
+    wide = sum(ord(char) > 0x2E80 for char in text)
+    return wide + (len(text) - wide + 2) // 3
+
+
+@dataclass(frozen=True)
+class RequestBudget:
+    """显式配置本地窗口与输出预留；计数器只返回整份输入的 token 数。"""
+
+    context_length: int
+    output_tokens: int
+    counter: Callable[[Sequence[BaseMessage], Sequence[dict]], int] = estimate_request_tokens
+
+    def __post_init__(self) -> None:
+        if type(self.context_length) is not int or self.context_length < 1:
+            raise ValueError("context_length must be a positive integer")
+        if type(self.output_tokens) is not int or self.output_tokens < 0:
+            raise ValueError("output_tokens must be a nonnegative integer")
+        if not callable(self.counter):
+            raise TypeError("counter must be callable")
+
+    def check(self, messages: Sequence[BaseMessage], schemas: Sequence[dict] = ()) -> None:
+        """等于窗口可发送。失败只报告计数，不把系统提示或工具数据写进错误。"""
+        try:
+            used = self.counter(messages, schemas)
+        except Exception as exc:
+            raise RequestBudgetError("request token counter failed") from exc
+        if type(used) is not int or used < 0:
+            raise RequestBudgetError("request token counter must return a nonnegative integer")
+        if used + self.output_tokens > self.context_length:
+            raise RequestBudgetError(
+                f"input={used} + output={self.output_tokens} exceeds window={self.context_length}"
+            )
+```
+
 先保存模型调用适配。旧版检查点可能留有坏参数或仅有请求 ID 的工具调用。恢复时只调整送入模型的消息副本，原始 SQLite 审计记录仍可读取。新轮次的坏参数在节点写回之前报错。
 
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/history.py`
@@ -325,10 +399,16 @@ class AgentState(TypedDict):
 from langchain_core.messages import AIMessage, ToolMessage
 
 
-def invoke_for_turn(model, messages, *, with_tools: bool):
+def invoke_for_turn(model, messages, *, with_tools: bool, request_budget=None, schemas=()):
     """只修整模型输入副本。旧检查点里缺少结果的请求，其执行结果未知。"""
+    def send(candidate):
+        """核对将交给模型的实际列表，包括补出的工具回执。"""
+        if request_budget is not None:
+            request_budget.check(candidate, schemas)
+        return model.invoke(candidate)
+
     if not with_tools:
-        return model.invoke(messages)
+        return send(messages)
 
     history = []
     pending = {}
@@ -349,7 +429,7 @@ def invoke_for_turn(model, messages, *, with_tools: bool):
                 message = message.model_copy(update={"invalid_tool_calls": [], "additional_kwargs": kwargs})
             pending.update({call["id"]: None for call in message.tool_calls if call.get("id")})
         history.append(message)
-    reply = model.invoke(history)
+    reply = send(history)
     if isinstance(reply, AIMessage) and reply.invalid_tool_calls:
         raise ValueError("工具调用参数无法解析，本轮结束")
     return reply
@@ -383,14 +463,16 @@ def build_graph(
     tools: Any = None,
     tool_executor: Any = None,
     max_tool_rounds: int = 4,
+    request_budget=None,
     on_tool_result: Callable[[str, dict[str, Any], Any, RunnableConfig], None] | None = None,
 ):
     """构造单轮或工具循环图；工具回调是观察点，失败不能改变工具执行结果。"""
     graph = StateGraph(AgentState)
-    bound_model = model.bind_tools(tools.schemas()) if tools is not None else model
+    schemas = tools.schemas() if tools is not None else []
+    bound_model = model.bind_tools(schemas) if tools is not None else model
 
     def call_model(state: AgentState) -> dict:
-        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None)
+        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
         return {"messages": [reply]}
 
     def call_tools(state: AgentState, config: RunnableConfig) -> dict:
@@ -625,3 +707,100 @@ def maybe_persist(text: str, tool_name: str, call_id: str, *, threshold: int = 1
 ## 6. 基线验收
 
 在这个全新目录中先执行初始化命令，然后保存 03.1 的 registry 文件与测试，运行该章测试。之后按 03.1→03.7、04.1→10.3 顺序累加；章节路径统一相对 `my-agent-flow/`，测试命令明确从 `my-agent-flow/backend` 执行。真实模型、渠道与桌面驱动不属于本地离线基线。
+
+### 独立验收发送前检查
+
+新建以下测试，沿用本页建成的图。最后一项特意以不完整的旧检查点开始，确认计数器收到补全回执后的消息，拒绝时模型记录仍为空。
+
+`my-agent-flow/backend/tests/test_stage_admission.py`
+
+```python
+"""一、文件说明
+    从基线正常图入口核对容量等号和工具回灌。
+
+二、覆盖
+    test_graph_budget 边界内请求成功；结果增长时下一次调用被拒绝。
+    test_history_repair 核对补出的缺失结果先进入计数器。
+
+三、运行
+    uv run pytest tests/test_stage_admission.py -q
+"""
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.context.model_request_token_estimate import (
+    RequestBudget,
+    RequestBudgetError,
+)
+
+
+class Recorder:
+    """记录实际请求，返回一批工具调用或最终答复。"""
+
+    def __init__(self):
+        self.calls = []
+        self.schema = None
+
+    def bind_tools(self, schemas):
+        self.schema = schemas
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(list(messages))
+        if len(self.calls) == 1:
+            return AIMessage(content="", tool_calls=[{"name": "echo", "id": "c", "args": {}}])
+        return AIMessage(content="ok")
+
+
+class Registry:
+    """固定工具定义并允许调节回执长度。"""
+
+    def __init__(self, output):
+        self.output = output
+
+    def schemas(self):
+        return [{"description": "echo"}]
+
+    def call(self, name, args):
+        return self.output
+
+
+@pytest.mark.parametrize("size,expected", [(1, 2), (2, 1)])
+def test_graph_budget(size, expected):
+    """系统 1、用户 1、schema 4、预留 3；工具回执长度 1 恰好达到窗口 10。"""
+    model = Recorder()
+
+    def counter(messages, schemas):
+        assert schemas is model.schema
+        return sum(len(m.content) for m in messages) + len(schemas[0]["description"])
+
+    graph = build_graph(model, tools=Registry("x"*size), request_budget=RequestBudget(10, 3, counter))
+    state = {"messages": [SystemMessage(content="s"), HumanMessage(content="q")]}
+    if expected == 2:
+        assert graph.invoke(state)["messages"][-1].content == "ok"
+        assert model.calls[1][-2].tool_calls[0]["id"] == model.calls[1][-1].tool_call_id
+    else:
+        with pytest.raises(RequestBudgetError):
+            graph.invoke(state)
+    assert len(model.calls) == expected
+
+
+def test_history_repair():
+    """补齐回执增加输入，计数失败时没有首次模型调用。"""
+    model = Recorder()
+    def count(messages, schemas):
+        assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c" for m in messages)
+        return 10
+
+    graph = build_graph(model, tools=Registry(""), request_budget=RequestBudget(10, 1, count))
+    with pytest.raises(RequestBudgetError, match="input=10"):
+        graph.invoke({"messages": [AIMessage(content="", tool_calls=[{"name": "echo", "id": "c", "args": {}}]),
+                                   HumanMessage(content="next")]})
+    assert model.calls == []
+```
+
+在 `my-agent-flow/backend` 运行，预期 3 项通过。若第二次调用仍然发生，检查 `invoke_for_turn` 中调用模型的两个分支是否都经过 `send`。
+
+```bash
+uv run pytest tests/test_stage_admission.py -q
+```

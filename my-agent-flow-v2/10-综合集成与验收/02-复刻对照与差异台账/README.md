@@ -55,6 +55,16 @@ uv run pytest tests/chapters/test_trace_integrity.py tests/chapters/test_ch11_05
 
 仿写代码对照见 [`t:test_demos.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_demos.py)、[`t:test_ch13_01_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch13_01_e2e.py)。
 
+### 从候选历史到实际发送
+
+沿用 [03 基线准入](../../03-工具与行动/03-stage-baseline.md#request-admission)。`ContextManager.prepare` 输出策略名、候选消息与软估算；例如窗口 100、预留 120、当前轮 600 个英文字符时，滑窗会完整留下最新一轮，软估算仍为 324。演示将摘要候选交给有显式 `RequestBudget(500, 50)` 的图，发送前核对最终消息。预算错误可以区别于普通摘要服务错误，因而不会回退为发送超长的完整历史。实际项目还在图内接入策略、摘要和每次续写；本阶段练习图沿用 03 的工具循环，续写实验在独立工程 02.3。
+
+在 `my-agent-flow/backend` 复跑 03 基线及 05.2 记忆注入的 4 项准入测试，确认前面保留的工具与记忆接线仍经过最终检查。
+
+```bash
+uv run pytest tests/test_stage_admission.py -q
+```
+
 ### 按顺序保存本章文件
 
 本章第一次交付六个脚本。前缀是历史命名，统一使用 03 篇起建立的 myagentflow 包。模型、工具、检查点和记忆使用前文真实模块；上下文脚本先压缩历史，再将结果交给图。每个脚本内部先断言行为，再输出首行。
@@ -62,23 +72,38 @@ uv run pytest tests/chapters/test_trace_integrity.py tests/chapters/test_ch11_05
 `my-agent-flow/backend/packages/harness/myagentflow/context/budget.py`
 
 ```python
-"""上下文预算：估算、阈值、封顶。"""
+# my-agent-flow/backend/packages/harness/myagentflow/context/budget.py
+"""一、文件说明
+    上下文预算：估算、阈值、封顶。
+    压缩阈值和回填目标只指导历史选择。发送前的容量检查见 model_request_token_estimate.py。
+
+二、目录结构
+    packages/harness/myagentflow/context/
+    ├── __init__.py
+    └── budget.py  ← 本文件
+
+三、关键方法
+    estimate_tokens()    粗估：中文约 1 字 1 token，非宽字符约 3 字符 1 token，可能高估或低估。
+    compact_threshold()  压缩触发阈值：上下文比例与绝对上限取较小值。
+    should_compact()     当前 token 数是否达到压缩阈值。
+    refill_target()      压缩后的回填目标：按同轮/跨轮比例把阈值换算成可用预算。
+"""
 from __future__ import annotations
 
-# 模型没写 context_length 时按 256K 估：宁可高估窗口，也不要低估后把请求截断
+# 教学软策略默认值，沿用 EvoFlow model_context_length.py 的缺省窗口。
 DEFAULT_CONTEXT = 256_000
 # 用到窗口 90% 就触发压缩：留 10% 给「压缩本身也要占上下文」
 AUTO_COMPACT_RATIO = 0.9
-# 绝对上限 150K：实测超过这个量 TTFT 会从 2s 级飙到 10s 级
+# 上游常规压缩线另有 150K 默认封顶；该值不代表供应商窗口或性能保证。
 ABSOLUTE_CAP = 150_000          # 对应 EVOFLOW_COMPACT_ABSOLUTE_TOKENS
-# 压缩后把上下文回填到目标值的 122%（多留一点，减少连续压缩次数）
-POST_COMPRESS_REFILL = 1.22     # 压缩后回填到目标的 122%
+# 用阈值除以回填系数，为新消息留空间。
+POST_COMPRESS_REFILL = 1.22
 # 同一轮内再次回填的放大系数：1.5 倍，避免「刚压缩完又立刻超阈值」
 SAME_TURN_REFILL = 1.5
 
 
 def estimate_tokens(text: str) -> int:
-    """粗估：中文约 1 字 1 token，英文约 4 字符 1 token。宁可高估。"""
+    """粗估：中文约 1 字 1 token，非宽字符约 3 字符 1 token，可能高估或低估。"""
     if not text:
         return 0
     cjk = sum(1 for ch in text if ord(ch) > 0x2E80)
@@ -134,11 +159,12 @@ def layered_quotas(
     }
 ```
 
-摘要器是可替换回调，也可能走模型请求。失败时记录异常类型，返回空摘要，让 prepare 使用滑窗；告警不记录被压缩的会话正文。
+摘要可来自本地回调或独立模型。内置摘要模型先对自己的提示计数，普通服务故障记录异常类型并退回滑窗。预算超限和计数失败原样抛出，随后主模型不会发送这个请求。下面的模块与 03 基线共用 `RequestBudget`。
 
 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`
 
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py
 """一、文件说明
     为本次模型调用选择完整历史、滑动窗口或摘要。
 
@@ -168,6 +194,10 @@ from myagentflow.context.budget import (
     estimate_tokens,
     layered_quotas,
     refill_target,
+)
+from myagentflow.context.model_request_token_estimate import (
+    RequestBudget,
+    RequestBudgetError,
 )
 
 logger = logging.getLogger(__name__)
@@ -287,8 +317,11 @@ def _summary_prompt(messages: list[BaseMessage]) -> list[BaseMessage]:
     ]
 
 
-def _model_summarizer(model: Any, messages: list[BaseMessage]) -> str:
-    reply = model.invoke(_summary_prompt(messages))
+def _model_summarizer(model: Any, messages: list[BaseMessage], budget: RequestBudget | None) -> str:
+    prompt = _summary_prompt(messages)
+    if budget is not None:
+        budget.check(prompt)
+    reply = model.invoke(prompt)
     text = _content_text(getattr(reply, "content", "")).strip()
     if not text:
         raise ValueError("summarizer returned empty content")
@@ -333,6 +366,7 @@ class ContextManager:
         *,
         reserved_tokens: int = 0,
         tool_tokens: int = 0,
+        request_budget: RequestBudget | None = None,
     ) -> PreparedContext:
         # 先裁旧工具结果：它们通常占得最多，且不影响当前轮语义。
         messages = prune_tool_results(messages)
@@ -345,32 +379,38 @@ class ContextManager:
             tool_tokens=tool_tokens,
             tool_result_tokens=tool_result_tokens,
         )
-        reserved = max(0, reserved_tokens) + max(0, tool_tokens)
-        before = count_message_tokens(messages) + reserved
+        external = max(0, reserved_tokens) + max(0, tool_tokens)
+        before = count_message_tokens(messages) + external
         strategy = self.pick_strategy(before)
         if strategy == "full":
             return PreparedContext(list(messages), "full", before, before)
+
+        # 系统指令独立保留，旧轮的选择与摘要只处理对话消息。
+        system = [m for m in messages if isinstance(m, SystemMessage)]
+        messages = [m for m in messages if not isinstance(m, SystemMessage)]
+        reserved = external + count_message_tokens(system)
 
         if strategy == "sliding_window":
             budget = max(
                 1,
                 min(int(self.context_length * self.full_ratio) - reserved, quotas["history"]),
             )
-            prepared = self._slide(messages, budget)
+            prepared = [*system, *self._slide(messages, budget)]
             return PreparedContext(
                 prepared,
                 "sliding_window",
                 before,
-                count_message_tokens(prepared) + reserved,
+                count_message_tokens(prepared) + external,
             )
 
-        prepared, summarized = self._summarize(messages, reserved, quotas["history"])
+        prepared, summarized = self._summarize(messages, reserved, quotas["history"], request_budget)
+        prepared = [*system, *prepared]
         if summarized:
             return PreparedContext(
                 prepared,
                 "summary",
                 before,
-                count_message_tokens(prepared) + reserved,
+                count_message_tokens(prepared) + external,
                 True,
             )
         # 摘要不可用（无模型/旧消息不足/调用失败）时退化为滑窗，不让整轮失败。
@@ -378,12 +418,12 @@ class ContextManager:
             1,
             min(int(self.context_length * self.full_ratio) - reserved, quotas["history"]),
         )
-        prepared = self._slide(messages, budget)
+        prepared = [*system, *self._slide(messages, budget)]
         return PreparedContext(
             prepared,
             "sliding_window",
             before,
-            count_message_tokens(prepared) + reserved,
+            count_message_tokens(prepared) + external,
         )
 
     def _slide(self, messages: list[BaseMessage], budget: int) -> list[BaseMessage]:
@@ -405,6 +445,7 @@ class ContextManager:
         messages: list[BaseMessage],
         reserved_tokens: int,
         history_quota: int | None = None,
+        request_budget: RequestBudget | None = None,
     ) -> tuple[list[BaseMessage], bool]:
         groups = split_message_groups(messages)
         if len(groups) <= _MIN_KEEP_GROUPS:
@@ -429,8 +470,9 @@ class ContextManager:
         if cut_at <= 0:
             return list(messages), False
 
+        # 切点左侧才交给摘要器；右侧的近期对话整组保留，调用工具和收到结果仍能对应。
         old = [m for g in groups[:cut_at] for m in g]
-        summary = self._run_summarizer(old)
+        summary = self._run_summarizer(old, request_budget)
         if not summary:
             return list(messages), False
         max_summary_tokens = max(200, int(target * _SUMMARY_RATIO))
@@ -438,12 +480,15 @@ class ContextManager:
         summary_msg = SystemMessage(content=f"{SUMMARY_MARKER}\n{summary}")
         return [summary_msg, *[m for g in keep for m in g]], True
 
-    def _run_summarizer(self, old: list[BaseMessage]) -> str:
+    def _run_summarizer(self, old: list[BaseMessage], request_budget: RequestBudget | None) -> str:
         try:
+            # 优先用调用者提供的摘要器，离线测试可在这里替换模型。返回空串表示本次摘要不可用。
             if callable(self.summarizer):
                 return str(self.summarizer(old) or "").strip()
             if self.model is not None:
-                return _model_summarizer(self.model, old)
+                return _model_summarizer(self.model, old, request_budget)
+        except RequestBudgetError:
+            raise
         except Exception as exc:
             logger.warning("summary unavailable: %s", type(exc).__name__)
             return ""
@@ -593,6 +638,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.context.model_request_token_estimate import RequestBudget
 from myagentflow.context.short_term import SUMMARY_MARKER, ContextManager
 
 KEY_FACT = "交付日期是 11 月 30 日"
@@ -640,7 +686,7 @@ def _build_history() -> list:
 def main() -> int:
     history = _build_history()
     manager = ContextManager(context_length=500, summarizer=_extractive_summarizer)
-    prepared = manager.prepare(history)
+    prepared = manager.prepare(history, request_budget=RequestBudget(500, 50))
 
     summary_message = prepared.messages[0]
     checks = {
@@ -657,7 +703,7 @@ def main() -> int:
         return 1
 
     model = RecordingModel()
-    graph = build_graph(model)
+    graph = build_graph(model, request_budget=RequestBudget(500, 50))
     graph.invoke({"messages": prepared.messages})
     graph_saw_summary = (
         bool(model.seen)
