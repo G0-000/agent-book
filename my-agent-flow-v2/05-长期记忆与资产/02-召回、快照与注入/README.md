@@ -1046,6 +1046,7 @@ def test_turn_memory_budget():
     model = Recorder()
 
     def count(messages, schemas):
+        """断言记忆已作为系统消息出现在问题前，再返回正文总长度；加上预留后应在首调前拒绝。"""
         assert [m.content for m in messages] == ["背景", "q"]
         return sum(len(m.content) for m in messages)
 

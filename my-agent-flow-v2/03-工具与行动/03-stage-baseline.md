@@ -319,6 +319,8 @@ class AgentState(TypedDict):
 
 ### 在真正发送前检查请求 {#request-admission}
 
+构造预算时先检查配置。窗口取正整数，输出预留可以为零；配置中的布尔开关不具备 token 数量的含义。有效配置可以复用，每一份请求再单独计算能否放入窗口。
+
 本基线从空目录开始。先在 `my-agent-flow/backend/packages/harness/myagentflow/context/` 保存下面的模块。图读取一次 schema，绑定模型；每个模型节点先修整旧检查点缺失的工具结果，然后把这份最终输入连同绑定的 schema 交给 `RequestBudget.check`。若把检查放在修整之前，补出的工具回执或后续 05.2 加入的记忆块就会漏算。首次发送与工具回灌遵循同一入口，图状态保留原历史。
 
 调用方按所选模型显式传 `build_graph(model, tools=registry, request_budget=RequestBudget(4096, 512))`。示例中的 4096 与 512 是教学参数，输出预留须匹配模型实际输出设置；未提供 `request_budget` 的旧调用继续使用原接口。本阶段的图没有自动续写，01–02 独立工程在自己的适配器里逐次检查。默认计数器用聊天格式粗估；对于模型专用格式、图片或特殊参数应注入相应计数器。[压缩与容量原理](../02-上下文与短期记忆/01-Context%20Window%20与预算/01-预算规则.md#request-admission)
@@ -369,6 +371,10 @@ class RequestBudget:
     counter: Callable[[Sequence[BaseMessage], Sequence[dict]], int] = estimate_request_tokens
 
     def __post_init__(self) -> None:
+        """构造预算时检查窗口为正整数、输出预留为非负整数，计数器必须可调用。
+
+        bool 是 int 的子类，True 和 False 不能表示 token 配额，因此这里检查精确类型。
+        配置错误在模型调用前抛出；具体输入加预留能否装入窗口，由 check 逐次判断。"""
         if type(self.context_length) is not int or self.context_length < 1:
             raise ValueError("context_length must be a positive integer")
         if type(self.output_tokens) is not int or self.output_tokens < 0:
@@ -710,7 +716,7 @@ def maybe_persist(text: str, tool_name: str, call_id: str, *, threshold: int = 1
 
 ### 独立验收发送前检查
 
-新建以下测试，沿用本页建成的图。最后一项特意以不完整的旧检查点开始，确认计数器收到补全回执后的消息，拒绝时模型记录仍为空。
+新建以下测试，沿用本页建成的图。Recorder 在 invoke 入口记一笔，所以工具回执变长后，调用数可直接说明第二次发送是否发生。Registry 固定工具行为，让用例只改变回执长度。最后一项特意以不完整的旧检查点开始，确认计数器收到补全回执后的消息，拒绝时模型记录仍为空。
 
 `my-agent-flow/backend/tests/test_stage_admission.py`
 
@@ -738,14 +744,17 @@ class Recorder:
     """记录实际请求，返回一批工具调用或最终答复。"""
 
     def __init__(self):
+        """建立空调用列表并清空已绑定定义，首调被拒绝时 calls 仍为空。"""
         self.calls = []
         self.schema = None
 
     def bind_tools(self, schemas):
+        """保存传入的 schema 对象供计数器核对，并返回可调用的替身。"""
         self.schema = schemas
         return self
 
     def invoke(self, messages):
+        """每次保存消息副本，首次要求调用 echo，第二次返回最终答复。"""
         self.calls.append(list(messages))
         if len(self.calls) == 1:
             return AIMessage(content="", tool_calls=[{"name": "echo", "id": "c", "args": {}}])
@@ -756,12 +765,15 @@ class Registry:
     """固定工具定义并允许调节回执长度。"""
 
     def __init__(self, output):
+        """保存测试给定的回执，用其长度控制工具后请求的大小。"""
         self.output = output
 
     def schemas(self):
+        """返回描述为 echo 的单项定义，在字符计数器中占四个字符。"""
         return [{"description": "echo"}]
 
     def call(self, name, args):
+        """收到工具名和参数后返回预设回执，使边界测试只需改变回执长度。"""
         return self.output
 
 
@@ -771,6 +783,7 @@ def test_graph_budget(size, expected):
     model = Recorder()
 
     def counter(messages, schemas):
+        """确认计数用的正是模型绑定的定义，再把各条正文长度和工具描述长度相加。"""
         assert schemas is model.schema
         return sum(len(m.content) for m in messages) + len(schemas[0]["description"])
 
@@ -789,6 +802,7 @@ def test_history_repair():
     """补齐回执增加输入，计数失败时没有首次模型调用。"""
     model = Recorder()
     def count(messages, schemas):
+        """先断言缺失的回执已补齐，再固定返回 10。加上预留即超窗，外层检查模型零调用。"""
         assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c" for m in messages)
         return 10
 

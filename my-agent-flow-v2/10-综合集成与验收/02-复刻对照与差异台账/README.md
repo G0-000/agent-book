@@ -159,7 +159,9 @@ def layered_quotas(
     }
 ```
 
-摘要可来自本地回调或独立模型。内置摘要模型先对自己的提示计数，普通服务故障记录异常类型并退回滑窗。预算超限和计数失败原样抛出，随后主模型不会发送这个请求。下面的模块与 03 基线共用 `RequestBudget`。
+从 prepare 开始跟一轮请求：先把系统消息留出，再从其余消息中挑出待摘要的旧轮。近期一轮连同工具回执完整保留。策略返回 PreparedContext，图会在发给主模型前按最终内容检查。
+
+摘要可来自本地回调或独立模型。自定义回调只收到旧轮，若内部调用其他模型，需自行检查那份请求。内置摘要模型先对自己的提示计数，普通服务故障记录异常类型并退回滑窗。预算超限和计数失败原样抛出，随后主模型不会发送这个请求。下面的模块与 03 基线共用 `RequestBudget`。
 
 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`
 
@@ -318,6 +320,10 @@ def _summary_prompt(messages: list[BaseMessage]) -> list[BaseMessage]:
 
 
 def _model_summarizer(model: Any, messages: list[BaseMessage], budget: RequestBudget | None) -> str:
+    """把旧轮转成摘要请求，返回去掉首尾空白的摘要文本。
+
+    摘要模型收到一条压缩指令和一条对话记录。传入 budget 时，先校验这两条消息
+    和该预算的输出预留，工具定义为空。通过后才调用模型，空回复抛出 ValueError。"""
     prompt = _summary_prompt(messages)
     if budget is not None:
         budget.check(prompt)
@@ -369,6 +375,12 @@ class ContextManager:
         request_budget: RequestBudget | None = None,
     ) -> PreparedContext:
         # 先裁旧工具结果：它们通常占得最多，且不影响当前轮语义。
+        """根据消息和外部预留选择候选历史，返回带策略及前后估算值的 PreparedContext。
+
+        系统消息留在 full 候选中。需要裁剪时先取出全部系统消息，从历史额度中扣除
+        它们的估算开销，再完整放回。统计候选总量时只另加外部预留和工具额度。
+        request_budget 传给内置摘要请求。最后一轮即使超过软目标也会保留，
+        主模型能否发送仍由调用方按最终消息、工具定义和输出预留检查。"""
         messages = prune_tool_results(messages)
         tool_result_tokens = sum(
             message_tokens(m) for m in messages if isinstance(m, ToolMessage)
@@ -447,6 +459,12 @@ class ContextManager:
         history_quota: int | None = None,
         request_budget: RequestBudget | None = None,
     ) -> tuple[list[BaseMessage], bool]:
+        """从已分离系统消息的对话中选出整轮后缀，返回候选消息和是否生成摘要。
+
+        用回填目标扣除预留，再应用历史配额。从最新一轮向前选，工具调用和同轮回执
+        一起保留。只将切点之前的旧轮及 request_budget 交给摘要分派。
+        有摘要则加标记并置于近期整轮之前；没有可摘要的旧轮或可用摘要则返回原列表
+        的副本和 False，由 prepare 选择滑窗。"""
         groups = split_message_groups(messages)
         if len(groups) <= _MIN_KEEP_GROUPS:
             return list(messages), False
@@ -481,6 +499,11 @@ class ContextManager:
         return [summary_msg, *[m for g in keep for m in g]], True
 
     def _run_summarizer(self, old: list[BaseMessage], request_budget: RequestBudget | None) -> str:
+        """把旧轮交给自定义回调或内置模型，返回摘要文本；空串表示摘要不可用。
+
+        自定义回调只接收旧轮，若它另调模型，应自行检查那次实际请求。内置模型接收
+        request_budget。普通服务异常只记录类型并返回空串，RequestBudgetError 原样
+        向上传播，让调用方在发送前停止。"""
         try:
             # 优先用调用者提供的摘要器，离线测试可在这里替换模型。返回空串表示本次摘要不可用。
             if callable(self.summarizer):
