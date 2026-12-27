@@ -1,52 +1,35 @@
-# 第 09.4 章　身份、组织、ACL 与 Workspace
+# 第 09.4 章　把身份与会话归属接到 HTTP 入口
 
-[章节目录](../README.md#章节) · [agent_learning · 身份与资源作用域](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/04_data_protection.md)
+[本篇目录](../README.md#章节) · [接口权限与可观测评估](../../知识进阶/09-接口权限与可观测评估.md)
 
-**知识点**　身份回答谁在访问，ACL 根据动作与资源给许可，工作区提供资源边界。相同 run_id 可以存在于不同作用域。
+## 1. 先跟一次请求
 
-**动手观察**　用 09 篇对比 owner、同工作区另一用户和另一工作区三次读取；解释哪一步检查工作区，哪一步限定事件所有者。
+Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当只显示各自的会话。Alice 切换到 blue 后，即使还记得 red 中的会话 ID，也不能读历史、查看产物或追加消息。每个入口都要回答三个问题：凭证是谁签的？本次准许什么动作？数据库把该资源登记给哪个工作区的谁？
 
-[本篇导航](../README.md)
+**先读 EvoFlow。** 在网关 `verify_bearer_token` 中跟到令牌仓储的 `verify_token`，再看 `get_caller_ctx` 如何从校验结果构建调用者。单独读 `can_access_ref` 如何结合资源引用和授权，再读 `workspace_path_visible_to_principal` 如何决定路径可见。这些函数分属不同入口；源码对照不意味着所有 EvoFlow 路由都走同一条链。[网关身份](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/auth.py#L48) · [资源授权](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/authz/acl_store.py#L213) · [工作区可见性](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/authz/workspace_visibility.py#L100)
 
-## 0. 前置与目录结构
+**再回到仿写项目。** 04.1 的会话目录和消息表以线程 ID 关联，04.2 的检查点用同一 ID 读状态，04.4 学过可撤销的分享快照。09.1–09.3 的本地网关服务单个可信操作者。本章新增一个可独立启动的受保护模式，用 PyJWT 在本地验证事先签发的短期令牌。FastAPI 的 HTTPBearer 只拆出 Bearer 凭证；验证库固定算法、签发者、受众，要求有效期、主体、工作区和动作字段。通过校验后才构造 Principal。09.5 的手写字段练习不参与此入口。
 
-**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
+**读写共有一个判断。** 工作区一致仅说明属于同一资源范围，还要比较会话属主。动作是第二道上限，只读凭证即使属于本人也不能发言。身份无效返回 401；只读凭证写入返回 403；不可见与不存在均返回 404。列表先在 SQL 内连接归属表并限定主体，再排序和分页。否则其他人的记录会挤掉本页条目。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属，读取历史，让模型生成，然后在写事务中复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。数据库拒绝与模型已生成后的并发冲突具有不同的副作用。
 
-**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
+**从旧笔记走到实测。** v1 的 Principal/ACL/Workspace 图给出了主体到资源的阅读顺序。旧笔记《敏感数据保护》的“数据最小化原则”在这里落到两个决定：健康检查只给存活状态，产物 API 只返回登记的元数据。权限测试再断言拒绝分支没有读取 saver、调用模型或工具、写入数据库。[旧版身份章](../../../my-agent-flow/11-身份组织与运维治理/01-Principal-ACL与Workspace.md) · [敏感数据保护](../../../agent-learning/chapter_21_security/04_data_protection.md)
 
-- `packages/harness/myagentflow/authz/` 中的 `acl.py`。
-- `tests/chapters/` 中的 `test_ch11_01_acl.py`。
+以上源码和资料于 2026-12-28 核对。框架、校验库和事务语义分别见 [FastAPI HTTPBearer](https://fastapi.tiangolo.com/reference/security/#fastapi.security.HTTPBearer)、[PyJWT decode](https://pyjwt.readthedocs.io/en/stable/api.html#jwt.decode) 和 [SQLite 事务](https://www.sqlite.org/lang_transaction.html)。
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+## 2. 文件和实现顺序 {#implementation}
 
-## 1. 功能与知识点
+承接 09.3，在 `my-agent-flow/backend` 工作。目录按调用顺序阅读，实际保存按下面的步骤进行。
 
-用两个身份验证工作区和组织范围内的资源可见性。
+- `pyproject.toml` 加入凭证验证依赖。
+- `packages/harness/myagentflow/authz/acl.py` 与 `session_access.py` 定义动作判断、归属和事务；`persistence/db.py` 装配表结构。
+- `app/gateway/entry_auth.py` 验证主体，`protected.py` 声明公开与私有入口，`main.py` 在启动时选择模式。
+- `tests/chapters/test_ch11_01_acl.py` 保留组件断言，`test_entry_auth.py` 从 HTTP 入口贯穿上述层。
 
-- 认证确认 principal，授权用 ACL 或角色判断动作与资源的组合。
-- owner、workspace 和组织范围参与可见性判定。
+### 2.1 先让单资源动作可解释
 
-### 身份从可信入口传递
-
-principal 由认证入口建立，再用于资源查询与写入的授权。请求体中的 owner、workspace 或 namespace 不能自行授予访问权；即便资源 ID 已知，也必须逐请求核对归属。本章组件用两个身份演示可见性，真实 HTTP 装配仍需同样的正反用例，不能用字符串命名空间替代认证。
-
-### 原理与调用逻辑：资源授权应遍布所有入口
-
-can根据可信主体、角色、资源和动作决策。所有者匹配之外还要考虑workspace，读取、写入、分享、导出应分别检查。来自请求参数的身份不能直接当作可信主体。
-
-**带着问题实现：** 不仅测can函数，还要检查HTTP、分享链接、渠道和后台任务的调用位置。正文若仅提供授权函数，即标为局部实现，避免宣称全站多租户隔离已完成。
-
-跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
-
-## 2. 最小实现 {#implementation}
-
-原仓从工作区路由读可见性检查，再对照 principals、acl_store、workspace_visibility 与 organizations，确认主体、动作和资源如何关联。
-
-### 2.1 本章实现步骤
-
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py` 先定义 `ROLES` 和 `Resource`，再写 `can` 的属主短路与角色权限判断。运行 `uv run pytest tests/chapters/test_ch11_01_acl.py -q`，检查属主可删、viewer 不能写、member 能写、无角色不能读。
+先新建 ACL 模块。属主有资源动作权限；共享资源可查角色表。下面的私有会话入口只允许属主，因此调用 can 时角色表为空，还要独立核对工作区和凭证动作。
 
 my-agent-flow/backend/packages/harness/myagentflow/authz/acl.py
 
@@ -75,24 +58,473 @@ def can(principal: str, roles: dict[str, str], resource: Resource, action: str) 
     return action in ROLES.get(role, set())
 ```
 
-用仿写的 Resource 与 can 构建两个主体，练习 owner 和组角色。给同一次查询分别记录允许和拒绝的判定来源。
+### 2.2 安装校验库，再登记归属
 
-仿写代码对照见 [`h:authz/acl.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/authz/acl.py)、[`t:test_ch11_01_acl.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_01_acl.py)。
+按差异修改已有项目声明，保留原依赖。保存后在 backend 执行 `uv sync --group dev`。
 
-## 3. 内嵌测试
+`my-agent-flow/backend/pyproject.toml`
 
-本节测试命令均在 `my-agent-flow/backend` 执行。
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_01_acl.py -q
+```diff
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1 +1 @@
+-dependencies = ["myagentflow-harness", "fastapi>=0.115", "httpx>=0.28", "uvicorn>=0.34", "langchain-openai>=1.1"]
++dependencies = ["myagentflow-harness", "fastapi>=0.115", "httpx>=0.28", "uvicorn>=0.34", "langchain-openai>=1.1", "PyJWT>=2.12,<3"]
 ```
 
-组件用例能断言应访问的资源与拒绝访问的资源；产品验收再测列表、详情、下载和跨 workspace 的越权路径。
+新建以下模块。先读 create_session 的两次 INSERT，再读列表的 WHERE 和 LIMIT。assign_legacy 的输入只能来自管理员核实的离线映射；原会话没有归属时不会出现在列表中。最后读 commit_turn 的版本比较，留意模型调用在事务之外。
 
-### 3.1 完整测试文件（可直接保存后运行）
+`my-agent-flow/backend/packages/harness/myagentflow/authz/session_access.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/authz/session_access.py
+"""一、文件说明
+把已认证主体与一条会话绑定。没有归属记录的历史行默认不可见。
+
+二、目录结构
+authz/acl.py 提供单资源动作判断；本文件负责工作区、归属表和事务。
+
+三、关键方法
+create_session 同时登记两行，visible_sessions 先过滤后分页，
+owns_session 检查具体资源，assign_legacy 只供离线管理员逐项迁移。
+"""
+
+import time
+from dataclasses import dataclass
+from uuid import uuid4
+
+from myagentflow.authz.acl import Resource, can
+from myagentflow.persistence.chat_message_repositories import insert_message
+from myagentflow.persistence.db import db_connection_lock, get_db
+
+
+@dataclass(frozen=True)
+class Principal:
+    """签发者确认的用户、当前工作区和本凭证允许的动作范围。"""
+
+    subject: str
+    workspace: str
+    writable: bool
+
+
+OWNERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS session_owners (
+    session_key TEXT PRIMARY KEY NOT NULL,
+    workspace TEXT NOT NULL,
+    owner TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_session_owners_scope ON session_owners(workspace, owner);
+CREATE TRIGGER IF NOT EXISTS session_owner_cleanup AFTER DELETE ON sessions
+BEGIN
+    DELETE FROM session_owners WHERE session_key = OLD.session_key;
+END;
+"""
+
+
+def create_session(actor: Principal, title: str) -> str:
+    """由服务端分配新 ID；第二次 INSERT 失败时，第一行也必须回滚。"""
+    if not actor.writable:
+        raise PermissionError("read-only")
+    key, now = uuid4().hex, time.time()
+    db = get_db()
+    with db_connection_lock(), db:
+        db.execute(
+            "INSERT INTO sessions(session_key,title,created_at,updated_at) VALUES(?,?,?,?)",
+            (key, title, now, now),
+        )
+        db.execute(
+            "INSERT INTO session_owners(session_key,workspace,owner) VALUES(?,?,?)",
+            (key, actor.workspace, actor.subject),
+        )
+    return key
+
+
+def visible_sessions(actor: Principal, limit: int, offset: int) -> list[dict]:
+    """JOIN 排除未迁移行；双重排序保证更新时间相同也有稳定顺序。"""
+    with db_connection_lock():
+        rows = (
+            get_db()
+            .execute(
+                """
+            SELECT s.session_key,s.title,s.created_at,s.updated_at
+            FROM sessions s JOIN session_owners o USING(session_key)
+            WHERE o.workspace=? AND o.owner=?
+            ORDER BY s.updated_at DESC,s.session_key LIMIT ? OFFSET ?
+        """,
+                (actor.workspace, actor.subject, limit, offset),
+            )
+            .fetchall()
+        )
+    return [
+        dict(zip(("session_key", "title", "created_at", "updated_at"), r)) for r in rows
+    ]
+
+
+def owns_session(actor: Principal, key: str, action: str) -> bool:
+    """签名声明限定动作上限；同工作区内，私有会话只给资源属主。"""
+    if action not in {"read", "write"} or (action == "write" and not actor.writable):
+        return False
+    with db_connection_lock():
+        row = (
+            get_db()
+            .execute(
+                """
+            SELECT o.owner FROM sessions s JOIN session_owners o USING(session_key)
+            WHERE s.session_key=? AND o.workspace=?
+        """,
+                (key, actor.workspace),
+            )
+            .fetchone()
+        )
+    return bool(
+        row and can(actor.subject, {}, Resource("session", key, row[0]), action)
+    )
+
+
+def assign_legacy(mapping: dict[str, tuple[str, str]]) -> None:
+    """离线导入已审定的 ID → (工作区, 用户)；冲突或缺行回滚整批，同一映射可重放。"""
+    db = get_db()
+    with db_connection_lock(), db:
+        db.execute("BEGIN IMMEDIATE")
+        for key, (workspace, owner) in mapping.items():
+            if not all(
+                isinstance(v, str) and v.strip() == v and v
+                for v in (key, workspace, owner)
+            ):
+                raise ValueError("空或不规范的归属字段")
+            row = db.execute(
+                "SELECT 1 FROM sessions WHERE session_key=?", (key,)
+            ).fetchone()
+            if not row:
+                raise ValueError("映射中的会话不存在")
+            existing = db.execute(
+                "SELECT workspace,owner FROM session_owners WHERE session_key=?", (key,)
+            ).fetchone()
+            if existing is None:
+                db.execute(
+                    "INSERT INTO session_owners VALUES(?,?,?)", (key, workspace, owner)
+                )
+            elif existing != (workspace, owner):
+                raise ValueError("已登记其他归属")
+
+
+def commit_turn(
+    actor: Principal, key: str, previous_seq: int, question: str, answer: str
+) -> bool:
+    """模型在事务外生成；事务内复验归属和历史版本，再一起保存问答。"""
+    db = get_db()
+    with db_connection_lock(), db:
+        db.execute("BEGIN IMMEDIATE")
+        if not owns_session(actor, key, "write"):
+            raise PermissionError("session unavailable")
+        latest = db.execute(
+            "SELECT COALESCE(MAX(seq),0) FROM chat_messages WHERE thread_id=?", (key,)
+        ).fetchone()[0]
+        if latest != previous_seq:
+            return False
+        insert_message(db, key, "user", question)
+        insert_message(db, key, "assistant", answer)
+        db.execute(
+            "UPDATE sessions SET updated_at=? WHERE session_key=?", (time.time(), key)
+        )
+        return True
+```
+
+把归属表和清理触发器接入建表过程。原会话和消息保留，旧库首次打开会创建一张空的归属表。
+
+`my-agent-flow/backend/packages/harness/myagentflow/persistence/db.py`
+
+```diff
+--- a/packages/harness/myagentflow/persistence/db.py
++++ b/packages/harness/myagentflow/persistence/db.py
+@@ -1 +1,2 @@
++    from myagentflow.authz.session_access import OWNERS_SCHEMA
+     from myagentflow.persistence.chat_message_repositories import CHAT_MESSAGES_SCHEMA
+@@ -4 +5 @@
+-    conn.executescript(SESSIONS_SCHEMA + CHAT_MESSAGES_SCHEMA)
++    conn.executescript(SESSIONS_SCHEMA + CHAT_MESSAGES_SCHEMA + OWNERS_SCHEMA)
+```
+
+### 2.3 把已验证的令牌变成 Principal
+
+新建认证模块。网关从自己的进程配置读取密钥。调用方只能提供身份凭证，无法用正文或自报身份头选择用户。学习环境使用同一个可信签发进程与校验端约定的 HS256 密钥，普通调用者只持有短期令牌。
+
+`my-agent-flow/backend/app/gateway/entry_auth.py`
+
+```python
+# my-agent-flow/backend/app/gateway/entry_auth.py
+"""一、文件说明
+把 Bearer 凭证转换成可信主体，配置缺失或拼错时终止受保护启动。
+
+二、目录结构
+gateway/main.py 选择模式，protected.py 声明路由，authz/session_access.py 判断归属。
+
+三、关键方法
+gateway_mode 读取部署选择；signing_key 固定启动密钥；current_actor 验签并验证声明。
+"""
+
+import os
+from typing import Annotated
+
+import jwt
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from myagentflow.authz.session_access import Principal
+
+ISSUER = "my-agent-flow-lab"
+AUDIENCE = "my-agent-flow-gateway"
+bearer = HTTPBearer(auto_error=False)
+
+
+def gateway_mode() -> str:
+    """只有缺省值进入本地路线；显式空串或拼错模式都应中止启动。"""
+    mode = os.environ.get("MYAF_GATEWAY_MODE", "local")
+    if mode not in {"local", "protected"}:
+        raise ValueError("MYAF_GATEWAY_MODE 必须为 local 或 protected")
+    return mode
+
+
+def signing_key() -> bytes:
+    """密钥由签发端和网关预先配置，调用方不能随请求选择密钥。"""
+    key = os.environ.get("MYAF_GATEWAY_KEY", "").encode()
+    if len(key) < 32:
+        raise ValueError("受保护模式要求至少 32 字节的随机签名密钥")
+    return key
+
+
+def current_actor(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> Principal:
+    """只使用经库校验且符合本服务形状的声明；请求体和其他请求头不参与。"""
+    denied = HTTPException(
+        401, "需要有效的访问凭证", headers={"WWW-Authenticate": "Bearer"}
+    )
+    if credentials is None:
+        raise denied
+    try:
+        claims = jwt.decode(
+            credentials.credentials,
+            request.app.state.signing_key,
+            algorithms=["HS256"],
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            options={"require": ["exp", "iss", "aud", "sub", "workspace", "access"]},
+        )
+        subject, workspace = claims["sub"], claims["workspace"]
+        if not all(
+            isinstance(v, str) and v and v == v.strip() for v in (subject, workspace)
+        ):
+            raise ValueError("invalid identity")
+        if claims["access"] not in ("read", "write") or type(claims["exp"]) is not int:
+            raise ValueError("invalid access or expiry")
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
+        raise denied from None
+    return Principal(subject, workspace, claims["access"] == "write")
+```
+
+### 2.4 只挂载完成归属检查的能力
+
+跟一次 `POST /api/chat`：Turn 校验输入 → current_actor 验证凭证 → require_session 判断资源和动作 → 读最近 50 条消息 → 调用文本模型 → commit_turn 保存两行。产物入口在 require_session 后读取指定检查点。公开分享允许持链接者读取当时的快照；缺快照的旧链接返回 410，冻结的空数组仍然有效。这里关闭分享管理，已有链接由可信管理员离线撤销。
+
+`my-agent-flow/backend/app/gateway/protected.py`
+
+```python
+# my-agent-flow/backend/app/gateway/protected.py
+"""一、文件说明
+只装配已定义边界的 HTTP 入口。写入采用文本问答，公开链接只读冻结快照。
+
+二、目录结构
+entry_auth.py 提供已验证的 Principal；仓储管理会话和消息；检查点提供产物元数据。
+
+三、关键方法
+require_session 在读历史或调用模型前判定；submit_turn 原子归档问答；
+public_snapshot 校验分享状态，create_protected_app 决定实际路由集合。
+"""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from langchain_core.messages import AIMessage, HumanMessage
+from myagentflow.agents.checkpointer import get_checkpointer
+from myagentflow.agents.checkpointer.thread_state_reader import read_thread_state
+from myagentflow.authz import session_access as access
+from myagentflow.collab.export import render_json, render_markdown
+from myagentflow.models.factory import create_chat_model
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.persistence.db import db_connection_lock
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.gateway.entry_auth import current_actor, signing_key
+from app.gateway.routers.shares import get_share_store
+
+router = APIRouter()
+Actor = Annotated[access.Principal, Depends(current_actor)]
+
+
+class NewSession(BaseModel):
+    """创建者和会话 ID 由服务端提供；客户端只能指定标题。"""
+
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(default="", max_length=200)
+
+
+class Turn(BaseModel):
+    """受保护聊天只受理已创建会话中的一轮文本。"""
+
+    model_config = ConfigDict(extra="forbid")
+    thread_id: str
+    text: str = Field(min_length=1, max_length=32768)
+
+
+def require_session(actor: access.Principal, key: str, action: str) -> None:
+    """先检查凭证动作，再以相同的 404 隐藏不存在和不可见的资源。"""
+    if action == "write" and not actor.writable:
+        raise HTTPException(403, "凭证只读")
+    if not access.owns_session(actor, key, action):
+        raise HTTPException(404, "会话不可见")
+
+
+@router.post("/api/sessions", status_code=201)
+def new_session(body: NewSession, actor: Actor) -> dict:
+    """写凭证才能同时创建会话与归属；返回的新 ID 用于后续请求。"""
+    if not actor.writable:
+        raise HTTPException(403, "凭证只读")
+    return {"thread_id": access.create_session(actor, body.title)}
+
+
+@router.get("/api/sessions")
+def sessions(
+    actor: Actor, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)
+) -> dict:
+    """count 是本页可见条数，避免透露其他用户的会话总数。"""
+    rows = access.visible_sessions(actor, limit, offset)
+    return {"sessions": rows, "count": len(rows)}
+
+
+@router.get("/api/sessions/{thread_id}/messages")
+def messages(
+    thread_id: str,
+    actor: Actor,
+    limit: int = Query(50, ge=1, le=200),
+    before_seq: int | None = Query(None, ge=1),
+) -> dict:
+    """验证归属后沿用历史消息的 seq 游标。"""
+    require_session(actor, thread_id, "read")
+    # 共享连接可看到自己的未提交行，读者与写事务使用同一把锁。
+    with db_connection_lock():
+        rows = list_messages(thread_id, limit=limit, before_seq=before_seq)
+    return {
+        "thread_id": thread_id,
+        "messages": rows,
+        "count": len(rows),
+        "next_before_seq": rows[0]["seq"] if len(rows) == limit else None,
+    }
+
+
+@router.get("/api/sessions/{thread_id}/artifacts")
+def artifacts(thread_id: str, actor: Actor) -> dict:
+    """先授权，再打开 saver；返回已登记的元数据，不打开文件。"""
+    require_session(actor, thread_id, "read")
+    state = read_thread_state(get_checkpointer(), thread_id) or {}
+    entries = (state.get("values") or {}).get("artifacts") or {}
+    items = list(entries.values()) if isinstance(entries, dict) else []
+    return {"thread_id": thread_id, "artifacts": items, "count": len(items)}
+
+
+@router.post("/api/chat")
+def submit_turn(body: Turn, actor: Actor) -> dict:
+    """从授权会话取最近 50 条消息；模型无工具绑定，也不读取公共长期记忆。"""
+    require_session(actor, body.thread_id, "write")
+    with db_connection_lock():
+        rows = list_messages(body.thread_id, limit=50)
+    roles = {"user": HumanMessage, "assistant": AIMessage}
+    history = [
+        roles[r["role"]](content=r["content"]) for r in rows if r["role"] in roles
+    ]
+    reply = create_chat_model().invoke([*history, HumanMessage(content=body.text)])
+    if not isinstance(reply.content, str) or getattr(reply, "tool_calls", None):
+        raise HTTPException(502, "当前入口只接受文本回答")
+    seq = rows[-1]["seq"] if rows else 0
+    try:
+        committed = access.commit_turn(
+            actor, body.thread_id, seq, body.text, reply.content
+        )
+    except PermissionError:
+        raise HTTPException(404, "会话不可见") from None
+    if not committed:
+        raise HTTPException(409, "会话已更新，请刷新消息后重试")
+    return {"thread_id": body.thread_id, "text": reply.content}
+
+
+def public_snapshot(token: str) -> tuple[str, list]:
+    """分享凭证独立于登录。无快照的历史链接关闭，禁止回退到实时消息表。"""
+    store = get_share_store()
+    result = store.resolve(token)
+    if result.status == "missing":
+        raise HTTPException(404, "分享不存在")
+    if result.status != "ok":
+        raise HTTPException(410, "分享已失效")
+    snapshot = store.snapshot(token)
+    if snapshot is None:
+        raise HTTPException(410, "分享没有冻结快照")
+    return result.thread_id, snapshot
+
+
+@router.get("/api/shares/{token}")
+def read_share(token: str) -> dict:
+    """空数组也是有效快照；返回冻结时的条数。"""
+    key, rows = public_snapshot(token)
+    return {"thread_id": key, "snapshot": True, "messages": rows, "count": len(rows)}
+
+
+@router.get("/api/shares/{token}/export")
+def export_share(
+    token: str, format: Literal["markdown", "json"] = "markdown"
+) -> Response:
+    """导出与查看使用同一快照判定，禁止通过切换格式读取更新内容。"""
+    key, rows = public_snapshot(token)
+    if format == "json":
+        return Response(render_json(key, rows), media_type="application/json")
+    return Response(render_markdown(key, rows), media_type="text/markdown")
+
+
+def create_protected_app() -> FastAPI:
+    """只挂载上面逐条登记的路由；本地 worker、调试文档和管理入口都不装配。"""
+    app = FastAPI(title="my-agent-flow", openapi_url=None)
+    app.state.signing_key = signing_key()
+    app.include_router(router)
+
+    @app.get("/health")
+    def health() -> dict:
+        """匿名探活只证明进程可响应，不公开配置、异常或存储路径。"""
+        return {"status": "ok"}
+
+    return app
+```
+
+在工厂开头添加选择分支。默认 local 保留原 lifespan 与路由；protected 返回另一组明确列出的路由，后续 09.7 的本地设置页面也不会被自动挂进来。
+
+`my-agent-flow/backend/app/gateway/main.py`
+
+```diff
+--- a/app/gateway/main.py
++++ b/app/gateway/main.py
+@@ -1,2 +1,9 @@
+ def create_app() -> FastAPI:
++    from app.gateway.entry_auth import gateway_mode
++
++    if gateway_mode() == "protected":
++        from app.gateway.protected import create_protected_app
++
++        return create_protected_app()
++
+     app = FastAPI(title="my-agent-flow", lifespan=_lifespan)
+```
+
+## 3. 逐步验收
+
+先保存原组件测试，理解属主与角色两种判断。
 
 `my-agent-flow/backend/tests/chapters/test_ch11_01_acl.py`
 
@@ -120,27 +552,425 @@ def test_acl():
     assert can("carol", {}, r, "read") is False
 ```
 
-## 4. 验收
+再保存 HTTP 回归文件。先读 lab 如何隔离 SQLite、签发者和 saver，再跟 test_read_write_scope_and_artifacts 观察一次成功和三种拒绝。观察 denied 比较请求前后的数据库内容、写入次数、模型和工具调用、检查点读取，再看迁移与分页的独立反例。
 
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
 
-```bash
-uv run pytest tests/chapters/test_ch11_01_acl.py -q
+```python
+# my-agent-flow/backend/tests/chapters/test_entry_auth.py
+"""一、文件说明
+用真实 create_app/TestClient 和临时 SQLite 验证受保护 HTTP 入口。
+
+二、覆盖
+凭证/工作区/属主/动作、先过滤再分页、旧数据整批迁移、快照分享与未挂载路由。
+用计数模型、工具和真实内存 saver 观察是否提前执行下游。
+
+三、运行
+在 backend 执行 uv run pytest tests/chapters/test_entry_auth.py -q。
+"""
+
+import sqlite3
+import time
+from collections import Counter
+from secrets import token_hex
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import jwt
+import pytest
+from fastapi.openapi.utils import get_openapi
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.memory import InMemorySaver
+from myagentflow.authz import session_access as access
+from myagentflow.persistence.db import get_db, reset_db
+from myagentflow.persistence.session_repositories import upsert_session_row
+from myagentflow.tools.executor import ToolExecutor
+from myagentflow.tools.registry import ToolRegistry
+
+from app.gateway import protected
+from app.gateway.entry_auth import AUDIENCE, ISSUER
+from app.gateway.main import create_app
+from app.gateway.routers.shares import get_share_store, reset_share_store
+
+
+def headers(key, sub="alice", workspace="red", access_mode="write", **overrides):
+    """测试签发者只签临时凭证，调用者据此分别扮演成员和只读访问者。"""
+    claims = {
+        "sub": sub,
+        "workspace": workspace,
+        "access": access_mode,
+        "exp": int(time.time()) + 300,
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+    }
+    claims.update(overrides)
+    return {"Authorization": "Bearer " + jwt.encode(claims, key, algorithm="HS256")}
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    """每例替换库、签发密钥、模型和 saver；退出后释放单例，避免污染本地路线。"""
+    key = token_hex(32)
+    monkeypatch.setenv("MYAF_GATEWAY_MODE", "protected")
+    monkeypatch.setenv("MYAF_GATEWAY_KEY", key)
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "app.sqlite"))
+    monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))
+    reset_db()
+    reset_share_store()
+    calls = Counter()
+    saver = InMemorySaver()
+    read = Mock(wraps=protected.read_thread_state)
+    monkeypatch.setattr(protected, "get_checkpointer", Mock(return_value=saver))
+    monkeypatch.setattr(protected, "read_thread_state", read)
+
+    def reply(messages):
+        """记录模型调用次数，用末条消息生成可核对的本地回答。"""
+        calls["model"] += 1
+        return AIMessage(content="本地回答 " + messages[-1].content)
+
+    def unexpected_tool(*args, **kwargs):
+        """任何意外工具调用先计数再失败，不接触宿主或外部工具。"""
+        calls["tool"] += 1
+        raise AssertionError("受保护文本聊天不应执行工具")
+
+    monkeypatch.setattr(
+        protected, "create_chat_model", Mock(return_value=SimpleNamespace(invoke=reply))
+    )
+    monkeypatch.setattr(ToolExecutor, "execute", unexpected_tool)
+    monkeypatch.setattr(ToolRegistry, "call", unexpected_tool)
+    try:
+        with TestClient(create_app()) as client:
+            yield SimpleNamespace(
+                client=client, key=key, calls=calls, saver=saver, read=read
+            )
+    finally:
+        reset_share_store()
+        reset_db()
+
+
+def new(lab, title="样例", **identity):
+    """经真实创建路由取服务端返回的 ID，后续用例不猜测线程名。"""
+    r = lab.client.post(
+        "/api/sessions", headers=headers(lab.key, **identity), json={"title": title}
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["thread_id"]
+
+
+def snapshot(lab):
+    """同时记录应用库内容/写次数、模型、工具和检查点读取次数。"""
+    db = get_db()
+    return (
+        tuple(db.iterdump()),
+        db.total_changes,
+        lab.calls["model"],
+        lab.calls["tool"],
+        lab.read.call_count,
+        protected.create_chat_model.call_count,
+    )
+
+
+def denied(lab, method, url, status, **kwargs):
+    """同一请求必须返回指定错误、无私有文本且保持所有被观察状态不变。"""
+    before = snapshot(lab)
+    response = lab.client.request(method, url, **kwargs)
+    assert response.status_code == status, response.text
+    assert "detail" in response.json() and "私有样本" not in response.text
+    after = snapshot(lab)
+    assert after == before
+    # 日志保留路径形状与计数差值；分享凭证和原始身份凭证不进入证据。
+    safe_url = (
+        "/api/shares/{token}" + ("/export" if "/export" in url else "")
+        if url.startswith("/api/shares/")
+        else url
+    )
+    print(
+        method,
+        safe_url,
+        status,
+        "数据库/模型/工具/saver读/模型工厂 Δ",
+        tuple(b - a for a, b in zip(before[1:], after[1:])),
+    )
+    return response
+
+
+def test_token_validation_and_mode(lab, monkeypatch):
+    """缺凭证、错受众/签发者/密钥、过期或缺声明均拒绝，配置拼错也不能启动。"""
+    assert lab.client.get("/health").json() == {"status": "ok"}
+    response = denied(lab, "GET", "/api/sessions", 401, headers={"X-User": "alice"})
+    assert response.headers["www-authenticate"] == "Bearer"
+    for h in (
+        headers(token_hex(32)),
+        headers(lab.key, aud="other"),
+        headers(lab.key, iss="other"),
+        headers(lab.key, exp=1),
+        headers(lab.key, workspace=""),
+        headers(lab.key, access_mode="admin"),
+        {
+            "Authorization": "Bearer "
+            + jwt.encode({"sub": "alice"}, lab.key, algorithm="HS256")
+        },
+    ):
+        denied(lab, "GET", "/api/sessions", 401, headers=h)
+    monkeypatch.delenv("MYAF_GATEWAY_KEY")
+    with pytest.raises(ValueError):
+        create_app()
+    monkeypatch.setenv("MYAF_GATEWAY_MODE", "protec")
+    with pytest.raises(ValueError):
+        create_app()
+
+
+def test_read_write_scope_and_artifacts(lab):
+    """同一键贯通创建、聊天、消息和真实 saver；身份和工作区分别错配都无下游调用。"""
+    owner = headers(lab.key)
+    key = new(lab)
+    body = {"thread_id": key, "text": "私有样本"}
+    result = lab.client.post("/api/chat", headers=owner, json=body)
+    assert result.status_code == 200 and result.json()["text"] == "本地回答 私有样本"
+    assert lab.calls == {"model": 1}
+    base = f"/api/sessions/{key}"
+    msg = lab.client.get(base + "/messages", headers=owner).json()["messages"]
+    assert [r["content"] for r in msg] == ["私有样本", "本地回答 私有样本"]
+    assert [
+        r["seq"]
+        for r in lab.client.get(base + "/messages?before_seq=2", headers=owner).json()[
+            "messages"
+        ]
+    ] == [1]
+    # 把一个已知产物写入真实 saver，确保获准读取会走到正确的线程。
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_versions"] = {"artifacts": 1}
+    checkpoint["channel_values"] = {"artifacts": {"a": {"name": "私有样本"}}}
+    lab.saver.put(
+        {"configurable": {"thread_id": key, "checkpoint_ns": ""}},
+        checkpoint,
+        {},
+        {"artifacts": 1},
+    )
+    assert lab.client.get(base + "/artifacts", headers=owner).json()["artifacts"] == [
+        {"name": "私有样本"}
+    ]
+    for h, status in (
+        ({}, 401),
+        (headers(lab.key, sub="bob"), 404),
+        (headers(lab.key, workspace="blue"), 404),
+    ):
+        h.update({"X-User": "alice", "X-Workspace": "red"})
+        denied(lab, "GET", base + "/messages", status, headers=h)
+        denied(lab, "GET", base + "/artifacts", status, headers=h)
+        denied(lab, "POST", "/api/chat", status, headers=h, json=body)
+    denied(
+        lab,
+        "POST",
+        "/api/chat",
+        404,
+        headers=owner,
+        json={"thread_id": "never-created", "text": "新建"},
+    )
+    reader = headers(lab.key, access_mode="read")
+    assert lab.client.get(base + "/messages", headers=reader).json()["messages"] == msg
+    denied(lab, "POST", "/api/chat", 403, headers=reader, json=body)
+    denied(lab, "POST", "/api/sessions", 403, headers=reader, json={})
+    for url, payload in (("/api/chat", body), ("/api/sessions", {})):
+        denied(
+            lab,
+            "POST",
+            url,
+            422,
+            headers=headers(lab.key, sub="bob"),
+            json={**payload, "owner": "alice", "workspace": "red"},
+        )
+
+
+def test_list_filters_before_page(lab):
+    """让不可见会话比可见会话更新，验证两个分页均取自正确的可见集合。"""
+    first, second = new(lab, "较早"), new(lab, "较新")
+    new(lab, "其他用户", sub="bob")
+    new(lab, "其他工作区", workspace="blue")
+    upsert_session_row("legacy")
+    for offset, keys in enumerate(([second], [first], [])):
+        r = lab.client.get(
+            f"/api/sessions?limit=1&offset={offset}", headers=headers(lab.key)
+        )
+        assert r.status_code == 200 and r.json()["count"] == len(keys)
+        assert [s["session_key"] for s in r.json()["sessions"]] == keys
+
+
+def test_legacy_assignment_and_rollback(lab):
+    """旧行默认隐藏，错误映射整批回滚；验证管理员可重放同一映射且不可改属主。"""
+    upsert_session_row("old")
+    owner = headers(lab.key)
+    for path in ("messages", "artifacts"):
+        denied(lab, "GET", "/api/sessions/old/" + path, 404, headers=owner)
+    denied(
+        lab,
+        "POST",
+        "/api/chat",
+        404,
+        headers=owner,
+        json={"thread_id": "old", "text": "申请"},
+    )
+    with pytest.raises(ValueError):
+        access.assign_legacy({"old": ("red", "alice"), "missing": ("red", "alice")})
+    assert lab.client.get("/api/sessions", headers=owner).json()["count"] == 0
+    access.assign_legacy({"old": ("red", "alice")})
+    access.assign_legacy({"old": ("red", "alice")})
+    with pytest.raises(ValueError):
+        access.assign_legacy({"old": ("red", "bob")})
+    assert (
+        lab.client.get("/api/sessions/old/messages", headers=owner).status_code == 200
+    )
+    denied(
+        lab,
+        "GET",
+        "/api/sessions/old/messages",
+        404,
+        headers=headers(lab.key, sub="bob"),
+    )
+
+
+def test_create_atomic_and_stale_turn(lab):
+    """模拟归属 INSERT 失败及过期历史版本，分别证明无残行、无半轮消息。"""
+    db = get_db()
+    db.execute("""CREATE TRIGGER simulated_failure BEFORE INSERT ON session_owners
+                  BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+    with pytest.raises(sqlite3.IntegrityError):
+        new(lab)
+    assert db.execute("SELECT COUNT(*) FROM sessions").fetchone() == (0,)
+    db.execute("DROP TRIGGER simulated_failure")
+    key = new(lab)
+    actor = access.Principal("alice", "red", True)
+    assert access.commit_turn(actor, key, 0, "甲", "乙")
+    before = snapshot(lab)
+    assert not access.commit_turn(actor, key, 0, "丙", "丁")
+    assert snapshot(lab) == before
+
+
+def test_public_shares_only_frozen(lab):
+    """分享凭证只读冻结快照，覆盖空快照、导出、过期、吊销、未知和旧实时链接。"""
+    key = new(lab)
+    store = get_share_store()
+    token = store.create(key, snapshot=[{"role": "user", "content": "曾经分享"}])
+    lab.client.post(
+        "/api/chat",
+        headers=headers(lab.key),
+        json={"thread_id": key, "text": "私有样本"},
+    ).raise_for_status()
+    for suffix in ("", "/export", "/export?format=json"):
+        r = lab.client.get(f"/api/shares/{token}" + suffix)
+        assert (
+            r.status_code == 200 and "曾经分享" in r.text and "私有样本" not in r.text
+        )
+    empty = store.create(key, snapshot=[])
+    assert lab.client.get("/api/shares/" + empty).json()["messages"] == []
+    store.revoke(token)
+    for bad, status in (
+        (token, 410),
+        (store.create(key, ttl_seconds=-1, snapshot=[]), 410),
+        (store.create(key), 410),
+        ("missing", 404),
+    ):
+        for suffix in ("", "/export"):
+            denied(lab, "GET", "/api/shares/" + bad + suffix, status)
+
+
+def test_private_mount_inventory(lab):
+    """按 HTTP 方法和路径核验允许清单；本地管理路由及今后新增路由默认不挂载。"""
+    schema = get_openapi(title="inventory", version="1", routes=lab.client.app.routes)
+    actual = {(m, path) for path, methods in schema["paths"].items() for m in methods}
+    assert actual == {
+        ("get", "/health"),
+        ("get", "/api/sessions"),
+        ("post", "/api/sessions"),
+        ("get", "/api/sessions/{thread_id}/messages"),
+        ("get", "/api/sessions/{thread_id}/artifacts"),
+        ("post", "/api/chat"),
+        ("get", "/api/shares/{token}"),
+        ("get", "/api/shares/{token}/export"),
+    }
+    for method, path in (
+        ("POST", "/api/chat/cancel"),
+        ("POST", "/v1/chat/completions"),
+        ("POST", "/api/channels/feishu/events"),
+        ("GET", "/api/approvals"),
+        ("POST", "/api/approvals/one"),
+        ("GET", "/api/settings"),
+        ("PUT", "/api/settings"),
+        ("GET", "/api/settings/view"),
+        ("POST", "/api/cua/sessions"),
+        ("POST", "/api/cua/sessions/one/act"),
+        ("GET", "/api/cua/sessions/one/screen"),
+        ("DELETE", "/api/cua/sessions/one"),
+        ("POST", "/api/shares"),
+        ("DELETE", "/api/shares/thread/one"),
+        ("DELETE", "/api/shares/one"),
+        ("GET", "/openapi.json"),
+        ("GET", "/docs"),
+    ):
+        # Starlette 识别已挂载路径的其他 HTTP 方法时返回 405。
+        status = 405 if (method, path) == ("DELETE", "/api/shares/one") else 404
+        for h in ({}, headers(lab.key)):
+            denied(lab, method, path, status, headers=h)
+
+
+def test_pre_upgrade_database(lab, monkeypatch, tmp_path):
+    """手建只有旧表的文件，再经 get_db 升级并用同一 HTTP 身份验证显式迁移。"""
+    from myagentflow.persistence.chat_message_repositories import CHAT_MESSAGES_SCHEMA
+    from myagentflow.persistence.session_repositories import SESSIONS_SCHEMA
+
+    reset_db()
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as old:
+        old.executescript(SESSIONS_SCHEMA + CHAT_MESSAGES_SCHEMA)
+        old.execute("INSERT INTO sessions VALUES('before-upgrade','旧记录',1,1)")
+        old.execute(
+            "INSERT INTO chat_messages VALUES('before-upgrade',1,'user','私有样本',1)"
+        )
+        assert (
+            old.execute(
+                "SELECT name FROM sqlite_master WHERE name='session_owners'"
+            ).fetchone()
+            is None
+        )
+    monkeypatch.setenv("MYAF_DB_PATH", str(path))
+    url = "/api/sessions/before-upgrade/messages"
+    denied(lab, "GET", url, 404, headers=headers(lab.key))
+    access.assign_legacy({"before-upgrade": ("red", "alice")})
+    result = lab.client.get(url, headers=headers(lab.key))
+    assert (
+        result.status_code == 200
+        and result.json()["messages"][0]["content"] == "私有样本"
+    )
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
-
-### 4.1 空目录验收命令
+工作目录为 `my-agent-flow/backend`。两个测试文件都在本章创建；到这里即可独立验收。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_01_acl.py -q
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+预期 9 项通过。想看到每个拒绝分支的状态和计数差，用 pytest 的 -s 开关运行 HTTP 测试。再运行累计回归。
 
-## 5. 完整化与边界
+```bash
+uv run pytest -q
+```
 
-已有 ACL 组件。仿写真实多用户的 HTTP 全路径、组织管理和工作区隔离仍需逐入口验证。
+## 4. 启用、迁移与使用边界
 
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+**本地学习。** 默认 local 仅供单个可信操作者在环回地址使用。受保护学习服务使用独立的数据库和数据目录，两种模式不同时开放同一份数据。启动前设置 `MYAF_GATEWAY_MODE=protected`，将本次练习生成的高熵签发密钥注入 `MYAF_GATEWAY_KEY`。可用 `secrets.token_urlsafe(32)` 在自己的练习进程生成；密钥不得发给调用者。签发端按照上面测试的 headers 函数设置 sub、workspace、read/write、短期 exp、固定 iss 和 aud，使用 PyJWT 签名，客户端仅在 Authorization Bearer 中携带所得令牌。真实项目选择 `config.offline.yaml`，逐章复建工程使用阶段基线的 stub 配置。设好独立的 `MYAF_DB_PATH`、`MYAF_DATA_DIR` 后，在 backend 用 `uv run uvicorn app.gateway.main:app --host 127.0.0.1` 启动。模式拼错或受保护模式缺密钥会在启动时失败。
+
+**最短使用顺序。** 作者先送 `POST /api/sessions` 和空 JSON 对象，201 的 thread_id 决定资源。再向 `POST /api/chat` 提交 thread_id 和 text，200 的 text 是回答；用同一身份读取 messages 与 artifacts。其他用户或同用户在别的工作区读到 404。尝试把作者凭证换成只读凭证，列表仍能读，追加消息应变为 403。模型返回非文本或工具调用会终止该轮，数据库不追加消息。程序拒绝前后台共用的宿主工具。
+
+**旧库练习。** 停止写入，在临时副本上核对会话 ID、工作区、原始所有者和数据来源。由管理员调用 `assign_legacy({"已核实的会话ID": ("工作区", "用户")})`；保留没有可靠归属的历史行。映射缺行或撞上已有不同归属会回滚整批，同一映射可重放。上线前需要独立备份和迁移审核；本章仅实际验证临时库。匿名分享凭证相当于读授权：只有有效且持有冻结快照的链接可读或导出；过期、吊销和未冻结的历史分享全部拒绝。
+
+| HTTP 边界 | 受保护模式可观察结果 |
+| --- | --- |
+| 健康检查、会话列表、建会话 | 匿名仅能取得健康状态；列表按工作区与属主过滤再分页；写凭证才能新建 |
+| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天按动作和版本提交 |
+| 分享查看和导出 | 两处均调用 public_snapshot，仅持有效快照链接可读 |
+| 本地聊天取消、兼容聊天、渠道、审批、设置与 CUA | 均未挂载，返回 404；本地与课程各阶段已有的接口见对应篇章 |
+| 分享创建、按线程或凭证撤销 | 受保护 HTTP 未挂载；路径存在但方法未开放时返回 405 |
+
+EvoFlow 的能力还包括组织授权和作用域可见性。本章落实的是单签发者、每凭证一个工作区的私有会话策略。OIDC 登录/发现、密钥轮换、实时撤权、跨组织角色、受保护流式工具聊天和远端服务联调留待后续验证。
