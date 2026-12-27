@@ -22,6 +22,12 @@ uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08
 
 这个实验验证跨时区同一分钟、重复认领和重开数据库。Cron、重启补偿、心跳与通知由对应章节深入。
 
+2. 在同一后端目录运行持久投递实验，观察满载拒绝、收据丢失后阻塞以及重启后的到期时刻。
+
+```bash
+uv run pytest tests/chapters/test_ch08_05_delivery.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -30,6 +36,7 @@ uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08
 | [08.2 调度器与重启补偿](./02-%E8%B0%83%E5%BA%A6%E5%99%A8%E4%B8%8E%E9%87%8D%E5%90%AF%E8%A1%A5%E5%81%BF/README.md) | [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
 | [08.3 Heartbeat 与主动任务](./03-Heartbeat%20%E4%B8%8E%E4%B8%BB%E5%8A%A8%E4%BB%BB%E5%8A%A1/README.md) | [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md) |
 | [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md) |
+| [08.5 有界投递队列与受控退避](./05-有界投递队列与受控退避/README.md) | 按作用域保存投递，确定未发送后才按时重试 |
 
 ## v1 参考
 
