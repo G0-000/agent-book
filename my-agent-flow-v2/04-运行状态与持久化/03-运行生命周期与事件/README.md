@@ -175,6 +175,8 @@ class RunRegistry:
 
 进程内表简单，但重启丢；数据库表能查历史，但要处理「孤儿 running」。当前选进程内，孤儿检测列进完整化。
 
+04.1 给每个请求分配独立编号。现在由 RunRegistry 统一分配，审批与取消共用这个编号。用户在取消接口收到成功响应时，本轮已有的待审和已批准单都已作废。
+
 保留 04.2 的读取逻辑，给聊天入口注册 run，将工具结果和取消接到 03.4 的后台任务表。
 
 `my-agent-flow/backend/app/gateway/routers/chat.py`
@@ -182,7 +184,7 @@ class RunRegistry:
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -3,14 +3,19 @@
+@@ -3,14 +3,20 @@
 
  import logging
 
@@ -193,6 +195,7 @@ class RunRegistry:
  from myagentflow.models import factory
 +from myagentflow.runtime.background_run_links import BackgroundRunLinks
  from myagentflow.runtime.streaming import stream_graph
++from myagentflow.sandbox.approvals import get_approval_store
 +from myagentflow.session_execution.lifecycle import RunRegistry
 +from myagentflow.tools.builtins.shell import stop_background_command
  from pydantic import BaseModel
@@ -212,8 +215,12 @@ class RunRegistry:
 
 
  @router.post("/chat")
-@@ -141,12 +146,49 @@
-     config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
+@@
+-    from uuid import uuid4
+-
+     graph = create_chat_graph()
+-    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id, "run_id": uuid4().hex}}
++    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
      history = _history_from_table(body.thread_id)
      state = _initial_state(graph, config, body.thread_id, body.text, history)
 +    try:
@@ -233,6 +240,7 @@ class RunRegistry:
 -    )
 +    def abort_run(status: str) -> None:
 +        try:
++            get_approval_store().cancel_run(run.run_id)
 +            _LINKS.cancel_run(run.run_id, stop_background_command)
 +        finally:
 +            _RUNS.finish(run.run_id, status)
@@ -264,6 +272,7 @@ class RunRegistry:
 +    run = _RUNS.active_for_thread(body.thread_id)
 +    if run is None or not _RUNS.cancel(run.run_id):
 +        raise HTTPException(status_code=404, detail="没有可取消的运行")
++    get_approval_store().cancel_run(run.run_id)
 +    _LINKS.cancel_run(run.run_id, stop_background_command)
 +    return {"ok": True, "run_id": run.run_id}
 ```
@@ -402,6 +411,10 @@ def offline_chat(tmp_path, monkeypatch):
 
 
 def test_cancel_holds_thread_until_old_stream_exits(offline_chat):
+    from myagentflow.sandbox.approvals import get_approval_store
+
+    from app.gateway.routers import chat
+
     entered, release = threading.Event(), threading.Event()
     seen = []
 
@@ -420,7 +433,13 @@ def test_cancel_holds_thread_until_old_stream_exits(offline_chat):
         pending = pool.submit(post, "busy", "等候")
         try:
             assert entered.wait(5)
+            # 在活跃 run 下批准预览单；取消响应返回时，待执行的批准已经撤销。
+            run = chat._RUNS.active_for_thread("busy")
+            store = get_approval_store()
+            ap = store.create(run.run_id, "preview", {})
+            store.resolve(ap.id, "approved")
             assert client.post("/api/chat/cancel", json={"thread_id": "busy"}).status_code == 200
+            assert store.get(ap.id).status == "cancelled"
             assert post("other", "平行").status_code == 200
             assert post("busy", "争用").status_code == 409
         finally:

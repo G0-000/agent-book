@@ -551,8 +551,10 @@ def create_chat_graph():
 
 @router.post("/chat")
 async def chat(body: ChatIn) -> StreamingResponse:
+    from uuid import uuid4
+
     graph = create_chat_graph()
-    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
+    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id, "run_id": uuid4().hex}}
     history = _history_from_table(body.thread_id)
     state = _initial_state(graph, config, body.thread_id, body.text, history)
     _safe_append(body.thread_id, "user", body.text)

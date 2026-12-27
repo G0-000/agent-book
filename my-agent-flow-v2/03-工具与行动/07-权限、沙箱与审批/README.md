@@ -10,7 +10,7 @@
 
 **前置**：沿用03篇阶段基线的build_graph、03.1的ToolRegistry、03.2的ToolExecutor和03.5的create_app；本章把审批策略接入执行器，并在同一个应用测试CUA与审批路由。
 
-**本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
+**本章结束后你能**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；在原 run 内批准后带 `approval_id` 重试，工具执行并回灌，换参数仍被拦。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -30,10 +30,10 @@
 
 1. **三档判定**：`deny → ask → allow`，先判危险模式，再判写操作。顺序反了会出现「写操作已批准，但命令其实是 `rm -rf /`」。
 2. **deny**：`rm -rf /`、fork bomb、`mkfs/dd if=`、`curl … | sh` 直接 `PolicyDenied`，工具不执行。
-3. **ask**：写盘特征（`> /`、`tee`、`sed -i`）生成审批单；无批准单抛 `ApprovalRequired(approval_id)`。带 `body.approval_id` 重发本轮时会经 `configurable` 传到执行器 metadata，已批准才放行。
+3. **ask**：写盘特征（`> /`、`tee`、`sed -i`）生成审批单；无批准单抛 `ApprovalRequired(approval_id)`。图把 configurable 里的运行编号与审批编号交给执行器。HTTP 再次提交聊天会新开 run，无法续用上一轮的批准。
 4. **审批单**：`ApprovalStore` 按 `run_id + tool + args` 复用 pending；`resolve()` 只有 `approved/rejected`，终态不可改。
 5. **API**：`GET /api/approvals?run_id=`、`POST /api/approvals/{id}`；404/409/400 各自区分。
-6. **run 取消连带作废**：`cancel_run(run_id)` 把该 run 的 pending 全置 `cancelled`。
+6. **run 取消连带作废**：`cancel_run(run_id)` 把该 run 仍有效的 pending 与 approved 单据置 `cancelled`。
 
 ### 知识点如何体现
 
@@ -41,12 +41,12 @@
 |---|---|---|
 | 判定顺序 | 先 `DANGEROUS` 后 `WRITE_MARKERS` | `rm -rf /` 不会落到 ask |
 | 批准不能洗白危险命令 | deny 在 ask 之前，且不查批准单 | `test_deny_blocks_before_tool_runs` |
-| 审批单绑定参数 | `is_approved(id, tool, args)` 比对三者 | 换命令仍需新单 |
+| 审批单绑定参数 | `approved_call(id, run_id, tool, args)` 返回获准快照 | 换命令仍需新单 |
 | pending 复用 | `find_pending` 命中就返回旧单 | 同 run 重复调用不刷屏 |
 | 终态不可改 | `resolve` 对非 pending 抛 `RuntimeError` | 第二次批准 409 |
 | 取消按 run 生效 | `cancel_run` 批量置 cancelled | 放弃本轮不用逐单点拒绝 |
 
-**最小验收**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；批准后带 `approval_id` 重发，工具执行并回灌，换参数仍被拦。
+**最小验收**：`rm -rf /` 被拒且工具调用数为 0；写盘命令生成审批单；在原 run 内批准后带 `approval_id` 重试，工具执行并回灌，换参数仍被拦。
 
 ### 原理与调用逻辑：审批应绑定准确的动作
 
@@ -56,6 +56,17 @@
 
 跨章节原理见[《工具契约与异步执行》](../../知识进阶/03-工具契约与异步执行.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
+### 批准和执行各检查什么
+
+1. **创建**。同一运行可能先后提出不同动作。将运行编号、工具名和按键排序的 JSON 文本一起保存。对象键顺序无关，数组次序与标量类型参与匹配。参数限字符串键的对象，值可以是有限数字、布尔值、字符串、空值、列表或嵌套对象；元组、非字符串键、循环引用等输入被拒绝。
+2. **作决定**。人工只能处理 pending。时钟以秒计，TTL 必须大于零，记录的有效区间为创建时刻到截止时刻（右端开区间）。到点以后，下一次读取、决议或执行检查把活单置为 expired。相同请求再来时获得新的待办号。
+3. **交给工具**。先判策略，再拿执行器的 run、工具与本次参数查批准单。通过才把批准快照解码成新的参数对象交给 handler；修改列表页或 API 返回对象不会修改原记录。执行检查是本次放行的时点，随后发生的取消无法撤回已经进入 handler 的副作用。
+4. **撤销与重试**。pending 可以被拒绝；pending 和 approved 都可随运行取消。无消费标记，同一批准在时限内可多次用于同一动作。需要“一次执行”时还须设计原子领取和副作用幂等。内存队列随进程退出消失。
+
+对照源码（核于 2026-12-28）：从 EvoFlow 的 `_register_pending_approval` 跟到审批存储，再读 `list_approved_for_replay`、`mark_replay_consumed` 和 `cancel_pending_and_approved_for_thread`。这里的内存队列只复刻执行前检查，未实现上游的持久化回放。[中间件](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/middlewares/tool_approval_middleware.py#L413) · [审批仓储](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/tool_approval_repositories.py#L295)
+
+旧笔记「核心思路」用 checkpoint 保住待恢复的图状态；本章图测试显式传入同一个 run，普通 HTTP 重发会获得新 run。参数快照复用 03.1 的 JSON 校验后再序列化，防止非字符串键被编码器转为字符串。[审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [Python JSON 编码](https://docs.python.org/3/library/json.html#json.dumps)
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid
@@ -64,7 +75,7 @@ flowchart TD
     B --> C[evaluate command]
     C --> D{decision}
     D -- deny --> E[PolicyDenied]
-    D -- ask --> F{metadata.approval_id 已批准?}
+    D -- ask --> F{原 run 与工具参数一致且仍在时限内?}
     F -- 是 --> G[执行工具]
     F -- 否 --> H[find_pending 或 create]
     H --> I[ApprovalRequired approval_id]
@@ -137,123 +148,222 @@ def evaluate(command: str) -> PolicyResult:
 
 ### 2.2 审批单生命周期
 
+创建以下模块。先写时间与 JSON 校验，再写公开视图和私有记录，最后接入存储方法。观察每个返回出口：视图仍能读到后续状态变化，但只会拿到独立的参数字典。
+
 my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
 ```python
-"""一、文件说明
-    审批单：一次危险调用一张单子。
-    为什么用 deadline 而不是定时器：
-    重启后定时器全丢，deadline 存在表里，进程起来照样能判过期。
-
-二、目录结构
-    packages/harness/myagentflow/sandbox/
-    ├── __init__.py
-    ├── approvals.py  ← 本文件
-    └── policy.py  沙箱策略：allow / ask / deny。
-
-三、关键方法
-    Approval       一条待审批的工具调用：run、工具、参数、状态、截止时间。
-    ApprovalStore  内存审批队列：创建、通过、拒绝、清理超时项。
-"""
+# my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py
+"""进程内审批队列。重启会清空全部单据；读写时检查 deadline，无后台定时器。"""
 from __future__ import annotations
 
+import json
+import math
+import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from threading import RLock
 
-# 审批单的终态：pending 之外四个。expired 也是终态，过期后不能再被批准
-ALLOWED = {"approved", "rejected", "expired", "cancelled"}
-
-_STORE = None
+from myagentflow.tools.input_schema import ToolArgumentError, require_json
 
 
-def get_approval_store() -> ApprovalStore:
-    """进程内审批单例；API 与工具中间件共用同一份。"""
-    global _STORE
-    if _STORE is None:
-        _STORE = ApprovalStore()
-    return _STORE
+def _seconds(value: float) -> float:
+    """时钟和 TTL 都以秒为单位。显式排除 bool、负数与不可表示的时间。"""
+    if type(value) not in (float, int) or not 0 <= value <= sys.float_info.max:
+        raise ValueError("时间必须是有限的非负秒数")
+    return float(value)
 
 
-@dataclass
+def _snapshot(args: dict) -> str:
+    """复用 03.1 的 JSON 校验；按键排序但保留列表顺序和标量类型。"""
+    if not isinstance(args, dict):
+        raise ToolArgumentError("$", "object")
+    try:
+        require_json(args)
+        return json.dumps(args, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    except RecursionError as exc:
+        raise ValueError("审批参数存在循环或嵌套过深") from exc
+
+
+```
+
+在同一文件末尾追加公开视图和私有状态记录。列表、详情、决议接口都通过 view 返回参数副本。
+
+`my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py`
+
+```python
+@dataclass(frozen=True)
 class Approval:
-    """一条待审批的工具调用：run、工具、参数、状态、截止时间。"""
+    """公开视图：参数为独立副本，status 只读，仍可观察后续取消。"""
     run_id: str
     tool: str
     args: dict
-    id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    id: str
+    deadline: float
+    _read_status: Callable[[], str] = field(repr=False, compare=False)
+
+    @property
+    def status(self) -> str:
+        return self._read_status()
+
+
+@dataclass
+class _Record:
+    """私有状态只在 store 的锁内修改；授权依据是不可变的 JSON 文本。"""
+    run_id: str
+    tool: str
+    snapshot: str
+    created_at: float
+    deadline: float
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
     status: str = "pending"
-    deadline: float = field(default_factory=lambda: time.time() + 300)
+
+    def expire(self, now: float) -> None:
+        if now < self.created_at:
+            raise ValueError("时钟早于审批创建时间")
+        if now >= self.deadline and self.status in {"pending", "approved"}:
+            self.status = "expired"
+
+    def view(self) -> Approval:
+        return Approval(self.run_id, self.tool, json.loads(self.snapshot), self.id,
+                        self.deadline, lambda: self.status)
 
 
+```
+
+继续在同一文件末尾追加存储与单例。建单、批复和执行分别取时；沿 pending_for 检查并发重试怎样复用待办。
+
+`my-agent-flow/backend/packages/harness/myagentflow/sandbox/approvals.py`
+
+```python
 class ApprovalStore:
-    """内存审批队列：创建、通过、拒绝、清理超时项。"""
-    def __init__(self) -> None:
-        self._items: dict[str, Approval] = {}
+    """锁保护同一进程里的决议与重试；调用 handler 时不持有存储锁。"""
+    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+        self._items: dict[str, _Record] = {}
+        self._clock = clock
+        self._lock = RLock()
 
-    def create(self, run_id: str, tool: str, args: dict, ttl: int = 300) -> Approval:
-        """建单：记录 run、工具、参数快照与截止时间；ttl 秒后自动失效。"""
-        ap = Approval(run_id=run_id, tool=tool, args=dict(args), deadline=time.time() + ttl)
-        self._items[ap.id] = ap
-        return ap
+    def _now(self, now: float | None = None) -> float:
+        if now is None:
+            now = time.time() if self._clock is None else self._clock()
+        return _seconds(now)
+
+    def create(self, run_id: str, tool: str, args: dict, ttl: float = 300) -> Approval:
+        """先校验，再公布完整记录；舍入后没有有效区间也拒绝建单。"""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("审批需要非空 run_id")
+        with self._lock:
+            start = self._now()
+            deadline = start + _seconds(ttl)
+            if not math.isfinite(deadline) or deadline <= start:
+                raise ValueError("TTL 必须产生有限且晚于创建时刻的截止时间")
+            entry = _Record(run_id, tool, _snapshot(args), start, deadline)
+            self._items[entry.id] = entry
+            return entry.view()
 
     def find_pending(self, run_id: str, tool: str, args: dict) -> Approval | None:
-        """同一 run/工具/参数只保留一张 pending 单，避免模型重试刷屏。"""
-        for ap in self._items.values():
-            if ap.status == "pending" and ap.run_id == run_id and ap.tool == tool and ap.args == dict(args):
-                return ap
+        """复用三项身份一致的有效待办；到点的旧单退出列表。"""
+        snapshot = _snapshot(args)
+        with self._lock:
+            now = self._now()
+            for entry in self._items.values():
+                entry.expire(now)
+                if (entry.status, entry.run_id, entry.tool, entry.snapshot) == (
+                    "pending", run_id, tool, snapshot
+                ):
+                    return entry.view()
         return None
 
+    def pending_for(self, run_id: str, tool: str, args: dict) -> Approval:
+        """查找和新建共用一把可重入锁，并发重试只登记一次。"""
+        with self._lock:
+            return self.find_pending(run_id, tool, args) or self.create(run_id, tool, args)
+
     def get(self, approval_id: str) -> Approval | None:
-        """按 id 取审批单；不存在返回 None。"""
-        return self._items.get(approval_id)
+        with self._lock:
+            entry = self._items.get(approval_id)
+            if entry is None:
+                return None
+            entry.expire(self._now())
+            return entry.view()
 
     def list_pending(self, run_id: str | None = None) -> list[Approval]:
-        """列 pending 审批单；可按 run_id 过滤。"""
-        items = [a for a in self._items.values() if a.status == "pending"]
-        if run_id:
-            items = [a for a in items if a.run_id == run_id]
-        return sorted(items, key=lambda a: a.deadline)
+        with self._lock:
+            now = self._now()
+            result = []
+            for entry in self._items.values():
+                entry.expire(now)
+                if entry.status == "pending" and (run_id is None or entry.run_id == run_id):
+                    result.append(entry.view())
+            return sorted(result, key=lambda ap: ap.deadline)
 
-    def is_approved(self, approval_id: str, tool: str, args: dict, now: float | None = None) -> bool:
-        """审批单必须已批准、未过期，且工具与参数完全一致。"""
-        ap = self._items.get(approval_id)
-        if ap is None or ap.status != "approved":
-            return False
-        if now is not None and now > ap.deadline:
-            ap.status = "expired"
-            return False
-        return ap.tool == tool and ap.args == dict(args)
+    def approved_call(self, approval_id: str, run_id: str, tool: str, args: dict,
+                      now: float | None = None) -> Approval | None:
+        """执行前重新读钟。匹配时只交出已批准参数的副本，供 handler 使用。"""
+        snapshot = _snapshot(args)
+        with self._lock:
+            instant = self._now(now)
+            entry = self._items.get(approval_id)
+            if entry is not None:
+                entry.expire(instant)
+                if (entry.status, entry.run_id, entry.tool, entry.snapshot) == (
+                    "approved", run_id, tool, snapshot
+                ):
+                    return entry.view()
+        return None
+
+    def is_approved(self, approval_id: str, tool: str, args: dict, now: float | None = None,
+                    *, run_id: str = "") -> bool:
+        """布尔查询沿用原位置参数；缺少运行身份时不授予权限。"""
+        return self.approved_call(approval_id, run_id, tool, args, now) is not None
 
     def resolve(self, approval_id: str, decision: str, now: float | None = None) -> Approval:
-        """人工批复：只接受 approved/rejected；已终态再改会抛，超时优先记为 expired。"""
-        ap = self._items[approval_id]
-        now = now or time.time()
-        if ap.status != "pending":
-            raise RuntimeError(f"审批单已是终态：{ap.status}")
-        if decision not in {"approved", "rejected"}:
-            raise ValueError(f"非法决定：{decision}")
-        if now > ap.deadline:
-            ap.status = "expired"          # 超时优先于用户点按钮
-        else:
-            ap.status = decision
-        return ap
+        """仅 pending 接受人工决议；若此刻到期，记录 expired。"""
+        with self._lock:
+            instant = self._now(now)
+            entry = self._items[approval_id]
+            if entry.status != "pending":
+                raise RuntimeError(f"审批单已处理：{entry.status}")
+            if decision not in {"approved", "rejected"}:
+                raise ValueError(f"非法决定：{decision}")
+            entry.expire(instant)
+            if entry.status == "pending":
+                entry.status = decision
+            return entry.view()
 
     def cancel_run(self, run_id: str) -> int:
-        """把某个 run 下所有 pending 单置 cancelled，返回取消数量。"""
-        n = 0
-        for ap in self._items.values():
-            if ap.run_id == run_id and ap.status == "pending":
-                ap.status = "cancelled"; n += 1
-        return n
+        """撤销该 run 所有仍可批准或执行的单据；返回本次实际撤销数。"""
+        with self._lock:
+            now = self._now()
+            count = 0
+            for entry in self._items.values():
+                entry.expire(now)
+                if entry.run_id == run_id and entry.status in {"pending", "approved"}:
+                    entry.status = "cancelled"
+                    count += 1
+            return count
+
+
+_STORE = ApprovalStore()
+
+
+def get_approval_store() -> ApprovalStore:
+    """API 与工具中间件共用一个进程内队列。"""
+    return _STORE
 ```
 
 ### 2.3 执行前拦截
 
+保存策略中间件。跟随 ask 分支阅读：从工具请求读取 run 和审批编号，通过时用新参数调用下游；未通过时复用或新建待办，并把编号放进异常。
+
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/policy.py
 """策略与审批中间件：deny 直接拒绝，ask 没有批准单就挂起。"""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from myagentflow.agents.middlewares.chain import Middleware
@@ -291,29 +401,25 @@ class PolicyMiddleware(Middleware):
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
         approval_id = str((getattr(request, "metadata", {}) or {}).get("approval_id") or "")
-        if approval_id and self.store.is_approved(approval_id, tool, args):
-            return handler(request)
-        pending = self.store.find_pending(
-            str(getattr(request, "run_id", "") or ""), tool, args
-        )
-        ap = pending or self.store.create(
-            str(getattr(request, "run_id", "") or ""), tool, args
-        )
+        run_id = request.run_id
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise PolicyDenied("审批需要非空 run_id")
+        if approval_id:
+            grant = self.store.approved_call(approval_id, run_id, tool, args)
+            if grant is not None:
+                # 下游接收已审核的参数副本，原请求的嵌套对象无法再改变该次执行。
+                call = {**request.tool_call, "name": grant.tool, "args": grant.args}
+                return handler(replace(request, tool_call=call))
+        ap = self.store.pending_for(run_id, tool, args)
         raise ApprovalRequired(ap.id, reason)
 
     def wrap_tool_call(self, request: Any, handler: Any) -> Any:
-        """三道判定，顺序不能乱：
-        ① MCP 外部工具：白名单内直通，否则一律走审批
-        ② 非 shell 工具：与策略无关，直通
-        ③ shell 命令：deny 直接抛，ask 走审批，allow 直通
-        """
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
 
         # 外部 MCP 工具默认不可信：白名单 = config.yaml 的 mcp.allow，
         # 环境变量 MYAF_MCP_ALLOW 只做运行时追加（两处取并集）；名单外必须先审批。
         if tool.startswith(_MCP_PREFIX):
-                    # 白名单取「配置 ∪ 环境变量」的并集：配置文件是常态，环境变量用于临时放行
             import os
 
             from myagentflow.config.app_config import get_app_config
@@ -329,13 +435,11 @@ class PolicyMiddleware(Middleware):
             return self._gate(request, handler, "外部 MCP 工具默认需要审批")
 
         if tool not in _SHELL_TOOLS:
-                    # 读文件、echo 这类不碰系统状态的工具不需要审批，否则交互成本太高
             return handler(request)
 
         command = str(args.get("command") or "")
         result = evaluate(command)
         if result.decision is Decision.deny:
-                    # deny 在审批之前判断：批准过也不能执行真正危险的命令
             raise PolicyDenied(f"拒绝执行：{result.reason}")
 
         if result.decision is Decision.ask:
@@ -347,7 +451,7 @@ class PolicyMiddleware(Middleware):
 ### 2.4 失败点
 
 - 审批单 TTL：`create(ttl=300)`，过期后 `is_approved` 为 False；前端要显示 deadline。
-- `run_id` 为空：中间件用 `run_id=""` 建单，多 run 串单；图里必须传 `run_id`。
+- `run_id` 为空：ask 分支报 PolicyDenied；检查调用方是否提供本次运行的编号。
 - 审批 API 用的是全局 store：`get_approval_store()` 是进程内单例，重启丢单。
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
@@ -357,12 +461,12 @@ class PolicyMiddleware(Middleware):
 | 3 | `agents/middlewares/policy.py` | 工具执行前拦截 | `PolicyMiddleware`、`ApprovalRequired` |
 | 4 | `app/gateway/routers/approvals.py` | 列表/批准/拒绝 | `list_approvals`、`decide` |
 | 5 | `app/gateway/main.py` | 挂载路由 | `approvals_router` |
-| 6 | `tests/chapters/test_ch03_07_policy.py` | 策略 + 审批 + API | 7 个用例 |
+| 6 | `tests/chapters/test_ch03_07_policy.py` | 策略 + 审批 + API | 策略、API、图与调用次数 |
 | 7 | `tests/chapters/test_ch06_03_approvals.py` | 终态与按 run 取消 | 1 个用例 |
 
-### 2.5 为什么中间件只管 shell
+### 2.5 哪些工具会进入策略链
 
-`read_file`/`write_file` 走路径守卫（03.3），不是命令；`echo` 无副作用。策略只对 `run_command` / `start_background_command` 生效，避免「读文件也要审批」把 Agent 卡死。
+`read_file`/`write_file` 走路径守卫（03.3），不是命令；`echo` 无副作用。命令策略用于 `run_command` / `start_background_command`，MCP 工具另外走白名单或审批，避免「读文件也要审批」把 Agent 卡死。
 
 ### 2.6 取舍：异常 vs 挂起
 
@@ -422,6 +526,8 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
     ap = _store().get(approval_id)
     if ap is None:
         raise HTTPException(status_code=404, detail=f"审批单不存在：{approval_id}")
+    if body.run_id and body.run_id != ap.run_id:
+        raise HTTPException(status_code=409, detail="审批单不属于该 run")
     try:
         ap = _store().resolve(approval_id, body.decision)
     except RuntimeError as exc:
@@ -524,6 +630,9 @@ def test_mcp_tool_allow_via_config_or_env(monkeypatch):
 | 隔离 | `test_non_shell_tool_is_untouched` | echo 不受策略影响 |
 | API | `test_approvals_api_lists_and_resolves` | 列表/批准/终态 409/不存在 404 |
 | 同源 | `test_policy_decision_shape` | 策略判定只有一套正则 |
+| 快照隔离 | `test_approval_views_and_original_args_are_independent` | 改五个视图和原入参后，回读仍是 original |
+| 截止时刻 | `test_approval_window_and_pending_renewal` | 到点旧单消失，新待办号改变 |
+| 执行次数 | `test_executor_counts_approved_preview` | 正常 1；同单两次 2；过期、换运行、工具或参数、取消均 0 |
 | 终态 | `test_terminal_and_cancel` | 终态不可改，取消按 run 生效 |
 
 ### 3.2 运行
@@ -716,6 +825,10 @@ def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
     assert [r["id"] for r in rows] == [ap.id]
     assert rows[0]["status"] == "pending"
 
+    # 客户端若指定运行，不能替另一运行作出决定。
+    mismatch = client.post(f"/api/approvals/{ap.id}", json={"decision": "approved", "run_id": "other"})
+    assert mismatch.status_code == 409 and store.get(ap.id).status == "pending"
+
     ok = client.post(f"/api/approvals/{ap.id}", json={"decision": "approved", "run_id": "r-api"})
     assert ok.status_code == 200 and ok.json()["status"] == "approved"
 
@@ -796,6 +909,139 @@ def test_graph_forwards_approval_id():
     )
     assert "ran: echo 1 > /tmp/ap.txt" in out["messages"][-2].content
     assert out["messages"][-1].content == "done"
+
+
+def test_approval_views_and_original_args_are_independent():
+    """修改四个读写出口和原输入；逐次回读检查库内的批准依据。"""
+    from dataclasses import FrozenInstanceError
+
+    args = {"rows": [{"value": "original"}]}
+    store = ApprovalStore(clock=lambda: 100)
+    ap = store.create("run-a", "preview", args, ttl=5)
+    args["rows"][0]["value"] = "changed"
+    original = {"rows": [{"value": "original"}]}
+    views = [ap, store.get(ap.id), store.find_pending("run-a", "preview", original),
+             store.list_pending("run-a")[0], store.resolve(ap.id, "approved")]
+    for view in views:
+        view.args["rows"][0]["value"] = "changed"
+        with pytest.raises(FrozenInstanceError):
+            view.status = "rejected"
+        assert store.get(ap.id).args == original
+        assert store.get(ap.id).status == "approved"
+
+
+def test_approval_window_and_pending_renewal():
+    """零时刻可显式传入。批准和查询都在 deadline 当刻失效。"""
+    tick = [0]
+    store = ApprovalStore(clock=lambda: tick[0])
+    first = store.create("a", "preview", {}, ttl=5)
+    tick[0] = 7
+    assert store.resolve(first.id, "approved", now=0).status == "approved"
+    assert store.is_approved(first.id, "preview", {}, 0, run_id="a")
+    assert not store.is_approved(first.id, "preview", {}, 5, run_id="a")
+    assert first.status == "expired"
+
+    pending = store.pending_for("a", "preview", {})
+    assert store.pending_for("a", "preview", {}).id == pending.id
+    tick[0] = pending.deadline
+    assert store.find_pending("a", "preview", {}) is None
+    assert store.list_pending("a") == []
+    replacement = store.pending_for("a", "preview", {})
+    assert replacement.id != pending.id
+    assert store.resolve(replacement.id, "approved", now=replacement.deadline).status == "expired"
+
+
+@pytest.mark.parametrize("bad", [-1, True, "3", float("inf"), float("-inf"), float("nan")])
+def test_approval_rejects_invalid_time(bad):
+    """无效时钟和 TTL 在处理前失败，原单据仍处于 pending。"""
+    store = ApprovalStore(clock=lambda: 0)
+    ap = store.create("a", "preview", {})
+    with pytest.raises(ValueError):
+        store.create("a", "preview", {}, ttl=bad)
+    with pytest.raises(ValueError):
+        ApprovalStore(clock=lambda: bad).create("a", "preview", {})
+    with pytest.raises(ValueError):
+        store.resolve(ap.id, "approved", now=bad)
+    with pytest.raises(ValueError):
+        store.is_approved(ap.id, "preview", {}, bad, run_id="a")
+    assert [x.id for x in store.list_pending()] == [ap.id]
+
+
+def test_approval_requires_nonempty_window_and_json_object():
+    """截止时间溢出、零 TTL 及非 JSON 值都不能变成审批单。"""
+    store = ApprovalStore(clock=lambda: 1e308)
+    for ttl in (0, 1, 1e308):
+        with pytest.raises(ValueError):
+            store.create("a", "preview", {}, ttl)
+    store = ApprovalStore(clock=lambda: 0)
+    for value in ([], {"x": (1,)}, {1: "x"}, {"x": float("nan")}):
+        with pytest.raises(ValueError):
+            store.create("a", "preview", value)
+    assert store.list_pending() == []
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("approved", 1), ("replay", 2), ("expired", 0), ("deadline", 0),
+    ("run", 0), ("tool", 0), ("args", 0), ("cancelled", 0),
+])
+def test_executor_counts_approved_preview(case, expected):
+    """两个本地预览替身只追加记录。每个场景从零计数，穿过真正的执行器。"""
+    from myagentflow.tools.executor import ToolExecutor
+    from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+    tick = [100]
+    store = ApprovalStore(clock=lambda: tick[0])
+    calls = []
+    reg = ToolRegistry()
+    tool = "mcp__lesson__preview"
+    other = "mcp__lesson__inspect"
+    for name in (tool, other):
+        reg.register(ToolSpec(name=name, description="offline", input_schema={},
+                              fn=lambda rows: calls.append(rows)))
+    executor = ToolExecutor(reg, [PolicyMiddleware(store)])
+    args = {"rows": [{"value": "original"}]}
+    ap = store.create("a", tool, args, ttl=5)
+    store.resolve(ap.id, "approved")
+    run = "b" if case == "run" else "a"
+    if case == "args":
+        args["rows"][0]["value"] = "changed"
+    if case in {"expired", "deadline"}:
+        tick[0] = 200 if case == "expired" else 105
+    if case == "cancelled":
+        assert store.cancel_run("a") == 1
+        assert store.cancel_run("a") == 0
+
+    def preview():
+        executor.execute(other if case == "tool" else tool, args, run_id=run,
+                         metadata={"approval_id": ap.id})
+
+    if expected:
+        for _ in range(expected):
+            preview()
+    else:
+        with pytest.raises(ApprovalRequired):
+            preview()
+    assert len(calls) == expected
+    assert store.get(ap.id).args == {"rows": [{"value": "original"}]}
+    print(f"{case}: handler={len(calls)}, stored=original")
+
+
+def test_default_clock_and_run_identity(monkeypatch):
+    """不注入时钟时，每次查询都读取当前时间；缺失 run 也不能匹配。"""
+    from myagentflow.sandbox import approvals
+
+    monkeypatch.setattr(approvals.time, "time", lambda: 100)
+    store = ApprovalStore()
+    ap = store.create("a", "preview", {"n": 1}, ttl=5)
+    with pytest.raises(ValueError):
+        store.resolve(ap.id, "approved", now=99)
+    store.resolve(ap.id, "approved")
+    assert store.is_approved(ap.id, "preview", {"n": 1}, run_id="a")
+    assert not store.is_approved(ap.id, "preview", {"n": 1})
+    assert not store.is_approved(ap.id, "preview", {"n": True}, run_id="a")
+    monkeypatch.setattr(approvals.time, "time", lambda: 200)
+    assert not store.is_approved(ap.id, "preview", {"n": 1}, run_id="a")
+    assert store.get(ap.id).status == "expired"
 ```
 
 `my-agent-flow/backend/tests/chapters/test_ch06_03_approvals.py`
@@ -837,7 +1083,7 @@ def test_terminal_and_cancel():
 uv run pytest tests/chapters/test_ch03_07_mcp_policy.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch06_03_approvals.py -q
 ```
 
-从统一练习根目录运行 §3.2 命令，本批独立目录结果为 9 passed；确认拒绝、待审批、批准重试与终态规则。
+从统一练习根目录运行 §3.2 命令，定向覆盖原断言、快照隔离与执行边界；确认拒绝、待审批、批准重试与终态规则。
 
 ## 5. 完整化与边界
 
@@ -853,7 +1099,7 @@ uv run pytest tests/chapters/test_ch03_07_mcp_policy.py tests/chapters/test_ch03
 
 ### 5.1 本章不做什么
 
-- 不做批准后的自动续跑；要客户端带 `approval_id` 重发本轮，而不是服务端自己恢复挂起的图。
+- 不做批准后的自动续跑；图测试在原 run 显式重试；HTTP 暂无恢复原 run 的入口。
 - 不做 AST 级命令解析，正则挡不住改写形态。
 - 不做审批单持久化、租户隔离、超时事件。
 - 不提供「沙箱」隔离（容器/用户降权）；这里只有策略门。
