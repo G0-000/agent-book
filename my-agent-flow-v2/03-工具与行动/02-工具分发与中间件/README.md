@@ -28,7 +28,7 @@
 
 1. **请求对象**：`ToolCallRequest(tool_call, thread_id, run_id, metadata)` —— 一次调用的完整事实。
 2. **洋葱链**：`run_chain([m0, m1], request, call)`，列表第一个在最外层，进入正序、退出逆序。
-3. **审计**：`AuditMiddleware` 记工具名、参数摘要（截 120 字）、耗时、成功/失败；失败继续抛。
+3. **审计**：`AuditMiddleware` 记工具名、参数数量、耗时、成功/失败；失败继续抛。
 4. **策略接点**：拒绝和审批依赖Decision、审批存储及API上下文，留到03.7实现；本页不装配策略。
 
 ### 知识点如何体现
@@ -38,7 +38,7 @@
 | 中间件统一签名 | `wrap_tool_call(request, handler)` | 子类只写一个方法 |
 | 洋葱顺序由嵌套保证 | `for mw in reversed(middlewares)` | `test_chain_enters_forward_and_exits_reverse` 断言 in/out 序列 |
 | 审计不吞错 | `except Exception: logger...; raise` | 失败后异常继续上抛 |
-| 参数摘要要截断 | JSON参数摘要截到120字 | 日志里不出现完整密钥 |
+| 审计不转录参数 | 只记参数数量，不记录键值、结果或异常正文 | 成功和失败用例均检查虚构私密标记不入日志 |
 | 请求可改写 | `Recorder` 把 args 改成 `rewritten` | 工具收到的是改写后的参数 |
 
 **最小验收**：正文测试检查洋葱顺序及03篇基线图的echo工具调用经过执行器和审计后返回最终答复。
@@ -191,14 +191,13 @@ class ToolExecutor:
         return run_chain(self.middlewares, request, call)
 ```
 
-新建审计中间件。参数只记截断摘要；异常记一行后继续抛出：
+新建审计中间件。参数只记数量；截断不能脱敏，短密钥仍会完整留下。异常只记类型后原样抛出：
 
 my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/audit.py
 ```python
 # 文件：myagentflow/agents/middlewares/audit.py
-# 作用：审计中间件——记录每次工具调用的名字、参数、耗时、成败。
+# 作用：审计中间件——记录每次工具调用的名字、参数数量、耗时、成败。
 # 它是一层「旁路」：只观察、不改写，也不吞异常。
-import json
 import logging
 import time
 
@@ -207,19 +206,20 @@ logger = logging.getLogger("myaf.audit")   # 独立 logger 名，方便单独调
 class AuditMiddleware:
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
-        # 参数序列化后截断到 120 字符：日志不能因为参数过大而暴涨，也不能因不可序列化而报错
-        args = json.dumps(call.get("args", {}), ensure_ascii=False, default=str)[:120]
+        # 不转录任意参数键值；数量足以观察本次调用形态。
+        raw_args = call.get("args", {})
+        arg_count = len(raw_args) if isinstance(raw_args, dict) else 0
         start = time.perf_counter()          # 用 perf_counter 而非 time()：单调时钟，不受系统改时间影响
         try:
             result = handler(request)
         except Exception as exc:
             # 失败也要留痕，然后原样抛出——审计层不负责兜底
-            logger.info("tool=%s args=%s cost=%.3fs ok=False error=%s",
-                        call.get("name", "unknown_tool"), args,
+            logger.info("tool=%s arg_count=%d cost=%.3fs ok=False error=%s",
+                        call.get("name", "unknown_tool"), arg_count,
                         time.perf_counter() - start, type(exc).__name__)
             raise
-        logger.info("tool=%s args=%s cost=%.3fs ok=True",
-                    call.get("name", "unknown_tool"), args,
+        logger.info("tool=%s arg_count=%d cost=%.3fs ok=True",
+                    call.get("name", "unknown_tool"), arg_count,
                     time.perf_counter() - start)
         return result
 ```
@@ -233,6 +233,8 @@ my-agent-flow/backend/tests/tools/test_ch03_02_chain_body.py
 # 文件：backend/tests/tools/test_ch03_02_chain_body.py
 # 验证点：中间件的进出顺序是「洋葱」；工具调用经 executor 后审计日志真的落了。
 import logging
+from types import SimpleNamespace
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.agents.middlewares.audit import AuditMiddleware
@@ -282,6 +284,35 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
     # 审计中间件确实执行了：日志里有工具名和 ok=True
     assert any("tool=echo" in record.message and "ok=True" in record.message
                for record in caplog.records)
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_audit_omits_argument_values(caplog, fails):
+    """用虚构标记验证审计边界，同时确认原参数仍交给执行者。"""
+    private = "demo-private-value"
+    args = {"private-key-name": private, "nested": {"value": private}}
+    request = SimpleNamespace(tool_call={"name": "echo", "args": args})
+
+    def handler(received):
+        """真实执行者拿到原参数；失败时把虚构标记放进异常正文。"""
+        assert received.tool_call["args"] == args
+        if fails:
+            raise ValueError(private)
+        return private
+
+    with caplog.at_level("INFO", logger="myaf.audit"):
+        if fails:
+            with pytest.raises(ValueError, match=private):
+                AuditMiddleware().wrap_tool_call(request, handler)
+        else:
+            assert AuditMiddleware().wrap_tool_call(request, handler) == private
+    log = "\n".join(r.getMessage() for r in caplog.records if r.name == "myaf.audit")
+    assert private not in log  # 短值也不能借“截断摘要”漏出。
+    assert "private-key-name" not in log
+    assert "tool=echo" in log
+    assert "arg_count=2" in log
+    assert f"ok={not fails}" in log
+    if fails:
+        assert "error=ValueError" in log
 ```
 
 测试只在§3.2运行一次；第二项从03篇基线图发起echo调用，经执行器和审计后收到ToolMessage及最终答复。
@@ -300,9 +331,9 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 |---|---|---|---|
 | 1 | `agents/middlewares/chain.py` | 基类 + 洋葱组装 | `Middleware`、`run_chain` |
 | 2 | `tools/executor.py` | 请求对象 + 执行入口 | `ToolCallRequest`、`ToolExecutor` |
-| 3 | `agents/middlewares/audit.py` | 审计一行日志 | `AuditMiddleware`、`_brief` |
+| 3 | `agents/middlewares/audit.py` | 审计一行日志 | `AuditMiddleware.wrap_tool_call` |
 | 4 | `agents/lead_agent/graph.py` | 前文已完成；本章只用已有执行器接点 | `build_graph(..., tool_executor=...)` |
-| 5 | `backend/tests/tools/test_ch03_02_chain_body.py` | 链顺序与图接入执行器/审计 | 正文提供的2个用例 |
+| 5 | `backend/tests/tools/test_ch03_02_chain_body.py` | 链顺序与图接入执行器/审计 | 正文提供的4个用例 |
 
 ### 2.4 为什么不让图直接调用工具
 
@@ -322,6 +353,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 |---|---|---|
 | 顺序 | `test_chain_enters_forward_and_exits_reverse` | 进入正序、退出逆序 |
 | 集成 | `test_graph_tool_call_runs_through_executor_and_audit` | 03篇基线图调用注册工具，审计成功并回灌 |
+| 隐私 | `test_audit_omits_argument_values`（成功/失败） | 参数键值与异常正文不进审计，执行者仍拿到原始参数 |
 
 ### 3.2 运行
 
@@ -332,7 +364,7 @@ def test_graph_tool_call_runs_through_executor_and_audit(caplog):
 uv run pytest tests/tools/test_ch03_02_chain_body.py -q
 ```
 
-正文测试：`2 passed`；仓库测试不是正文复现证据。
+正文测试：`4 passed`；仓库测试不是正文复现证据。
 
 ### 3.3 测试范围
 
@@ -348,7 +380,7 @@ uv run pytest tests/tools/test_ch03_02_chain_body.py -q
 
 ### 4.1 验收
 
-按§3.2运行正文链测试；预期 `2 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
+按§3.2运行正文链测试；预期 `4 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
 
 ### 4.2 空目录验收
 

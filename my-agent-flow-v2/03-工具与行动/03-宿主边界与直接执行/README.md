@@ -26,10 +26,10 @@
 
 模型要能「真的动手」，就必须先有边界：
 
-1. **路径守卫**：所有文件与命令的 cwd 都限定在 `MYAF_WORKSPACE`（默认 `.myaf/workspace`）。
+1. **路径守卫**：文件工具的目标路径与命令的初始 cwd 限定在 `MYAF_WORKSPACE`（默认 `.myaf/workspace`）。
 2. **折平再比较**：`realpath` 先把 `..`、软链、重复分隔符折平，再判是否在区内。
 3. **桥接鉴权**：CUA/宿主桥用 `MYAF_BRIDGE_TOKEN`，没配就一律拒绝，比较用 `hmac.compare_digest`。
-4. **同步执行**：`run_command` 用 `subprocess.run(shell=True, cwd=workspace, timeout=10)`，超时杀进程。
+4. **同步执行**：`run_command` 用 `subprocess.run(shell=True, cwd=workspace, timeout=10)`，超时终止直接子进程；不保证其全部后代都退出。
 5. **输出整形**：结果拼成 `exit/stdout/stderr`，超 4000 token 截断，特别大再落盘给引用。
 
 ### 知识点如何体现
@@ -41,9 +41,13 @@
 | 越界必须拒绝 | `PermissionError("路径越出 workspace")` | 写 `../escape.txt` 报错 |
 | 没配 token 不放行 | 空 `expected` 直接 `False` | `test_bridge_token` |
 | 常量时间比较 | `hmac.compare_digest` | 不用 `==` |
-| 超时是硬边界 | `timeout=max(1, int(timeout))` | `sleep 5` + `timeout=1` 返回 `timeout after 1s` |
+| 超时限制直接调用 | `timeout=max(1, int(timeout))` | `sleep 5` + `timeout=1` 返回 `timeout after 1s` |
 
 **最小验收**：workspace 内写/读/列正常；`../escape.txt` 与 `/etc/passwd` 被拒；`sleep 5` 在 1 秒超时；桥接未配 token 时校验恒为 False。
+
+### cwd 不是沙箱
+
+`cwd` 只决定相对路径起点，shell 仍使用宿主账号权限。文件工具的路径守卫也不会检查 shell 内每个文件访问。03.7 的策略和审批决定是否放行，操作系统隔离才决定放行后能访问什么；本课程尚未实现容器或受限系统账号。用本章路径拒绝测试证明文件 API 的边界，不能据此宣称任意命令都被隔离。
 
 ## 2. 最小实现 {#implementation}
 

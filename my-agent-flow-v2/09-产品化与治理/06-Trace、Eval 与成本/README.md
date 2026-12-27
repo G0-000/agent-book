@@ -30,6 +30,10 @@
 - 用量按模型与时间口径归集。
 - Eval 用固定输入和期望行为检查回归，成本与答案质量分别观察。
 
+### 把评估做成可比较的实验
+
+固定数据集版本、模型与参数、提示版本、工具集和评分规则。每次同时记录任务成功率、失败类型、首字与总耗时、输入输出用量；p95必须附样本数。检索、答案与工具轨迹分别评分，规则断言可离线运行，LLM裁判才需要调用模型并校准偏差。[LangSmith评估文档](https://docs.langchain.com/langsmith/evaluation)于2026-12-28复核。没有真实费率与用量数据时只报告计数，不估造账单。
+
 ## 2. 最小实现 {#implementation}
 
 读 recorder 到 Gateway 的 observability 入口和 usage_ledger，再到 eval_engine 查看评测执行和判分。
@@ -199,6 +203,18 @@ uv run pytest tests/chapters/test_ch11_05_eval.py -q
 仿写有轻量 trace 与 eval 组件。真实用量费率、模型账单、多阶段观测与产品 dashboard 各需自己的证据。
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+
+### 5.1 业界观测与评估工具对照（扩展阅读，非本章实现）
+
+本章的最小 trace/eval 是教学契约。生产中常见三类现成工具，它们不改变本章概念，提供采集或评估设施，仍需设计指标与用例：
+
+| 工具 | 定位 | 官方资料（2026-12-28 查阅） | 与本章的对应 |
+|---|---|---|---|
+| OpenTelemetry | 供应商中立的 traces/metrics/logs 标准，SDK + OTLP 导出 | <https://opentelemetry.io/docs/what-is-opentelemetry/> | 为 `Trace`/`Span` 提供标准模型；跨服务串联仍需埋点、传播上下文和配置导出 |
+| LangSmith | LangChain 官方观测与评估平台，含数据集与回归评测 | <https://docs.langchain.com/langsmith/evaluation> | `eval/runner.py` 的平台版：用例→数据集→回归报告 |
+| Langfuse | 开源 LLM 观测与评估，可自托管 | <https://langfuse.com/docs/> | 同上，按开源/自托管与 SaaS 取舍 |
+
+评估方法上，本章用「必须包含片段」的确定性判分；业界还常用 LLM 当裁判（LLM-as-judge）与轨迹评估（检查工具调用序列是否合理），规则式轨迹评估可以离线执行，LLM裁判才需要模型；本章没有实现这两类扩展。EvoFlow 侧的对应观测实现在 `backend/packages/harness/evoflow/observability/cache_metrics.py`（前缀缓存诊断），已在 02.1 与下方跨章关联引用。
 
 ## 跨章关联：前缀缓存诊断 {#audit-cache-diagnostics-related}
 

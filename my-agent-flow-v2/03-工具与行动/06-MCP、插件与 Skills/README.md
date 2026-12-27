@@ -46,6 +46,10 @@
 
 **最小验收**：假 MCP server 上 `initialize/list_tools/call_tool` 各拿到正确结果，`boom` 抛错；坏插件返回 None；坏 manifest 安装失败。
 
+### MCP、插件与 Skills 的分工
+
+MCP 定义客户端与服务端交换能力的协议；插件负责装配代码与配置；Skills 提供某类任务的做法。工具被发现、输入通过本地校验、执行获得授权，是三个独立步骤。课程的本地适配测试不证明外部服务可连通，也不证明某版传输协议兼容；联调时记录双方协议版本、能力协商和失败响应。[MCP 官方架构](https://modelcontextprotocol.io/docs/learn/architecture)于2026-12-28复核，在线文档可能比课堂依赖更新。
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid

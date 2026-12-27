@@ -28,6 +28,10 @@
 - 认证确认 principal，授权用 ACL 或角色判断动作与资源的组合。
 - owner、workspace 和组织范围参与可见性判定。
 
+### 身份从可信入口传递
+
+principal 由认证入口建立，再用于资源查询与写入的授权。请求体中的 owner、workspace 或 namespace 不能自行授予访问权；即便资源 ID 已知，也必须逐请求核对归属。本章组件用两个身份演示可见性，真实 HTTP 装配仍需同样的正反用例，不能用字符串命名空间替代认证。
+
 ## 2. 最小实现 {#implementation}
 
 原仓从工作区路由读可见性检查，再对照 principals、acl_store、workspace_visibility 与 organizations，确认主体、动作和资源如何关联。

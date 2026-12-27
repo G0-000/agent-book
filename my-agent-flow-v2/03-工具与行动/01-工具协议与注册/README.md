@@ -44,6 +44,10 @@
 
 **最小验收**：注册 `echo` → `schemas()[0].function.name == "echo"`、`required == ["text"]`、`call("echo", {"text":"hi"}) == "hi"`；调未知工具抛 `KeyError`。
 
+### 声明与校验分开看
+
+类型注解帮助读代码，JSON Schema 帮助模型构造参数；两者都不等于本地执行器已验证输入。本章注册器只按名调用函数，03.7 再接权限判断。调试时依次检查模型收到的 schema、实际 args、执行器入口和返回的 tool_call_id，不能把模型填了合法 JSON 当作业务校验通过。
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid

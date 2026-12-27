@@ -53,7 +53,7 @@ AgentFlowBot/
 | 词 | 是什么 | 本章对应 |
 |---|---|---|
 | State | 一个 TypedDict，声明图能读写哪些键 | `AgentState`（只有 `messages`） |
-| reducer | 某个键「怎么合并」的规则 | `add_messages`：追加，不是覆盖 |
+| reducer | 某个键「怎么合并」的规则 | `add_messages`：新id追加，同id替换 |
 | Node | 一个函数：读 state，返回要写的键 | `model` 节点 |
 | Edge | 节点之间的走向 | `model → END`（直边） |
 | compile | 把声明变成可 `invoke` 的对象 | `graph.compile()` |

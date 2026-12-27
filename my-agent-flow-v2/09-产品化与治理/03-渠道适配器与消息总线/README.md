@@ -49,6 +49,10 @@
 
 **最小验收**：一条飞书文本事件能走完「令牌校验 → 解析 → Agent → 发回」，已确认事件在回执保留期间重投会被忽略。
 
+### 恢复承诺的准确范围
+
+当前记录保存待发原文和最近500条确认回执，支持相同事件重投后的恢复。生成到保存之间仍有窗口，接收方收到到本地记回执之间也有窗口；后者可能造成重复投递。严格 transactional outbox 要把业务变更与待发记录放入同一事务，并由独立发送者持续处理。本章还未满足完整条件。[AWS outbox说明](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)于2026-12-28复核；重启反例和边界见[可靠运行导读](../../00-总览/从闭环到可靠运行.md#恢复边界)。
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid

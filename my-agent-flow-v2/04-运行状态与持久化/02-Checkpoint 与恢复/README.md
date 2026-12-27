@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用01.4的图与04.1消息仓储；本章增加checkpoint后端、读取和恢复接线。
+**前置**：沿用03篇阶段基线的 `myagentflow` 图与04.1消息仓储；01.4只作为概念回顾，不导入 `AgentFlowBot` 的代码。本章增加checkpoint后端、读取和恢复接线。
 
 **本章结束后你能**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
 
@@ -42,11 +42,15 @@
 | 后端可换、协议不变 | 三个 `_build` 分支返回同一个 `Checkpointer` 接口 | 改 `MYAF_CHECKPOINTER` 不动业务代码 |
 | 默认要能跑 | `memory` 是默认后端 | 什么都不配也能起服务 |
 | 连接要长持有 | SqliteSaver 复用 connection | 避免 setup 反复执行/锁表 |
-| 读不写 | WAL 模式 | 读不阻塞写 |
+| 读写并发 | WAL 模式 | 通常可并行读写；写者仍只有一个，仍需处理锁竞争 |
 | 缺连接串要指名 | `POSTGRES_CONN_REQUIRED` 写明环境变量 | 报错可执行 |
 | 剥对话不能剥断工具 | `has_unresolved_tool_calls` 时保留 | 防止恢复后 `tool_call_id` 丢失 |
 
 **最小验收**：sqlite 后端连续两次 `get_checkpointer()` 返回同一对象且 `checkpoints` 表存在；读不存在线程返回 `None`；同 thread 第二轮带第一轮历史。
+
+### 消息、检查点与长期记忆
+
+消息库用于回读对话；检查点保存图执行状态；长期记忆保存跨会话事实。三者的提交不天然是同一个事务。重启要使用同一持久库与 thread_id，进程内 memory 后端只保证本进程连续运行。同步 `invoke` 与异步 `ainvoke` 还要求对应的检查点方法；09.3 的线程桥接处理同步 SQLite saver，不能只换调用名字。[LangGraph 持久化说明](https://docs.langchain.com/oss/python/langgraph/persistence)于2026-12-28复核。
 
 ## 2. 最小实现 {#implementation}
 
@@ -74,7 +78,7 @@ my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.
 if backend == "sqlite":
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
-    # WAL：读写不互相阻塞，多个请求同时读检查点时不会卡住写入方
+    # WAL 改善读写并发，但不取消单写者、锁竞争与 checkpoint 的限制
     conn.execute("PRAGMA busy_timeout=5000")
     # busy_timeout：写冲突时最多等 5 秒再报错，避免高频「database is locked」
     saver = SqliteSaver(conn)
@@ -82,7 +86,7 @@ if backend == "sqlite":
     # setup() 建表：第一次跑就建好 checkpoint 相关表，后面直接用
 ```
 
-`check_same_thread=False` 是因为 FastAPI 线程池与图执行可能不同线程；WAL + 5s busy_timeout 是「短写高频读」场景的默认最佳组合。
+`check_same_thread=False` 是因为 FastAPI 线程池与图执行可能不同线程；WAL + 5s busy_timeout 是本课程的单机配置；`check_same_thread=False` 不会自动串行化并发写入，仍需连接管理与短事务。
 
 ### 2.2 剥对话的边界
 

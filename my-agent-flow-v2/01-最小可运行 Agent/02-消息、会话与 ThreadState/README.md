@@ -56,14 +56,14 @@ AgentFlowBot/
 2. **会话表**（`sessions`）：会话列表与标题；`updated_at` 决定排序。
 3. **ThreadState**（checkpointer）：给模型看的对话状态；`thread_id` 是键，图恢复时用它。
 
-目标调用链是：先写 user 消息 → 跑图（带 checkpointer）→ 成功后写 assistant 消息。本章空目录练习只实现消息表仓储；没有实现 `/api/chat` 路由、双写、会话仓储或图检查点接线，不能把这些目标流程当成本章已完成代码。
+目标调用链是：先写 user 消息 → 跑图（带 checkpointer）→ 成功后写 assistant 消息。本章空目录练习实现消息与会话仓储、只读快照及CLI落库回读；尚未实现 `/api/chat` 路由和真实图检查点接线，不能把目标流程当成本章已完成代码。
 
 ### 知识点如何体现
 
 | 知识点 | 在本功能里体现为 | 可观察证据 |
 |---|---|---|
 | 消息只追加 | 没有 UPDATE 消息正文的接口；修正靠插新消息 | 仓储只有 `append_message` |
-| seq 必须由库算 | `MAX(seq)+1` 与插入在同一把锁里 | 并发插入不重号 |
+| seq 必须由库算 | `INSERT ... SELECT ... RETURNING seq` 在同一SQL语句内计算并写入 | 数据库唯一键约束与原子写入共同保证序号不重 |
 | 「最近 N 条」要先倒序 | `ORDER BY seq DESC LIMIT ?` 再翻转 | `list_messages(limit=2)` 是最新两条 |
 | 会话标题不覆盖 | `title` 只在非空时更新 | 第二轮不把标题改成第二句 |
 | 两份事实源要分清 | 检查点给模型，消息表给人 | 消息表有 `list_messages`，检查点有 `get_thread_state_snapshot`，两条读路径互不替代 |

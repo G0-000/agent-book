@@ -22,4 +22,17 @@
 2. 打开 `my-agent-flow/backend/tests/chapters/test_ch01_02_r0_e2e.py`，确认请求经过哪些模块，以及测试最终检查了哪些结果。
 3. 用断言范围描述结论，不把历史测试结果当作本轮实测。
 
+## 预备知识自检
+
+01 篇开始前，用下表确认工具层背景；缺哪项就先补哪项的最小官方阅读，不必系统学完。
+
+| 项 | 需要会什么 | 官方资料（2026-12-28 查阅） |
+|---|---|---|
+| Python 3.12 | 类型注解描述契约但不会自动校验；`dataclass`组织字段，`Annotated`承载附加元数据 | <https://docs.python.org/3.12/library/dataclasses.html> · <https://docs.python.org/3.12/library/typing.html> |
+| pytest | 用例函数、`assert`、`tmp_path`/`capsys` fixture；每章 §3 都是这种形态 | <https://docs.pytest.org/en/stable/getting-started.html> |
+| uv | `uv sync`、`uv add`、workspace 与锁文件；环境搭建页的命令全部出自它 | <https://docs.astral.sh/uv/concepts/projects/sync/> |
+| async/await（先会读） | 读懂协程、`await`、异步生成器和取消清理；03篇阶段基线会用到 | <https://docs.python.org/3.12/library/asyncio-task.html> |
+
+课程只在用到这些知识时给一行解释；本页集中列出，避免第一章就被工具链卡住。
+
 [下一篇：01 最小可运行 Agent](../../01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent/README.md)

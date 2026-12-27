@@ -29,7 +29,7 @@
 
 1. **启动**：`Popen(shell=True, cwd=workspace, stdout=日志文件, start_new_session=True)`，立即返回 task id + 输出路径。
 2. **读快照**：只读日志尾部 8KB，标 `truncated`，并顺手把已退出进程的 `running` 刷成 `completed/failed`。
-3. **停止**：`proc.kill()` + 置 `cancelled`、`exit_code=-1`；已结束的任务再停是 no-op。
+3. **停止**：真实 POSIX 任务终止自身进程组并等待回收，记录实际退出码；已自然结束的任务保留原终态。只有最小替身句柄采用 `kill()` 与 `-1` 的兼容分支。
 
 任务表是进程内 `dict`，`list_tasks(running_only, thread_id)` 供面板查询。
 
@@ -330,7 +330,7 @@ def start_background_command(command: str, description: str = "", thread_id: str
         cwd=_cwd(),
         stdout=fh,                               # 输出直接落文件
         stderr=subprocess.STDOUT,                # stderr 合并进同一文件，顺序不乱
-        start_new_session=True,                  # 独立会话：父进程退出/收到信号不影响它
+        start_new_session=True,                  # 独立 POSIX 会话；不能据此承诺宿主退出后任务一定存活
     )
     fh.close()                                   # 子进程已持有 fd，父进程这边要及时关
     task = bg.BackgroundBashTask(
