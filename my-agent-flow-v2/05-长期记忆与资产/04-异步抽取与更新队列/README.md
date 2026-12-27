@@ -840,7 +840,9 @@ class MemoryConfig(BaseModel):
     worker_interval: float = Field(default=5.0, gt=0)
 ```
 
-`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`（替换为完整配置文件）：
+#### 替换为完整配置文件
+
+`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
 ```python
 """根配置；MCP 与 memory 缺省均不启动外部进程。"""
 from pathlib import Path

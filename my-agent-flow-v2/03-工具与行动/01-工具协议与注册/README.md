@@ -89,7 +89,22 @@ flowchart TD
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/tools/input_schema.py
-"""校验本地工具声明和参数。字段名属于业务数据，只有 schema 位置的键才是关键字。"""
+"""一、文件说明
+    在注册时检查工具声明，在调用时验证最终参数；业务函数只接收已通过校验的数据。
+    字段名属于业务数据，只有 schema 位置的键才按约束关键字解释。
+
+二、目录结构
+    packages/harness/myagentflow/tools/
+    ├── input_schema.py  ← 本文件：受限 JSON Schema 和参数错误
+    ├── registry.py      保存声明快照并在执行前调用验证器
+    └── executor.py      将中间件处理后的请求交给注册表
+
+三、关键方法
+    ToolArgumentError   保存失败字段位置与规则，不保存参数值。
+    require_json        拒绝非 JSON 值，包括非有限浮点数和非字符串字典键。
+    compile_schema      验证声明形状及支持范围，返回可重复使用的验证器。
+    validate_arguments  要求对象入参并报告首个约束失败；成功时返回 None。
+"""
 from __future__ import annotations
 
 import math
@@ -103,6 +118,7 @@ class ToolArgumentError(ValueError):
     """给调用者字段位置和失败的规则，避免把参数值写入日志或回灌消息。"""
 
     def __init__(self, path: str, rule: str):
+        """保存定位信息；消息只含字段路径和规则，便于图回灌错误。"""
         self.path = path
         self.rule = rule
         super().__init__(f"工具参数 {path} 未满足 {rule}")
@@ -136,6 +152,7 @@ _KEYWORDS = {
 
 def _check_keywords(schema: dict | bool) -> None:
     # 布尔子 schema 是合法的，true 接受所有 JSON 值，false 拒绝所有值。
+    """递归检查 schema 节点；properties 的键是字段名，不按约束名检查。"""
     if isinstance(schema, bool):
         return
     unknown = set(schema) - _KEYWORDS
@@ -165,6 +182,7 @@ def compile_schema(schema: dict) -> Draft202012Validator:
 
 def validate_arguments(validator: Draft202012Validator, args: dict) -> None:
     # 形参按名称展开，根节点必须是对象，即使工具声明用了空 schema。
+    """校验最终入参；拒绝时抛 ToolArgumentError，通过时不修改数据。"""
     if not isinstance(args, dict):
         raise ToolArgumentError("$", "object")
     require_json(args)
@@ -480,7 +498,18 @@ def test_budget_resets_on_new_user_turn():
 
 ```python
 # my-agent-flow/backend/tests/chapters/test_ch03_01_arguments.py
-"""用可观察的列表写入验证执行边界；无论函数签名多宽松，错误参数都应先被拦下。"""
+"""一、文件说明
+    验证工具执行契约；使用本地替身和列表记录副作用。
+
+二、覆盖
+    test_invalid_arguments_never_reach_the_function：非法参数必须在写入前被拒绝；随后合法请求仍可执行一次。
+    test_an_invalid_declaration_never_becomes_visible：无效或不支持的声明不能进入模型可见的工具目录。
+    test_open_fields_schema_valued_extras_and_schema_snapshot：验证开放字段、额外字段子规则，以及注册与导出快照的隔离。
+    test_even_open_fields_are_json_values：即使没有字段约束，也拒绝 NaN、非字符串键和元组等非 JSON 值。
+
+三、运行
+    uv run pytest tests/chapters/test_ch03_01_arguments.py -q
+"""
 import pytest
 from myagentflow.tools.input_schema import ToolArgumentError
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
@@ -508,6 +537,7 @@ SCHEMA = {
     ([], "$", "object"),
 ])
 def test_invalid_arguments_never_reach_the_function(args, path, rule):
+    """非法参数必须在写入前被拒绝；随后合法请求仍可执行一次。"""
     writes = []
     registry = ToolRegistry()
     registry.register(ToolSpec("save", "写入", SCHEMA, lambda **kw: writes.append(kw)))
@@ -526,6 +556,7 @@ def test_invalid_arguments_never_reach_the_function(args, path, rule):
     {"$schema": "https://json-schema.org/draft-07/schema"},
 ])
 def test_an_invalid_declaration_never_becomes_visible(bad):
+    """无效或不支持的声明不能进入模型可见的工具目录。"""
     registry = ToolRegistry()
     with pytest.raises(ValueError):
         registry.register(ToolSpec("save", "写入", bad, lambda: None))
@@ -534,6 +565,7 @@ def test_an_invalid_declaration_never_becomes_visible(bad):
 
 def test_open_fields_schema_valued_extras_and_schema_snapshot():
     # 默认开放额外字段。属性名可以与未支持的关键字同名，应按字段名解释。
+    """验证开放字段、额外字段子规则，以及注册与导出快照的隔离。"""
     spec = {"properties": {"format": {"type": "string"}}}
     registry = ToolRegistry()
     registry.register(ToolSpec("open", "", spec, lambda **args: args))
@@ -551,6 +583,7 @@ def test_open_fields_schema_valued_extras_and_schema_snapshot():
 
 @pytest.mark.parametrize("bad", [float("nan"), {1: "x"}, (1, 2)])
 def test_even_open_fields_are_json_values(bad):
+    """即使没有字段约束，也拒绝 NaN、非字符串键和元组等非 JSON 值。"""
     registry = ToolRegistry()
     registry.register(ToolSpec("open", "", {}, lambda **args: pytest.fail("进入函数")))
     with pytest.raises(ToolArgumentError):

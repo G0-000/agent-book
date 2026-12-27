@@ -855,30 +855,44 @@ def test_mcp_bridge_does_not_overwrite_builtin():
 
 ```python
 # my-agent-flow/backend/tests/chapters/test_ch03_06_schema_batch.py
-"""在工具发现的边界验证失败的服务器整批撤销，后续服务器仍可工作。"""
+"""一、文件说明
+    验证工具执行契约；使用本地替身和列表记录副作用。
+
+二、覆盖
+    test_bad_catalog_releases_client_and_leaves_no_partial_tools：一个声明无效时撤销该服务器整批工具并关闭连接，后续服务器仍可注册。
+
+三、运行
+    uv run pytest tests/chapters/test_ch03_06_schema_batch.py -q
+"""
 from myagentflow.config.mcp_config import McpConfig
 from myagentflow.mcp.assembly import register_configured_mcp_tools, reset_clients
 from myagentflow.tools.registry import ToolRegistry
 
 
 def test_bad_catalog_releases_client_and_leaves_no_partial_tools():
+    """一个声明无效时撤销该服务器整批工具并关闭连接，后续服务器仍可注册。"""
     closed, remote_calls = [], []
 
     class Client:
+        """按服务器名字提供正常或损坏目录，记录关闭和远端调用次数。"""
         def __init__(self, command):
+            """从测试命令读取服务器名字，不启动真实外部进程。"""
             self.name, = command
 
         def list_tools(self):
+            """坏服务器最后一项故意无效，用于发现部分注册泄漏。"""
             items = [{"name": "read", "inputSchema": {"required": ["q"]}}]
             if self.name == "bad":
                 items.append({"name": "broken", "inputSchema": False})
             return items
 
         def call_tool(self, name, args):
+            """记录实际跨边界调用，供断言证明本地拦截没有触达远端。"""
             remote_calls.append((name, args))
             return "成功"
 
         def close(self):
+            """记录资源释放；失败装配和正常退出都应关闭各自客户端。"""
             closed.append(self.name)
 
     import pytest

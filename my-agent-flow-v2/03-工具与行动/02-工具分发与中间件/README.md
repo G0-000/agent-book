@@ -363,6 +363,16 @@ def test_audit_omits_argument_values(caplog, fails):
 
 ```python
 # my-agent-flow/backend/tests/chapters/test_ch03_02_argument_boundary.py
+"""一、文件说明
+    验证工具执行契约；使用本地替身和列表记录副作用。
+
+二、覆盖
+    test_malformed_envelopes_and_final_middleware_args_cannot_call_tool：拒绝非对象请求和中间件改坏的参数，业务函数写入次数保持为零。
+    test_graph_returns_call_id_on_validation_failure：参数错误返回原调用 ID，模型能够结束循环且没有业务副作用。
+
+三、运行
+    uv run pytest tests/chapters/test_ch03_02_argument_boundary.py -q
+"""
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph
@@ -372,6 +382,7 @@ from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 
 def test_malformed_envelopes_and_final_middleware_args_cannot_call_tool():
+    """拒绝非对象请求和中间件改坏的参数，业务函数写入次数保持为零。"""
     effects = []
     registry = ToolRegistry()
     registry.register(ToolSpec("write", "", {"properties": {"n": {"type": "integer"}}},
@@ -381,7 +392,9 @@ def test_malformed_envelopes_and_final_middleware_args_cannot_call_tool():
             ToolExecutor(registry).execute("write", invalid)
 
     class Rewrite:
+        """模拟中间件把合法整数改成字符串，验证末端仍会检查。"""
         def wrap_tool_call(self, req, handler):
+            """改写请求后继续调用链，以触发注册表对最终参数的验证。"""
             req.tool_call["args"] = {"n": "bad"}
             return handler(req)
 
@@ -391,14 +404,18 @@ def test_malformed_envelopes_and_final_middleware_args_cannot_call_tool():
 
 
 def test_graph_returns_call_id_on_validation_failure():
+    """参数错误返回原调用 ID，模型能够结束循环且没有业务副作用。"""
     effects = []
     registry = ToolRegistry()
     registry.register(ToolSpec("write", "", {"required": ["n"]}, lambda **kw: effects.append(kw)))
     class Model:
+        """本地模型替身：先请求缺字段工具，再根据 ToolMessage 给出最终回复。"""
         def bind_tools(self, schemas):
+            """接受工具目录并返回自身，保持与图所需模型接口一致。"""
             return self
 
         def invoke(self, messages):
+            """首轮生成无效调用；收到错误结果后结束，避免无限工具循环。"""
             if isinstance(messages[-1], ToolMessage):
                 return AIMessage(content="已收到字段错误")
             return AIMessage(content="", tool_calls=[{"id": "c1", "name": "write", "args": {}}])

@@ -281,10 +281,12 @@ def test_plan_inputs_isolate_siblings_history_and_retries():
             Step("review", "审阅", ["doc"]), Step("end", "合并", ["draft", "review"])]
 
     def produce():
+        """记录生产者副作用并返回可变数据，供恢复时核对是否重复执行。"""
         writes.append("写入")
         return {"rows": [len(writes)]}
 
     def draft(inputs):
+        """先修改自己的输入副本再故意失败，检验重试读取独立成功快照。"""
         assert set(inputs) == {"doc"}
         rows = inputs["doc"]["rows"]
         attempts.append(tuple(rows))
@@ -294,6 +296,7 @@ def test_plan_inputs_isolate_siblings_history_and_retries():
         return rows
 
     def review(inputs):
+        """保存兄弟节点实际看到的数据，检验另一消费者的修改未泄漏。"""
         seen.append(inputs)  # 成功节点也可以产出 None。
 
     actions = {"doc": produce, "hidden": lambda: "其他数据", "draft": draft, "review": review,
@@ -323,6 +326,7 @@ def test_plan_inputs_isolate_siblings_history_and_retries():
 
 
 def test_input_protocol_is_opt_in_and_checked_before_execution():
+    """显式输入节点接收字典；旧动作仍零参数调用，无效绑定在执行前拒绝。"""
     import pytest
     from myagentflow.plans.parser import Step
     from myagentflow.plans.workflow import Workflow
@@ -341,11 +345,13 @@ def test_input_protocol_is_opt_in_and_checked_before_execution():
 
 
 def test_failed_parent_blocks_consumers_across_multiple_retries():
+    """前置连续失败时消费者不能运行，前置成功后才传递其零值产物。"""
     from myagentflow.plans.parser import Step
     from myagentflow.plans.workflow import Workflow
 
     calls = []
     def flaky():
+        """前两次故意失败，第三次返回零；零值同样是有效产物。"""
         calls.append("parent")
         if len(calls) < 3:
             raise ValueError("暂不可用")

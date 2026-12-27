@@ -77,7 +77,9 @@ flowchart TD
 按顺序新建或替换下列文件。每个代码块都是完整文件；不要把 SQL 片段、路由片段拼进仓储模块。应用入口沿用 03 篇的同一个 FastAPI app，测试使用该 app 验证真实路由接线。
 
 
-#### `backend/packages/harness/myagentflow/persistence/db.py`：连接和写锁
+#### 连接和写锁
+
+`my-agent-flow/backend/packages/harness/myagentflow/persistence/db.py`
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/persistence/db.py
@@ -162,7 +164,9 @@ def reset_db() -> None:
 ```
 
 
-#### `backend/packages/harness/myagentflow/persistence/chat_message_repositories.py`：消息表仓储
+#### 消息表仓储
+
+`my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py`
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/persistence/chat_message_repositories.py
@@ -293,7 +297,9 @@ def delete_messages_for_session(thread_id: str, *, conn: sqlite3.Connection | No
 ```
 
 
-#### `backend/packages/harness/myagentflow/persistence/session_repositories.py`：会话表仓储
+#### 会话表仓储
+
+`my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py`
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/persistence/session_repositories.py
@@ -392,7 +398,9 @@ def delete_sessions_by_thread_id(thread_id: str, *, conn: sqlite3.Connection | N
 ```
 
 
-#### `backend/app/gateway/routers/chat.py`：聊天入口、历史回读和双写
+#### 聊天入口、历史回读和双写
+
+`my-agent-flow/backend/app/gateway/routers/chat.py`
 
 ```python
 """聊天入口从消息表恢复用户可见的历史；回流结束后再归档助手回答。"""
@@ -548,7 +556,9 @@ async def chat(body: ChatIn) -> StreamingResponse:
 ```
 
 
-#### `backend/app/gateway/routers/sessions.py`：会话列表和消息分页接口
+#### 会话列表和消息分页接口
+
+`my-agent-flow/backend/app/gateway/routers/sessions.py`
 
 ```python
 # my-agent-flow/backend/app/gateway/routers/sessions.py
