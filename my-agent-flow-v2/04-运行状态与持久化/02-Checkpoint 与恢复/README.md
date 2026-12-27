@@ -686,8 +686,8 @@ def test_http_sqlite_survives_reopen(tmp_path, monkeypatch):
  name = "myagentflow-harness"
  version = "0.1.0"
  requires-python = ">=3.12"
--dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6"]
-+dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6", "langgraph-checkpoint-sqlite>=3,<4"]
+-dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6", "jsonschema>=4.26,<5"]
++dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6", "jsonschema>=4.26,<5", "langgraph-checkpoint-sqlite>=3,<4"]
 
  [build-system]
  requires = ["setuptools>=68"]

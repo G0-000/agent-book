@@ -2,7 +2,7 @@
 
 [上一篇](../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md)
 
-学习阶段为「逐个加功能」。给 read_note 加工作区和允许列表，分别记录读取成功、拒绝、文档不可用。
+学习阶段为「逐个加功能」。先让 echo 的错误参数在写入前停止，再将同一校验接入中间件与 MCP 工具，最后区分参数合法和策略允许。
 
 **本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
@@ -17,10 +17,10 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch03_02_executor.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_07_policy.py -q
+uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py -q
 ```
 
-这个实验验证临时目录中的只读工具边界。真实 MCP、后台进程、浏览器操作和审批恢复各有原仓入口。
+分别核对输入错误时函数调用次数、图回灌的 ID、MCP 假客户端的调用记录以及临时工作区的文件行为。真实 MCP、后台进程、浏览器操作和审批恢复各有原仓入口。
 
 ## 章节
 

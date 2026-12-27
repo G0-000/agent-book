@@ -29,7 +29,7 @@ my-agent-flow/
     └── tests/{__init__.py,test_stage_baseline.py,chapters/}
 ```
 
-依赖版本按 2026-12-25 课程基线约束；安装命令从 `my-agent-flow/backend` 执行：
+03.1 用 jsonschema 校验工具声明与入参。把它列入 harness 的运行依赖，安装后各章复用同一环境；先保存本页所有文件，再从 `my-agent-flow/backend` 运行以下命令：
 
 ```bash
 uv sync --group dev
@@ -37,7 +37,7 @@ cp config.example.yaml config.yaml
 PYTHONPATH=packages/harness uv run pytest tests/test_stage_baseline.py -q
 ```
 
-`backend/pyproject.toml`
+`my-agent-flow/backend/pyproject.toml`
 
 ```toml
 [project]
@@ -61,14 +61,14 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 ```
 
-`backend/packages/harness/pyproject.toml`
+`my-agent-flow/backend/packages/harness/pyproject.toml`
 
 ```toml
 [project]
 name = "myagentflow-harness"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6"]
+dependencies = ["langchain-core>=1.0", "langgraph>=1.0,<2", "pyyaml>=6", "jsonschema>=4.26,<5"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -79,7 +79,7 @@ where = ["."]
 include = ["myagentflow*"]
 ```
 
-`backend/config.example.yaml`
+`my-agent-flow/backend/config.example.yaml`
 
 ```yaml
 # 离线阶段基线。03–10 的测试使用各章显式提供的假模型和 tmp_path。
@@ -98,13 +98,13 @@ models:
 
 这些公共模块是 03–10 测试装配用的基础。章节可以按本章知识点替换或扩展；测试默认只用 stub/fake，不需要 API key。
 
-`backend/packages/harness/myagentflow/config/__init__.py`
+`my-agent-flow/backend/packages/harness/myagentflow/config/__init__.py`
 
 ```python
 """课程配置类型。"""
 ```
 
-`backend/packages/harness/myagentflow/config/app_config.py`
+`my-agent-flow/backend/packages/harness/myagentflow/config/app_config.py`
 
 ```python
 """读取 YAML 配置；外部章节可以扩展 AppConfig 字段。"""
@@ -163,7 +163,7 @@ def reset_app_config() -> None:
     _CONFIG = None
 ```
 
-`backend/tests/test_stage_baseline.py`
+`my-agent-flow/backend/tests/test_stage_baseline.py`
 
 ```python
 """阶段基线自检：验证默认值、注入和重置后的惰性重读。"""
@@ -195,13 +195,13 @@ def test_config_reset_reloads_file_and_missing_file_uses_defaults(tmp_path, monk
 
 该测试既覆盖重置后的惰性重读，也覆盖配置文件尚不存在时返回有效默认 `AppConfig`。每个测试结束清空缓存，避免跨测试污染。
 
-`backend/packages/harness/myagentflow/models/__init__.py`
+`my-agent-flow/backend/packages/harness/myagentflow/models/__init__.py`
 
 ```python
 """离线和在线模型工厂。"""
 ```
 
-`backend/packages/harness/myagentflow/models/providers/stub.py`
+`my-agent-flow/backend/packages/harness/myagentflow/models/providers/stub.py`
 
 ```python
 """离线模型：将最后一条用户输入回显，供 smoke test 使用。"""
@@ -218,7 +218,7 @@ class StubChatModel:
         return AIMessage(content=f"echo: {prompt}")
 ```
 
-`backend/packages/harness/myagentflow/models/factory.py`
+`my-agent-flow/backend/packages/harness/myagentflow/models/factory.py`
 
 ```python
 """按配置名构造聊天模型；stub 保证离线可运行。"""
@@ -244,7 +244,7 @@ def create_chat_model(config: Any = None, model_name: str | None = None, **_kwar
     )
 ```
 
-`backend/app/gateway/main.py`
+`my-agent-flow/backend/app/gateway/main.py`
 
 ```python
 """FastAPI app 工厂；章节依次注册自己的 router。"""
@@ -262,25 +262,25 @@ app = create_app()
 
 `backend/app/__init__.py` 与 `backend/app/gateway/__init__.py` 都保存一行包说明 docstring。
 
-`backend/app/__init__.py`
+`my-agent-flow/backend/app/__init__.py`
 
 ```python
 """阶段包入口。"""
 ```
 
-`backend/app/gateway/__init__.py`
+`my-agent-flow/backend/app/gateway/__init__.py`
 
 ```python
 """阶段包入口。"""
 ```
 
-`backend/tests/__init__.py`
+`my-agent-flow/backend/tests/__init__.py`
 
 ```python
 """阶段包入口。"""
 ```
 
-`backend/tests/chapters/__init__.py`
+`my-agent-flow/backend/tests/chapters/__init__.py`
 
 ```python
 """阶段包入口。"""
@@ -288,19 +288,19 @@ app = create_app()
 
 ## 3. 共享包与状态图 {#stage-graph}
 
-`backend/packages/harness/myagentflow/__init__.py`
+`my-agent-flow/backend/packages/harness/myagentflow/__init__.py`
 
 ```python
 """课程用最小 Agent runtime 包。"""
 ```
 
-`backend/packages/harness/myagentflow/agents/lead_agent/__init__.py`
+`my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/__init__.py`
 
 ```python
 """单次 Agent 图及其消息状态。"""
 ```
 
-`backend/packages/harness/myagentflow/agents/lead_agent/state.py`
+`my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/state.py`
 
 ```python
 """图状态：消息由 LangGraph reducer 追加，其他章节按需扩字段。"""
@@ -316,7 +316,7 @@ class AgentState(TypedDict):
 
 先保存模型调用适配。旧版检查点可能留有坏参数或仅有请求 ID 的工具调用。恢复时只调整送入模型的消息副本，原始 SQLite 审计记录仍可读取。新轮次的坏参数在节点写回之前报错。
 
-`backend/packages/harness/myagentflow/agents/lead_agent/history.py`
+`my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/history.py`
 
 ```python
 """适配前一轮未闭合的工具消息，保留原始检查点供回读。"""
@@ -353,7 +353,7 @@ def invoke_for_turn(model, messages, *, with_tools: bool):
     return reply
 ```
 
-`backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
+`my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 
 ```python
 """最小工具图；每个工具结果可选通知宿主，run_id 由 RunnableConfig 提供。"""
@@ -399,9 +399,11 @@ def build_graph(
         output_messages = []
         for call in getattr(last, "tool_calls", None) or []:
             name = str(call.get("name") or "")
-            args = call.get("args") or {}
+            args = call.get("args", {})
             call_id = str(call.get("id") or "")
             try:
+                if not isinstance(args, dict):
+                    raise TypeError("工具调用 args 必须是对象")
                 if tool_executor is not None:
                     output = tool_executor.execute(
                         name, args, thread_id=thread_id, run_id=run_id,
@@ -462,13 +464,13 @@ def build_graph(
 
 ## 4. SSE 事件和取消接口
 
-`backend/packages/harness/myagentflow/runtime/__init__.py`
+`my-agent-flow/backend/packages/harness/myagentflow/runtime/__init__.py`
 
 ```python
 """运行时事件与流式响应。"""
 ```
 
-`backend/packages/harness/myagentflow/runtime/events.py`
+`my-agent-flow/backend/packages/harness/myagentflow/runtime/events.py`
 
 ```python
 """单调递增的 SSE 事件序号与序列化。"""
@@ -499,7 +501,7 @@ class EventStream:
         return Event(self._seq, name, data)
 ```
 
-`backend/packages/harness/myagentflow/runtime/streaming.py`
+`my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py`
 
 ```python
 """把图事件转成 SSE；取消时先调用 on_cancel，再发 cancelled 并结束。"""
@@ -582,7 +584,7 @@ async def stream_graph(
 
 03.4 的 shell 命令需要有限回灌和大结果落盘。它们位于 `myagentflow` 包内，不从 AgentFlowBot 导入。
 
-`backend/packages/harness/myagentflow/tools/tool_output_truncation.py`
+`my-agent-flow/backend/packages/harness/myagentflow/tools/tool_output_truncation.py`
 
 ```python
 """保留头尾文本，避免命令输出无限进入模型上下文。"""
@@ -595,7 +597,7 @@ def formatted_truncate_tool_output(text: str, max_tokens: int) -> str:
     return f"{text[:head]}\n…[truncated]…\n{text[-tail:]}"
 ```
 
-`backend/packages/harness/myagentflow/tools/large_result_store.py`
+`my-agent-flow/backend/packages/harness/myagentflow/tools/large_result_store.py`
 
 ```python
 """把长输出写到 workspace，并返回可回读的文件引用。"""

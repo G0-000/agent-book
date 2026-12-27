@@ -20,6 +20,8 @@
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
+新增文件 `tests/chapters/test_ch03_02_argument_boundary.py`，复用 03.1 的 input_schema.py 和注册表。
+
 ## 1. 功能与知识点
 
 ### 功能
@@ -45,7 +47,7 @@
 
 ### 原理与调用逻辑：沿洋葱链定位一次调用
 
-请求对象携带调用、thread_id 和 run_id，执行器把同一请求交给中间件。最外层审计先进入、最后退出，因此能观察内层失败；策略若位于审计外面，拒绝可能不留下审计。改写参数后应重新确认后续验证针对的是最终参数。
+请求对象携带调用、thread_id 和 run_id，执行器把同一请求交给中间件。最外层审计先进入、最后退出，因此能观察内层失败；策略若位于审计外面，拒绝可能不留下审计。03.1 的验证器位于注册表入口。执行器保留参数对象形状；末端校验中间件最后交付的参数。即使最初合法，只要改写后不满足声明，函数仍不会执行。
 
 **带着问题实现：** 画两层中间件的进入与退出序列，再比较成功、异常和拒绝的日志。日志只描述行为和结果类别，不能为了排错把私密参数原文写入。03.7 接入策略后再验收拒绝路径。
 
@@ -107,8 +109,10 @@ def run_chain(
 
 新建 `tools/executor.py`，不要把请求对象贴进上一段的 `chain.py`。图通过这个单一入口运行registry工具：
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py
+`my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py`
+
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py
 """一、文件说明
     工具执行器：把「注册表调用」包进中间件链。
     为什么不让图直接 registry.call：审计、参数改写、审批都要在同一个入口上做；
@@ -124,34 +128,35 @@ my-agent-flow/backend/packages/harness/myagentflow/tools/executor.py
     ToolCallRequest  一次工具调用的事实：tool_call、thread_id、run_id。
     ToolExecutor     执行入口：按中间件顺序包住 registry.call。
 """
-from __future__ import annotations      # 允许在注解里用 ToolCallRequest 自身这类前向引用
+from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from myagentflow.agents.middlewares.chain import Middleware, run_chain
+from myagentflow.tools.input_schema import ToolArgumentError
 from myagentflow.tools.registry import ToolRegistry
 
 
 @dataclass
 class ToolCallRequest:
     """一次工具调用的事实；字段名对齐中间件读取的 tool_call 结构。"""
-    tool_call: dict[str, Any]                       # 模型原始请求：name / args / id
-    thread_id: str = ""                             # 归属会话，审计与权限判断要用
-    run_id: str = ""                                # 归属本次运行，用于串联日志
-    metadata: dict[str, Any] = field(default_factory=dict)   # 中间件之间传递的附加信息
+    tool_call: dict[str, Any]
+    thread_id: str = ""
+    run_id: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
-        """工具名；模型没给 name 时返回空串，交给上层报错。"""
         return str(self.tool_call.get("name") or "")
 
     @property
     def args(self) -> dict[str, Any]:
-        """参数；模型偶尔会给出非 dict（空值/字符串），这里统一兜成 dict。"""
-        raw = self.tool_call.get("args") or {}
-        return raw if isinstance(raw, dict) else {}
+        raw = self.tool_call.get("args", {})
+        if not isinstance(raw, dict):
+            raise ToolArgumentError("$", "object")
+        return raw
 
 
 class ToolExecutor:
@@ -163,7 +168,7 @@ class ToolExecutor:
         middlewares: Iterable[Middleware] | None = None,
     ) -> None:
         self.registry = registry
-        self.middlewares = list(middlewares or [])   # 立即物化成 list：生成器只能遍历一次
+        self.middlewares = list(middlewares or [])
 
     def schemas(self) -> list[dict[str, Any]]:
         """给模型看的工具 schema；与 registry 保持同一份事实。"""
@@ -180,11 +185,14 @@ class ToolExecutor:
         metadata: dict[str, Any] | None = None,
     ) -> Any:
         """执行一次工具调用；异常交给调用方处理，执行器不吞错。"""
+        # 审批号和线程信息随请求进入中间件。末端只把工具名和业务参数交给注册表，所以工具函数无需接收这些元数据。
+        if args is not None and not isinstance(args, dict):
+            raise ToolArgumentError("$", "object")
         request = ToolCallRequest(
             tool_call={
                 "name": str(name or ""),
-                "args": dict(args or {}),        # 复制一份，防止中间件改动影响调用方对象
-                "id": tool_call_id,              # 工具结果要原样带回这个 id，模型才对得上
+                "args": dict(args or {}),
+                "id": tool_call_id,
             },
             thread_id=thread_id,
             run_id=run_id,
@@ -192,8 +200,6 @@ class ToolExecutor:
         )
 
         def call(req: ToolCallRequest) -> Any:
-            # 最内层：真正落到注册表。注意用的是 req 而不是外层 request——
-            # 中间件可以在链中改写参数，改写后的 req 必须生效。
             return self.registry.call(req.name, req.args)
 
         return run_chain(self.middlewares, request, call)
@@ -351,6 +357,59 @@ def test_audit_omits_argument_values(caplog, fails):
 
 接入策略后，拒绝异常才会由图转为 `ERROR:` 文本。本章实测的是执行器和审计，未实测策略；不能据此声称已区分拒绝与执行失败。
 
+新建下列回归文件；同时从执行器和图入口观察失败。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_02_argument_boundary.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch03_02_argument_boundary.py
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.tools.executor import ToolExecutor
+from myagentflow.tools.input_schema import ToolArgumentError
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+
+def test_malformed_envelopes_and_final_middleware_args_cannot_call_tool():
+    effects = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec("write", "", {"properties": {"n": {"type": "integer"}}},
+                               lambda **kw: effects.append(kw)))
+    for invalid in ([], "", [("n", 1)]):
+        with pytest.raises(ToolArgumentError):
+            ToolExecutor(registry).execute("write", invalid)
+
+    class Rewrite:
+        def wrap_tool_call(self, req, handler):
+            req.tool_call["args"] = {"n": "bad"}
+            return handler(req)
+
+    with pytest.raises(ToolArgumentError):
+        ToolExecutor(registry, [Rewrite()]).execute("write", {"n": 1})
+    assert effects == []
+
+
+def test_graph_returns_call_id_on_validation_failure():
+    effects = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec("write", "", {"required": ["n"]}, lambda **kw: effects.append(kw)))
+    class Model:
+        def bind_tools(self, schemas):
+            return self
+
+        def invoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="已收到字段错误")
+            return AIMessage(content="", tool_calls=[{"id": "c1", "name": "write", "args": {}}])
+
+    graph = build_graph(Model(), tools=registry, tool_executor=ToolExecutor(registry))
+    state = graph.invoke({"messages": [HumanMessage(content="写入")]})
+    result, = (m for m in state["messages"] if isinstance(m, ToolMessage))
+    assert result.tool_call_id == "c1" and "ToolArgumentError" in result.content
+    assert "required" in result.content and effects == []
+```
+
 ## 3. 内嵌测试
 
 本节测试命令均在 `my-agent-flow/backend` 执行。
@@ -369,10 +428,10 @@ def test_audit_omits_argument_values(caplog, fails):
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/tools/test_ch03_02_chain_body.py -q
+uv run pytest tests/tools/test_ch03_02_chain_body.py tests/chapters/test_ch03_02_argument_boundary.py -q
 ```
 
-正文测试：`4 passed`；仓库测试不是正文复现证据。
+正文测试：`6 passed`；仓库测试不是正文复现证据。
 
 ### 3.3 测试范围
 
@@ -383,16 +442,16 @@ uv run pytest tests/tools/test_ch03_02_chain_body.py -q
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/tools/test_ch03_02_chain_body.py -q
+uv run pytest tests/tools/test_ch03_02_chain_body.py tests/chapters/test_ch03_02_argument_boundary.py -q
 ```
 
 ### 4.1 验收
 
-按§3.2运行正文链测试；预期 `4 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
+按§3.2运行正文链测试；预期 `6 passed`。策略拒绝、审批恢复、审计落库不属于本章的验证范围。
 
 ### 4.2 空目录验收
 
-从03篇阶段基线创建的统一练习根目录运行§3.2命令；本章没有独立 `tests/chapters` 测试文件。
+从03篇阶段基线创建的统一练习根目录运行§3.2命令；检查新增的参数边界测试已保存到 tests/chapters。
 
 ## 5. 完整化与边界
 
@@ -408,7 +467,7 @@ uv run pytest tests/tools/test_ch03_02_chain_body.py -q
 
 ### 5.1 本章不做什么
 
-- 不做参数校验、超时、截断、并发、幂等。
+- 执行前复用 03.1 输入校验。超时、截断、并发与幂等另行设计。
 - 不接策略与审批；待03.7实现后再补图集成测试。
 - 审计只进日志文件，不入库、不提供查询。
 - 不区分「策略拒绝」与「工具失败」的错误码。

@@ -12,7 +12,7 @@
 
 **前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章结束后你能**：把前置步骤的返回值交给指定消费者，失败后接着用同一份成功产物。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -30,11 +30,19 @@
 
 ### 原理与调用逻辑：节点只接收它声明的依赖
 
-Workflow.from_plan先检查图，再把动作按依赖拓扑排序；当前调用fn()，没有自动向节点注入依赖产物。扩展时可增加只包含显式依赖结果的输入映射，使每个节点输入可解释、便于局部重跑；不要无条件传入全部历史。
+先读 EvoFlow：发布时 validate_app_definition 检查流程定义；运行时 resolve_bindings 能把步骤输出引用解析成输入，continue_after_step 在步骤结束后推进依赖。旧笔记《工作流 Agent》的“状态设计原则”用共享状态在节点间传值。这里做一个更小的练习：保留顺序依赖，另把哪些动作要读输入写进绑定表。
 
-**带着问题实现：** 让前置节点抛异常，检查下游是否错误启动；让两个分支产生同名字段，核对合并规则是否明确。异步节点还需在事件循环内正确等待，不能把协程对象当结果。
+**先在纸上走一遍。** 取数 doc 返回一个含 rows 列表的字典，另一个取数节点 hidden 返回内部备注。草稿 draft 与审阅 review 都只依赖 doc，合并 end 只依赖 draft、review。ID 用来连线，标题允许相同。依赖关系决定谁先运行；input_steps 指明哪些函数按 fn(inputs) 调用。没有标记的旧动作仍按 fn() 调用，标记的根节点收到空字典。
 
-跨章节原理见[《规划协作与副作用控制》](../../知识进阶/07-规划协作与副作用控制.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+| 时刻 | 保存什么 | 下一个动作能看到什么 |
+|---|---|---|
+| from_plan 编译 | 绑定函数、校验 ID/依赖/环和输入函数签名；冻结直接依赖列表 | 尚未调业务函数 |
+| run 成功一步 | 对有输入消费者的产物保存独立深拷贝；history 记录本次尝试 | draft 只拿到以 doc 为键的字典 |
+| draft 修改列表后抛错 | 保存失败位置并停止；缓存里的 doc 保持原值 | review 和 end 均未执行 |
+| resume_from(失败位置) | 从已有缓存重新拷贝本次输入；失败尝试仍在历史中 | 兄弟节点收到独立副本，end 只见 draft 和 review |
+| 再次 run | 清空本轮产物，从头执行，历史追加 | 生产者的副作用会再发生一次 |
+
+这里传递普通、可深拷贝的内存数据。两次复制分别隔离生产者与缓存、缓存与消费者；大产物会付出内存和时间成本。文件内容、数据库连接和远端状态无法靠拷贝隔离。可为大对象设计不可变的产物引用和版本，见[规划协作与副作用控制](../../知识进阶/07-规划协作与副作用控制.md)。
 
 ## 2. 最小实现 {#implementation}
 
@@ -42,17 +50,36 @@ Workflow.from_plan先检查图，再把动作按依赖拓扑排序；当前调�
 
 ### 2.1 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py` 创建或修改 `run`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch07_03_workflow.py -q`，确认中间步骤抛错即停；替换该步后可从失败处续跑到结束。
+新建下方模块，先读 from_plan 的定义检查，再看 run 和 resume_from 如何使用同一份产物缓存。保存 §3 的测试后，在 backend 运行 §4 命令。用 flow.failed_index 找到可恢复的位置。
 
-my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py
+`my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py`
 
 ```python
-"""流程（Workflow）：一组有序步骤 + 一次执行记录。"""
+# my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py
+"""一、文件说明
+    流程（Workflow）：一组有序步骤 + 一次执行记录。
+    为什么失败要保留已完成产物：用户修完失败那一步后，
+    不该从第一步重跑（重跑会重复写文件、重复调外部接口）。
+
+二、目录结构
+    packages/harness/myagentflow/plans/
+    ├── __init__.py
+    ├── parser.py  计划解析：Markdown → 步骤 DAG。
+    ├── router.py  探索预算：给「再试一次」一个硬上限。
+    └── workflow.py  ← 本文件
+
+三、关键方法
+    StepResult  一步的执行结果：成功与否、输出、错误。
+    Workflow    顺序执行步骤并记录历史；某步失败即停。
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
+from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
+from inspect import signature
 from typing import Any
 
 from myagentflow.plans.parser import Step
@@ -71,18 +98,27 @@ class StepResult:
 class Workflow:
     """顺序执行步骤并记录历史；某步失败即停。"""
     name: str
-    steps: list[tuple[str, Callable[[], Any]]] = field(default_factory=list)
+    steps: list[tuple[str, Callable[..., Any]]] = field(default_factory=list)
     history: list[StepResult] = field(default_factory=list)
 
     _failed_index: int | None = field(default=None, init=False, repr=False)
 
+    # 排序位置用于恢复，稳定 ID 用于传值；展示标题可重复，不能作为产物键。
+    _inputs: dict[int, tuple[str, ...]] = field(default_factory=dict, init=False, repr=False)
+    _publish: dict[int, str] = field(default_factory=dict, init=False, repr=False)
+    _artifacts: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+
     @classmethod
     def from_plan(cls, name: str, plan: list[Step],
-                  actions: dict[str, Callable[[], Any]]) -> Workflow:
+                  actions: dict[str, Callable[..., Any]], *,
+                  input_steps: AbstractSet[str] = frozenset()) -> Workflow:
         """把 07.1 的步骤 ID 绑定到本地函数。全部校验通过后才生成可执行流程。"""
         nodes = {step.id: step for step in plan}
         if len(nodes) != len(plan):
             raise ValueError("计划中有重复步骤 ID")
+        unknown = input_steps - nodes.keys()
+        if unknown:
+            raise ValueError(f"未定义的输入节点：{sorted(unknown)}")
         order = TopologicalSorter()
         for step in plan:
             missing = set(step.depends) - nodes.keys()
@@ -92,16 +128,35 @@ class Workflow:
                 raise ValueError(f"{step.id} 尚未绑定可执行函数")
             if not callable(actions[step.id]):
                 raise TypeError(f"{step.id} 绑定的对象不可调用")
+            if step.id in input_steps:
+                # 只检查新协议的一个位置参数能否绑定；不试跑函数，也不猜旧函数的签名。
+                try:
+                    signature(actions[step.id]).bind({})
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{step.id} 的动作须能接收一个依赖字典") from exc
             order.add(step.id, *step.depends)
         try:
             # 先耗尽迭代器，使环在发布阶段暴露；此处不调用任何业务函数。
             sequence = list(order.static_order())
         except CycleError as exc:
             raise ValueError("工作流存在依赖环") from exc
-        return cls(name, [(nodes[node].title, actions[node]) for node in sequence])
+        flow = cls(name, [(nodes[node].title, actions[node]) for node in sequence])
+        needed = {dep for node in input_steps for dep in nodes[node].depends}
+        for index, node in enumerate(sequence):
+            if node in input_steps:
+                flow._inputs[index] = tuple(nodes[node].depends)
+            if node in needed:
+                flow._publish[index] = node
+        return flow
+
+    @property
+    def failed_index(self) -> int | None:
+        """最近失败的拓扑位置；调用方无需从可能含多轮尝试的历史推算。"""
+        return self._failed_index
 
     def run(self) -> list[StepResult]:
         """显式开启一轮，从第一步运行；此前的尝试留在 history 供核对。"""
+        self._artifacts.clear()  # 显式新一轮；不得消费上一轮留下的成功产物。
         return self._execute_from(0)
 
     def resume_from(self, index: int) -> list[StepResult]:
@@ -116,7 +171,15 @@ class Workflow:
         for index in range(start, len(self.steps)):
             name, fn = self.steps[index]
             try:
-                output = fn()
+                if index in self._inputs:
+                    # 每次尝试各取一份。失败动作或兄弟节点改动内层列表时，不会污染重试。
+                    inputs = {dep: deepcopy(self._artifacts[dep]) for dep in self._inputs[index]}
+                    output = fn(inputs)
+                else:
+                    output = fn()
+                if index in self._publish:
+                    # 只复制会被下游读取的产物。历史和生产者持有原对象，都接触不到缓存。
+                    self._artifacts[self._publish[index]] = deepcopy(output)
             except Exception as exc:
                 self.history.append(StepResult(name, False, error=str(exc)))
                 self._failed_index = index
@@ -125,22 +188,11 @@ class Workflow:
         return self.history
 ```
 
-给仿写 Workflow 放两个步骤，让第一步第一次失败。按测试检查失败时的中间态，然后恢复。对照原仓发布定义时的节点校验、运行时的波次推进和表单参数引用。
-
-仿写代码对照见 [`h:plans/workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/workflow.py)、[`t:test_ch07_03_workflow.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_03_workflow.py)。
+阅读顺序是 from_plan → run → _execute_from → resume_from。练习时先从 end.depends 移除 review，重新编译，观察合并结果少了哪个键；运行中改原始 Step 不会改写已编译的接线。编译后保持节点顺序和调用约定，修复失败函数时可在原位置替换为同约定的函数。
 
 ## 3. 内嵌测试
 
-本节测试命令均在 `my-agent-flow/backend` 执行。
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch07_03_workflow.py -q
-```
-
-失败后下游不执行，恢复后完成剩余步骤。再用原仓测试区分发布环拒绝、上游失败和下游接收参数。
+先保存下面完整测试文件，再在 `my-agent-flow/backend` 运行 §4 命令。观察 seen、writes 和 attempts；它们分别记录兄弟节点的输入、已执行写入数和每次尝试读到的列表。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -216,6 +268,97 @@ def test_compile_plan_validates_before_side_effects():
         with pytest.raises(ValueError):
             Workflow.from_plan("无效定义", invalid, actions)
     assert called == ["审阅", "发布"]
+
+
+def test_plan_inputs_isolate_siblings_history_and_retries():
+    """同名节点使用不同 ID；失败动作先修改输入，以便检出重试或兄弟节点串写。"""
+    import pytest
+    from myagentflow.plans.parser import Step
+    from myagentflow.plans.workflow import Workflow
+
+    writes, attempts, seen = [], [], []
+    plan = [Step("doc", "取数"), Step("hidden", "取数"), Step("draft", "草稿", ["doc"]),
+            Step("review", "审阅", ["doc"]), Step("end", "合并", ["draft", "review"])]
+
+    def produce():
+        writes.append("写入")
+        return {"rows": [len(writes)]}
+
+    def draft(inputs):
+        assert set(inputs) == {"doc"}
+        rows = inputs["doc"]["rows"]
+        attempts.append(tuple(rows))
+        rows.append(99)
+        if len(attempts) == 1:
+            raise RuntimeError("模拟中断")
+        return rows
+
+    def review(inputs):
+        seen.append(inputs)  # 成功节点也可以产出 None。
+
+    actions = {"doc": produce, "hidden": lambda: "其他数据", "draft": draft, "review": review,
+               "end": lambda deps: dict(deps)}
+    flow = Workflow.from_plan("成稿", plan, actions, input_steps={"draft", "review", "end"})
+    plan[2].depends.clear()  # 发布后的接线不再依赖可变的原始计划。
+    history = flow.run()
+    assert not history[-1].ok and history[-1].error == "模拟中断"
+    assert seen == [] and writes == ["写入"]
+    history[0].output["rows"].clear()  # 历史向读者开放，缓存必须单独持有。
+    failed_index = flow.failed_index  # 读取执行游标，历史中可以有多轮尝试。
+    assert failed_index == 2
+    with pytest.raises(ValueError):
+        flow.resume_from(0)
+    history = flow.resume_from(failed_index)
+    assert history[-1].output == {"draft": [1, 99], "review": None}
+    assert attempts == [(1,), (1,)] and seen == [{"doc": {"rows": [1]}}]
+    assert writes == ["写入"]
+    with pytest.raises(ValueError):
+        flow.resume_from(failed_index)
+    # run 明确重启整轮，历史追加，旧产物不能影响第二轮。
+    previous_length = len(history)
+    assert flow.run()[-1].output == {"draft": [2, 99], "review": None}
+    assert len(flow.history) == previous_length + len(plan)
+    assert writes == ["写入", "写入"]
+    assert flow.failed_index is None
+
+
+def test_input_protocol_is_opt_in_and_checked_before_execution():
+    import pytest
+    from myagentflow.plans.parser import Step
+    from myagentflow.plans.workflow import Workflow
+
+    called = []
+    plan = [Step("x", "根")]
+    assert Workflow.from_plan("根", plan, {"x": lambda deps: deps},
+                              input_steps={"x"}).run()[0].output == {}
+    # 可选参数的旧函数仍以零参数调用；不会靠捕获 TypeError 再执行一遍。
+    assert Workflow.from_plan("旧", plan, {"x": lambda value=3: value}).run()[0].output == 3
+    for selected in ({"missing"}, {"x"}):
+        with pytest.raises(ValueError):
+            Workflow.from_plan("坏定义", plan, {"x": lambda: called.append(1)},
+                               input_steps=selected)
+    assert called == []
+
+
+def test_failed_parent_blocks_consumers_across_multiple_retries():
+    from myagentflow.plans.parser import Step
+    from myagentflow.plans.workflow import Workflow
+
+    calls = []
+    def flaky():
+        calls.append("parent")
+        if len(calls) < 3:
+            raise ValueError("暂不可用")
+        return 0
+
+    flow = Workflow.from_plan("重试", [Step("p", "前置"), Step("c", "消费", ["p"])],
+                              {"p": flaky, "c": lambda d: calls.append(d["p"])},
+                              input_steps={"c"})
+    assert not flow.run()[-1].ok
+    assert not flow.resume_from(0)[-1].ok
+    assert calls == ["parent", "parent"]
+    assert flow.resume_from(0)[-1].ok
+    assert calls == ["parent", "parent", "parent", 0]
 ```
 
 ## 4. 验收
@@ -226,19 +369,8 @@ def test_compile_plan_validates_before_side_effects():
 uv run pytest tests/chapters/test_ch07_03_workflow.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
-
-### 4.1 空目录验收命令
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch07_03_workflow.py -q
-```
-
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+预期 6 项通过。若消费者缺一个位置参数，检查它的 ID 是否在 input_steps；若字典少键，核对 depends 里的直接前置 ID。若重试看到被改过的列表，分别检查发布产物与取入参两处深拷贝。恢复下标是本轮拓扑执行位置，多次尝试后不能用 history 行数计算。
 
 ## 5. 完整化与边界
 
-本章覆盖串行步骤的停止与恢复；画布发布、DAG 并行、审批、节点状态和出参聚合未在本章实现。
-
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+同一对象由一个调用者串行驱动。成功记录前若外部写入已发生又抛错，重试失败步仍可能重复该写入；业务幂等键见 07.6。重新创建 Workflow、跨进程接管、并发调度、异步动作、全局恰好一次与画布发布仍需独立实现。扩展恢复时要一起持久化运行 ID、定义版本、成功节点 ID 和可还原的产物。

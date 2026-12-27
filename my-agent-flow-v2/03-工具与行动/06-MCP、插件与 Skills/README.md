@@ -21,6 +21,8 @@
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
+新增文件 `tests/chapters/test_ch03_06_schema_batch.py`，承接 03.1 的批量注册与参数验证。
+
 ## 1. 功能与知识点
 
 ### 功能
@@ -57,6 +59,8 @@ MCP工具清单提供名字、参数和描述，装配层把远端调用包装�
 **带着问题实现：** 连接失败先查启动、协商与发现，调用失败再查参数和远端工具错误；断开时关闭资源。逐项记录替身测试和真实互通的差别，不能将一个可解析配置称为完整MCP支持。
 
 跨章节原理见[《工具契约与异步执行》](../../知识进阶/03-工具契约与异步执行.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+
+03.1 的关键字子集也约束远端的 inputSchema。发现阶段先在临时表收集同一服务器的全部声明，再注册整批；若最后一项无效，丢弃临时表、关闭本次客户端，继续下一台。调用阶段同样先校验，成功后才向远端发送 arguments。
 
 ## 2. 最小实现 {#implementation}
 
@@ -254,37 +258,55 @@ def reset_app_config() -> None:
 
 先创建独立装配模块。缺 command/空命令条目跳过；远端工具名前缀固定，闭包捕获远端名称，注册失败时关闭已创建客户端并继续抛出原异常。
 
-my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
+`my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py`
+
 ```python
-"""从 AppConfig 启动 MCP clients，并将远端工具注册到本地 ToolRegistry。"""
+# my-agent-flow/backend/packages/harness/myagentflow/mcp/assembly.py
+"""按配置装配 MCP 工具：聊天入口不再只认内置工具。
+
+配置来源是 config.yaml 的 ``mcp.servers`` 段（与 models/checkpointer/storage 同级），例如::
+
+    mcp:
+      servers:
+        - name: fs
+          command: [npx, -y, "@modelcontextprotocol/server-filesystem", "."]
+
+为什么进 config.yaml：MCP server 是运行时依赖，声明式配置才能被检查、复用与审计；
+环境变量只保留 ``MYAF_MCP_ALLOW``，作为免审批白名单的运行时追加。
+"""
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from myagentflow.config.app_config import get_app_config
 from myagentflow.config.mcp_config import McpConfig
-from myagentflow.mcp.bridge import register_mcp_tools
-from myagentflow.mcp.client import McpClient
+from myagentflow.mcp.bridge import McpToolClient, register_mcp_tools
 from myagentflow.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
-_CLIENTS: list[Any] = []
+
+# 进程内保留客户端：注册进 registry 的闭包要一直能调到子进程。
+_clients: list[McpToolClient] = []
 
 
 def parse_server_specs(config: McpConfig | None = None) -> list[dict[str, Any]]:
-    """返回可启动的 server 规格；缺 command 的配置项被安全忽略。"""
-    cfg = config if config is not None else get_app_config().mcp
-    specs = []
-    for server in cfg.servers:
-        command = [str(item) for item in server.command if str(item).strip()]
-        if not command:
+    """把 mcp.servers 摊平成装配项；缺 command 的条目跳过，不让启动失败。"""
+    if config is None:
+        config = get_app_config().mcp
+    specs: list[dict[str, Any]] = []
+    for item in config.servers:
+        if not item.command:
+            logger.warning("skip MCP server without command: %r", item.name)
             continue
-        specs.append({
-            "name": server.name,
-            "command": command,
-            "prefix": server.prefix or f"mcp__{server.name}__",
-        })
+        specs.append(
+            {
+                "name": item.name,
+                "command": list(item.command),
+                "prefix": item.prefix or f"mcp__{item.name}__",
+            }
+        )
     return specs
 
 
@@ -292,32 +314,51 @@ def register_configured_mcp_tools(
     registry: ToolRegistry,
     *,
     config: McpConfig | None = None,
-    client_factory: Callable[[list[str]], Any] = McpClient,
+    client_factory: Callable[[list[str]], McpToolClient] | None = None,
 ) -> list[str]:
-    """按配置握手并注册工具；返回本轮可用的工具完整名。"""
-    names: list[str] = []
-    for spec in parse_server_specs(config):
-        client = client_factory(spec["command"])
+    """把配置里的 MCP server 全部接进注册表；单个 server 失败不影响其它。"""
+    specs = parse_server_specs(config)
+    if not specs:
+        return []
+    if client_factory is None:
+        from myagentflow.mcp.client import McpClient
+
+        def client_factory(command: list[str]) -> McpToolClient:
+            return McpClient(command)
+
+    registered: list[str] = []
+    for spec in specs:
+        client = None
         try:
-            client.initialize()
-            added = register_mcp_tools(registry, client, prefix=spec["prefix"])
+            client = client_factory(spec["command"])
+            init = getattr(client, "initialize", None)
+            if callable(init):
+                init()
+            names = register_mcp_tools(registry, client, prefix=spec["prefix"])
+            _clients.append(client)
+            registered.extend(names)
+            logger.info("mcp server %s registered %d tools", spec["name"], len(names))
         except Exception:
-            client.close()
-            logger.exception("MCP server setup failed: %s", spec["name"])
-            continue
-        _CLIENTS.append(client)
-        names.extend(added)
-    return names
+            logger.exception("mcp server %s failed to register", spec["name"])
+            _close_client(client)
+    return registered
 
 
 def reset_clients() -> None:
-    """关闭由本模块创建的 client，并清空模块级引用。"""
-    while _CLIENTS:
-        client = _CLIENTS.pop()
+    """测试/退出用：关掉子进程并清空引用。"""
+    global _clients
+    for client in _clients:
+        _close_client(client)
+    _clients = []
+
+
+def _close_client(client: McpToolClient | None) -> None:
+    close = getattr(client, "close", None)
+    if callable(close):
         try:
-            client.close()
+            close()
         except Exception:
-            logger.exception("MCP client close failed")
+            logger.exception("mcp client close failed")
 ```
 
 my-agent-flow/backend/packages/harness/myagentflow/skills/registry.py
@@ -390,11 +431,13 @@ class SkillRegistry:
 
 先用 `tools/list` 得到 schema，再用闭包固定远端名称；本地执行时调用 `tools/call`。
 
-my-agent-flow/backend/packages/harness/myagentflow/mcp/bridge.py
+`my-agent-flow/backend/packages/harness/myagentflow/mcp/bridge.py`
+
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/mcp/bridge.py
 """MCP → ToolRegistry 的桥：外部 MCP server 的工具变成本地工具。
 
-先把 MCP 工具转换成统一规格，再加入本地工具注册表；本章只做最小闭环：
+对齐 EvoFlow 的「MCP 工具进注册表」这一步，只做最小面：
 `tools/list` → `ToolSpec`（name/description/inputSchema）→ `tools/call` 回灌文本。
 未做：HTTP/SSE 传输、OAuth、重连、工具名冲突策略、生命周期托管。
 """
@@ -407,7 +450,6 @@ from myagentflow.tools.registry import ToolRegistry, ToolSpec
 
 
 class McpToolClient(Protocol):
-    """只要求两个方法：列工具、调工具。真客户端和假客户端都满足这个形状。"""
     def list_tools(self) -> list[dict[str, Any]]: ...
     def call_tool(self, name: str, args: dict[str, Any]) -> Any: ...
 
@@ -420,14 +462,12 @@ def _result_to_text(result: Any) -> str:
             parts = [
                 str(b.get("text") or "")
                 for b in blocks
-                # 只取 type == "text" 的块；image/resource 之类先跳过
                 if isinstance(b, dict) and b.get("type") == "text"
             ]
-            if any(parts):          # 全是空串时就别返回 ""，落到下面走 JSON 序列化
+            if any(parts):
                 return "".join(parts)
     if isinstance(result, str):
         return result
-    # default=str：结果里有不可序列化对象时不崩，转成字符串
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
@@ -442,15 +482,14 @@ def register_mcp_tools(
     加前缀是为了避免与内置工具重名；重名会由 `ToolRegistry.register` 直接拒绝，
     这里不静默覆盖。
     """
-    registered: list[str] = []
+    specs: list[ToolSpec] = []
     for tool in client.list_tools():
         raw_name = str(tool.get("name") or "").strip()
         if not raw_name:
-            continue                        # 无名工具没法调用，直接跳过
+            continue
         local_name = f"{prefix}{raw_name}" if prefix else raw_name
-        # 兼容两种写法：MCP 规范是 inputSchema，部分实现写成 input_schema
-        schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
-        registry.register(
+        schema = tool.get("inputSchema", tool.get("input_schema", {"type": "object", "properties": {}}))
+        specs.append(
             ToolSpec(
                 name=local_name,
                 description=str(tool.get("description") or f"MCP 工具 {raw_name}"),
@@ -458,15 +497,15 @@ def register_mcp_tools(
                 fn=_make_caller(client, raw_name),
             )
         )
-        registered.append(local_name)
-    return registered
+    registry.register_many(specs)
+    return [spec.name for spec in specs]
 
 
+# 每个本地工具各自保存远端名称，执行时才能把参数发给注册该工具的客户端。
 def _make_caller(client: McpToolClient, remote_name: str):
     """闭包绑定远端名，避免循环变量晚绑定导致所有工具都调到最后一个。"""
 
     def call(**kwargs: Any) -> str:
-        # 注册表按 **kwargs 调工具，MCP 要的是 arguments 字典，正好一一对应
         return _result_to_text(client.call_tool(remote_name, kwargs))
 
     return call
@@ -557,7 +596,7 @@ HTTP/SSE 传输还需要鉴权、重连和会话 id；本章先用 stdio 把 MCP
 
 ### 2.9 取舍：自动注册 vs 显式桥接
 
-MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register` 直接拒绝，不静默覆盖内置工具。
+MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__")` 把 `tools/list` 的 name/description/inputSchema 转成 `ToolSpec`，调用时闭包绑定远端工具名并回灌文本。桥接函数也由聊天入口通过 `register_configured_mcp_tools` 调用。工具 schema 要占用模型预算，装配时按服务器划分命名空间。重名由 `ToolRegistry.register_many` 整批拒绝，不静默覆盖内置工具。
 
 ## 3. 内嵌测试
 
@@ -574,14 +613,14 @@ MINIMAL 桥接已经落地：`register_mcp_tools(registry, client, prefix="mcp__
 
 ### 3.2 运行
 
-执行目录：练习根目录（以下命令从 `my-agent-flow` 根目录运行）
+执行目录为 `my-agent-flow/backend`，先保存 §3 的测试文件。
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
 uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_mcp_assembly.py -q
 ```
 
-组件与装配共 11 项正文测试。
+组件与装配共 9 项正文测试。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -810,15 +849,65 @@ def test_mcp_bridge_does_not_overwrite_builtin():
         register_mcp_tools(reg, _FakeMcp())
 ```
 
+保存下面的失败装配测试。第一台发布一项有效工具再发布错误声明；第二台仍可工作。核对工具目录、关闭记录和远端调用次数。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_06_schema_batch.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch03_06_schema_batch.py
+"""在工具发现的边界验证失败的服务器整批撤销，后续服务器仍可工作。"""
+from myagentflow.config.mcp_config import McpConfig
+from myagentflow.mcp.assembly import register_configured_mcp_tools, reset_clients
+from myagentflow.tools.registry import ToolRegistry
+
+
+def test_bad_catalog_releases_client_and_leaves_no_partial_tools():
+    closed, remote_calls = [], []
+
+    class Client:
+        def __init__(self, command):
+            self.name, = command
+
+        def list_tools(self):
+            items = [{"name": "read", "inputSchema": {"required": ["q"]}}]
+            if self.name == "bad":
+                items.append({"name": "broken", "inputSchema": False})
+            return items
+
+        def call_tool(self, name, args):
+            remote_calls.append((name, args))
+            return "成功"
+
+        def close(self):
+            closed.append(self.name)
+
+    import pytest
+
+    cfg = McpConfig(servers=[{"name": n, "command": [n]} for n in ("bad", "good")])
+    registry = ToolRegistry()
+    try:
+        names = register_configured_mcp_tools(registry, config=cfg, client_factory=Client)
+        assert names == ["mcp__good__read"] and closed == ["bad"]
+        assert [s["function"]["name"] for s in registry.schemas()] == names
+        with pytest.raises(ValueError):
+            registry.call(names[0], {})
+        assert remote_calls == []
+        assert registry.call(names[0], {"q": "a"}) == "成功"
+        assert remote_calls == [("read", {"q": "a"})]
+    finally:
+        reset_clients()
+    assert closed == ["bad", "good"]
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_mcp_skills.py -q
+uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_schema_batch.py -q
 ```
 
-从统一练习根目录运行 §3.2 命令，本批独立目录结果为 11 passed；覆盖 MCP 工具注册、桥接、插件隔离与 Skills 清单校验。
+§3.2 验证原有 9 项，§4 另外验证发现和调用的失败边界，共预期 10 项通过。
 
 ## 5. 完整化与边界
 

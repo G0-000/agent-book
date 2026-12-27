@@ -812,9 +812,11 @@ def build_graph(
         artifacts: dict[str, dict[str, Any]] = {}
         for call in getattr(last, "tool_calls", None) or []:
             name = str(call.get("name") or "")
-            args = call.get("args") or {}
+            args = call.get("args", {})  # 保留错误输入，沿用 03.1 的失败回灌约定。
             call_id = str(call.get("id") or "")
             try:
+                if not isinstance(args, dict):
+                    raise TypeError("工具调用 args 必须是对象")
                 if tool_executor is not None:
                     output = tool_executor.execute(
                         name, args, thread_id=thread_id, run_id=run_id,

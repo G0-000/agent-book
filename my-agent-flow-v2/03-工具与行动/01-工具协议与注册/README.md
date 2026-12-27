@@ -2,7 +2,7 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 可发现的工具契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/03_custom_tools.md)
 
-**知识点**　注册表把工具名称、参数规范和执行入口绑在一起。描述帮助模型选择，应用仍需校验参数。
+**知识点**　注册表把工具名称、参数规范和执行入口绑在一起。描述帮助模型选择，注册表在执行前按声明验证参数。
 
 **动手观察**　对比同一个工具在注册表与模型请求里的名称和必填字段，跑 schema 相关测试并记下参数缺失落在哪层。
 
@@ -10,13 +10,15 @@
 
 **前置/工程切换**：01–02 在 `AgentFlowBot/backend`（包 `agentflowbot`）完成后，03–10 改用独立 `my-agent-flow/backend`（包 `myagentflow`）。在空目录按[03篇阶段基线](/my-agent-flow-v2/03-工具与行动/03-stage-baseline)创建全部共享文件，再执行 `uv sync --group dev`、复制 `config.example.yaml` 为 `config.yaml` 并运行基线自检。不从 AgentFlowBot 或现成 my-agent-flow checkout 复制实现/配置/测试。命令均从 `my-agent-flow/backend` 执行。本章随后新建 `ToolSpec` 与 `ToolRegistry`。
 
-**本章结束后你能**：注册 `echo`，把 registry 传给01.5的工具图；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
+**本章结束后你能**：注册 `echo`，把 registry 传给 03 篇阶段基线中的工具循环；模型发出 `echo` tool_call 后收到 `ToolMessage("hello")`，随后得到最终回复。未知工具仍以 `KeyError` 显式失败。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `packages/harness/myagentflow/tools/` 中的 `registry.py`、`__init__.py`。
+- `packages/harness/myagentflow/tools/` 中的 `input_schema.py`、`registry.py`、`__init__.py`。
 - `packages/harness/myagentflow/tools/builtins/` 中的 `echo.py`、`__init__.py`。
 - `tests/tools/` 中的 `test_ch03_01_registry_body.py`、`test_ch03_01_graph_boundaries.py`、`__init__.py`。
+
+- `tests/chapters/test_ch03_01_arguments.py` 覆盖参数、声明和副作用。
 
 > **复现起点**　先完成本篇独立阶段基线。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -46,15 +48,21 @@
 
 ### 声明与校验分开看
 
-类型注解帮助读代码，JSON Schema 帮助模型构造参数；两者都不等于本地执行器已验证输入。本章注册器只按名调用函数，03.7 再接权限判断。调试时依次检查模型收到的 schema、实际 args、执行器入口和返回的 tool_call_id，不能把模型填了合法 JSON 当作业务校验通过。
+先读 EvoFlow 的 platform 工具：装饰器把参数模型和函数绑定，运行时还要补调用标识。旧笔记《自定义工具》的“输入必须验证”提醒我们，描述只能指导模型。教学版沿用声明与执行分工，选择本地 JSON Schema 验证器，错误参数就算遇上接受任意关键字的函数，也进不了函数体。
 
-### 原理与调用逻辑：声明、验证、执行的三个对象
+**输入和输出。** 模型提供名称、调用 ID 和参数对象。注册时复制 schema、检查声明并保存验证器；调用时查名、验证最终参数、再展开成函数关键字参数。查名失败抛 `KeyError`，参数失败给出 `ToolArgumentError.path` 和 `.rule`，图把错误与原调用 ID 一并返回。业务权限在 03.7 检查。
 
-ToolSpec 保存模型可见的描述与本地执行函数，ToolRegistry 保证查名唯一。先对比 schema 中的字段与函数签名，再追 schemas → bind_tools → tool_call → call → ToolMessage；其中 tool_call_id 必须原样关联。JSON 可解析不代表满足 schema，满足 schema 也不代表通过业务授权。
+| 声明 | 实际执行语义 | 可以怎样验证 |
+|---|---|---|
+| `type`、`enum` | 采用 Draft 2020-12 语义；数值字符串不会转数字，布尔值不属于整数；数学意义的整数包括 1.0 | 给计数传 true 或字符串 |
+| `properties`、`required` | 前者描述已有字段，后者要求字段出现。若允许 null，出现且值为 null 仍算出现 | 分别省略数组和传入错误元素 |
+| `additionalProperties` | 缺省允许额外字段，false 关闭，子 schema 校验每个额外字段 | 对开放、封闭对象各加同一字段 |
+| `items`、`minimum`、`maximum` | 逐项检查数组；数值上下限含端点。在适用类型上生效，需要排除其他类型时同时写 type | 试嵌套的 0、1、3、4 |
+| `description`、`title`、`$schema` | 前两者只说明含义；若指定方言，只接受 Draft 2020-12 的规范 URI | 注册写错方言的声明 |
 
-**带着问题实现：** 故意传入缺字段、额外字段和错误类型，确认函数是否被调用。注册失败应在启动阶段暴露；调用失败应能定位到查名、参数或函数本身，不能统一写成“模型失败”。
+根声明必须是字典，实际参数必须是 JSON 对象。子 schema 可为对象或布尔值。声明中出现 `$ref`、`format`、`oneOf` 或其他未列关键字，注册即失败。字段名本身可叫 format；所以检查器只递归进入 properties 的值、items 和 additionalProperties。额外字段通过开放 schema 后仍须符合 Python 函数签名。声明不会填默认值、执行授权或验证返回值。
 
-跨章节原理见[《工具契约与异步执行》](../../知识进阶/03-工具契约与异步执行.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+再读[工具契约与异步执行](../../知识进阶/03-工具契约与异步执行.md)，跟踪中间件改写参数后的验证位置。
 
 ## 2. 最小实现 {#implementation}
 
@@ -68,56 +76,184 @@ flowchart TD
     E --> G[call name+args 执行]
     G --> H{名字存在?}
     H -- 否 --> I[KeyError]
-    H -- 是 --> J[fn kwargs 调用]
+    H -- 是 --> V{最终参数符合声明?}
+    V -- 否 --> X[ToolArgumentError]
+    V -- 是 --> J[fn kwargs 调用]
 ```
 
-### 2.1 schema 生成
+### 2.1 先检查声明，再检查一次请求
 
-my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
+从 `my-agent-flow/backend` 创建 `packages/harness/myagentflow/tools`。先保存下面的验证模块。元 schema 检查参数声明是否合法；关键字清单进一步限定本课程能够解释的语言。调用阶段只检查数据，返回第一个失败位置和规则。
+
+`my-agent-flow/backend/packages/harness/myagentflow/tools/input_schema.py`
+
 ```python
-# 文件：myagentflow/tools/registry.py
-# 作用：工具的「声明 + 注册 + 调用」三件事，全部集中在这一个类里。
-# 为什么要声明（ToolSpec）：模型只认识 JSON Schema，不认识 Python 函数；
-#   所以每个工具都要同时给出「给模型看的说明」和「真正执行用的函数」。
+# my-agent-flow/backend/packages/harness/myagentflow/tools/input_schema.py
+"""校验本地工具声明和参数。字段名属于业务数据，只有 schema 位置的键才是关键字。"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
+
+class ToolArgumentError(ValueError):
+    """给调用者字段位置和失败的规则，避免把参数值写入日志或回灌消息。"""
+
+    def __init__(self, path: str, rule: str):
+        self.path = path
+        self.rule = rule
+        super().__init__(f"工具参数 {path} 未满足 {rule}")
+
+
+def require_json(value: Any, path: str = "$") -> None:
+    """调用方也可能来自 Python；在空 schema 或开放字段里同样要求合法 JSON 值。"""
+    if value is None or isinstance(value, (bool, str, int)):
+        return
+    if isinstance(value, float) and math.isfinite(value):
+        return
+    if isinstance(value, list):
+        for i, item in enumerate(value):
+            require_json(item, f"{path}[{i}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ToolArgumentError(path, "字符串键")
+            require_json(item, f"{path}[{key!r}]")
+        return
+    raise ToolArgumentError(path, "JSON 值")
+
+
+_DIALECT = Draft202012Validator.META_SCHEMA["$id"]
+_KEYWORDS = {
+    "$schema", "type", "properties", "required", "additionalProperties", "items",
+    "minimum", "maximum", "enum", "description", "title",
+}
+
+
+def _check_keywords(schema: dict | bool) -> None:
+    # 布尔子 schema 是合法的，true 接受所有 JSON 值，false 拒绝所有值。
+    if isinstance(schema, bool):
+        return
+    unknown = set(schema) - _KEYWORDS
+    if unknown:
+        raise ValueError(f"不支持的工具 schema 关键字：{sorted(unknown)}")
+    if schema.get("$schema", _DIALECT) != _DIALECT:
+        raise ValueError("工具 schema 仅支持 Draft 2020-12")
+    for child in schema.get("properties", {}).values():
+        _check_keywords(child)
+    for key in ("items", "additionalProperties"):
+        if key in schema:
+            _check_keywords(schema[key])
+
+
+def compile_schema(schema: dict) -> Draft202012Validator:
+    """注册时先验声明的形状，再拒绝本地不实施的约束，最后缓存验证器。"""
+    if not isinstance(schema, dict):
+        raise TypeError("工具 schema 根节点须为对象")
+    require_json(schema)
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ValueError(f"工具 schema 声明无效：{exc.json_path}") from None
+    _check_keywords(schema)
+    return Draft202012Validator(schema)
+
+
+def validate_arguments(validator: Draft202012Validator, args: dict) -> None:
+    # 形参按名称展开，根节点必须是对象，即使工具声明用了空 schema。
+    if not isinstance(args, dict):
+        raise ToolArgumentError("$", "object")
+    require_json(args)
+    error = next(validator.iter_errors(args), None)
+    if error is not None:
+        raise ToolArgumentError(error.json_path, str(error.validator or "false schema"))
+```
+
+接下来保存注册表。同一份私有快照用于模型导出和执行校验。单个工具通过 register 注册；03.6 发现整组工具时，register_many 校验完所有声明后才让它们可见。
+
+
+`my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
+"""一、文件说明
+    工具注册表：一个数据结构 + 三个方法。
+    为什么要 ToolSpec 而不是裸函数：模型要的是 name/description/JSON Schema，
+    执行要的是可调用对象，两者必须绑在一起，否则迟早对不上。
+
+二、目录结构
+    packages/harness/myagentflow/tools/
+    ├── __init__.py
+    └── registry.py  ← 本文件
+
+三、关键方法
+    ToolSpec      一个工具的完整声明：名字、描述、JSON Schema、可调用对象。
+    ToolRegistry  工具注册表：注册、查找、调用；重名直接拒绝。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any
 
-@dataclass
+from jsonschema import Draft202012Validator
+
+from myagentflow.tools.input_schema import compile_schema, validate_arguments
+
+
+@dataclass(frozen=True)
 class ToolSpec:
-    """一个工具的完整声明。"""
-    name: str                                  # 工具名，模型用它发起调用，全局唯一
-    description: str                           # 给模型看的描述，直接决定模型会不会选它
-    input_schema: dict[str, Any]                # JSON Schema：参数名、类型、必填项
-    fn: Callable[..., Any]                     # 真正执行的函数，参数名必须与 schema 的 properties 对上
+    """一个工具的完整声明：名字、描述、JSON Schema、可调用对象。"""
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    fn: Callable[..., Any]
+
 
 class ToolRegistry:
-    """工具注册表：注册、导出 schema、按名调用。"""
-
+    """工具注册表：注册、查找、调用；重名直接拒绝。"""
     def __init__(self) -> None:
-        self._tools: dict[str, ToolSpec] = {}
+        self._tools: dict[str, tuple[ToolSpec, Draft202012Validator]] = {}
 
     def register(self, spec: ToolSpec) -> None:
-        """注册一个工具；重名直接报错，避免后注册的静默覆盖前一个。"""
-        if spec.name in self._tools:
-            raise ValueError(f"工具重名：{spec.name}")
-        # 拷贝参数声明，保留原可调用对象；注册方随后调整嵌套字典不会改变工具协议。
-        self._tools[spec.name] = replace(spec, input_schema=deepcopy(spec.input_schema))
+        self.register_many([spec])
+
+    def register_many(self, specs: Iterable[ToolSpec]) -> None:
+        """装配时整批提交；一个远端的末项不合规时，前面的工具也不会泄入目录。"""
+        pending = {}
+        for spec in specs:
+            if spec.name in self._tools or spec.name in pending:
+                raise ValueError(f"工具重名：{spec.name}")
+            snapshot = replace(spec, input_schema=deepcopy(spec.input_schema))
+            pending[spec.name] = (snapshot, compile_schema(snapshot.input_schema))
+        self._tools.update(pending)
 
     def schemas(self) -> list[dict[str, Any]]:
-        """导出 OpenAI function-calling 格式的 schema 列表，交给 bind_tools 用。"""
-        return [{"type": "function", "function": {
-            "name": s.name, "description": s.description, "parameters": deepcopy(s.input_schema)
-        }} for s in self._tools.values()]
+        """给模型看的形状。字段名照 OpenAI function calling，别自创。"""
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": s.name,
+                    "description": s.description,
+                    "parameters": deepcopy(s.input_schema),
+                },
+            }
+            for s, _ in self._tools.values()
+        ]
 
     def call(self, name: str, args: dict[str, Any]) -> Any:
-        """按名执行工具。未注册 → KeyError（由上层决定是回灌给模型还是中断）。
-
-        spec.fn(**args)：把模型给的 dict 直接展开成关键字参数，所以 schema 的字段名必须与函数形参同名。
-        """
-        spec = self._tools.get(name)
-        if spec is None:
+        entry = self._tools.get(name)
+        if entry is None:
             raise KeyError(f"未注册的工具：{name}")
+        spec, validator = entry
+        # 直接调用和经过中间件的调用汇合于此，校验最后一版参数。
+        validate_arguments(validator, args)
         return spec.fn(**args)
 ```
 
@@ -129,15 +265,15 @@ class ToolRegistry:
 
 ```bash
 # 创建或准备本节目录与文件，然后再写入实现。
-mkdir -p backend/packages/harness/myagentflow/tools/builtins backend/tests/tools
-touch backend/packages/harness/myagentflow/tools/__init__.py backend/packages/harness/myagentflow/tools/builtins/__init__.py backend/tests/tools/__init__.py
+mkdir -p packages/harness/myagentflow/tools/builtins tests/tools tests/chapters
+touch packages/harness/myagentflow/tools/__init__.py packages/harness/myagentflow/tools/builtins/__init__.py tests/tools/__init__.py
 ```
 
-保存下面两段代码后，在练习根目录运行正文测试。测试直接验证 schema、echo 调用、未知名称和重复注册，不依赖仓库内的测试文件。
+保存下面两段代码后，在 my-agent-flow/backend 运行正文测试。测试直接验证 schema、echo 调用、未知名称和重复注册，不依赖仓库内的测试文件。
 
 ### 2.3 调用
 
-`**args` 直接展开：参数名必须和 schema 一致，多一个少一个都由 Python 抛 `TypeError`，不静默忽略。
+echo 只接收 text，因此声明 required 并关闭额外字段。试传入整数 7，再传字符串“7”，前者触发 type 错误，后者原样返回。
 
 my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
 ```python
@@ -155,7 +291,8 @@ def register_echo(registry: ToolRegistry) -> None:
     registry.register(ToolSpec(
         name="echo", description="原样返回文本",
         # input_schema 是标准 JSON Schema：properties 声明字段，required 声明必填
-        input_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        input_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
+                      "additionalProperties": False},
         fn=lambda text: text,          # 形参名 text 与 schema 的 properties 键一致，才能被 **args 展开
     ))
 ```
@@ -335,6 +472,91 @@ def test_budget_resets_on_new_user_turn():
 """本章包入口。"""
 ```
 
+### 2.7 用写入次数验证参数边界
+
+新建以下测试。函数接受任意字段；如果漏掉验证步骤，它就会写入列表。用路径、规则、写入次数同时区分入参错误与业务异常。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_01_arguments.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch03_01_arguments.py
+"""用可观察的列表写入验证执行边界；无论函数签名多宽松，错误参数都应先被拦下。"""
+import pytest
+from myagentflow.tools.input_schema import ToolArgumentError
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+SCHEMA = {
+    "type": "object", "required": ["rows"], "additionalProperties": False,
+    "properties": {"rows": {"type": "array", "items": {
+        "type": "object", "required": ["count"], "additionalProperties": False,
+        "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 3},
+                       "mode": {"enum": ["copy", "read"]}},
+    }}},
+}
+
+
+@pytest.mark.parametrize(("args", "path", "rule"), [
+    ({}, "$", "required"),
+    ({"rows": [], "extra": 0}, "$", "additionalProperties"),
+    ({"rows": "bad"}, "$.rows", "type"),
+    ({"rows": [{}]}, "$.rows[0]", "required"),
+    ({"rows": [{"count": 1, "extra": 0}]}, "$.rows[0]", "additionalProperties"),
+    ({"rows": [{"count": True}]}, "$.rows[0].count", "type"),
+    ({"rows": [{"count": 0}]}, "$.rows[0].count", "minimum"),
+    ({"rows": [{"count": 4}]}, "$.rows[0].count", "maximum"),
+    ({"rows": [{"count": 1, "mode": "write"}]}, "$.rows[0].mode", "enum"),
+    ([], "$", "object"),
+])
+def test_invalid_arguments_never_reach_the_function(args, path, rule):
+    writes = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec("save", "写入", SCHEMA, lambda **kw: writes.append(kw)))
+    with pytest.raises(ToolArgumentError) as error:
+        registry.call("save", args)
+    assert (error.value.path, error.value.rule) == (path, rule)
+    assert writes == []
+    valid = {"rows": [{"count": 3, "mode": "read"}]}
+    registry.call("save", valid)
+    assert writes == [valid]
+
+
+@pytest.mark.parametrize("bad", [
+    {"items": {"format": "date"}}, {"properties": {"field": {"$ref": "#/other"}}},
+    {"additionalProperties": {"minLength": 2}}, {"required": "name"},
+    {"$schema": "https://json-schema.org/draft-07/schema"},
+])
+def test_an_invalid_declaration_never_becomes_visible(bad):
+    registry = ToolRegistry()
+    with pytest.raises(ValueError):
+        registry.register(ToolSpec("save", "写入", bad, lambda: None))
+    assert registry.schemas() == []
+
+
+def test_open_fields_schema_valued_extras_and_schema_snapshot():
+    # 默认开放额外字段。属性名可以与未支持的关键字同名，应按字段名解释。
+    spec = {"properties": {"format": {"type": "string"}}}
+    registry = ToolRegistry()
+    registry.register(ToolSpec("open", "", spec, lambda **args: args))
+    spec["properties"].clear()
+    registry.schemas()[0]["function"]["parameters"]["properties"].clear()
+    assert registry.call("open", {"extra": 1}) == {"extra": 1}
+    with pytest.raises(ToolArgumentError):
+        registry.call("open", {"format": 1})
+    registry.register(ToolSpec("map", "", {"additionalProperties": {"type": "boolean"}},
+                               lambda **args: args))
+    assert registry.call("map", {"x": False}) == {"x": False}
+    with pytest.raises(ToolArgumentError):
+        registry.call("map", {"x": 1})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), {1: "x"}, (1, 2)])
+def test_even_open_fields_are_json_values(bad):
+    registry = ToolRegistry()
+    registry.register(ToolSpec("open", "", {}, lambda **args: pytest.fail("进入函数")))
+    with pytest.raises(ToolArgumentError):
+        registry.call("open", {"field": bad})
+```
+
 ## 3. 内嵌测试
 
 本节测试命令均在 `my-agent-flow/backend` 执行。
@@ -363,12 +585,12 @@ uv run pytest tests/tools/test_ch03_01_registry_body.py -q
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01_graph_boundaries.py -q
+uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01_graph_boundaries.py tests/chapters/test_ch03_01_arguments.py -q
 ```
 
 ### 4.1 验收
 
-按§3.2运行正文测试；预期 `4 passed`。失败时先查 schema 的 required 字段、是否注册了 echo，以及图调用后是否按相同 `tool_call_id` 回灌 `ToolMessage`。
+§3.2 的注册表基础用例预期 4 项通过；§4 合并运行预期 25 项通过。失败时先查 schema 的 required 字段、是否注册了 echo，以及图调用后是否按相同 `tool_call_id` 回灌 `ToolMessage`。
 
 ### 4.2 空目录验收命令
 
@@ -376,18 +598,18 @@ uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01
 
 ## 5. 完整化与边界
 
-1. **入参校验**：按 `input_schema` 在执行前校验，返回结构化错误而不是 `TypeError`。
+1. **已实现的入参边界**：§1 表列关键字均在本地实施。更复杂的方言、组合和引用需扩展声明检查及对应反例。
 2. **结果 schema**：声明 `output_schema`，让模型知道结果是文本还是 JSON。
 3. **副作用标级**：只读/可写/危险，策略层按级别定 allow/ask/deny，不靠命令字符串正则。
 4. **超时声明**：每个工具自带默认超时，执行器统一施加。
 5. **版本与弃用**：同名工具升级要能标记 deprecated，并在 schema 描述里提示替代工具。
 6. **按场景裁剪**：同一张表按 agent/用户过滤可见工具，避免「全能助手」暴露危险命令。
 
-每项都要有独立测试；当前只完成协议最小面。
+后五项是扩展方向。
 
 ### 5.1 本章不做什么
 
-- 不做参数校验、不做结果 schema、不做超时声明。
+- 输入验证截至 §1 的子集；结果 schema 与超时声明仍是扩展。
 - 不做工具版本管理与弃用提示。
 - 不做按用户/场景限权；策略在 03.7。
 - 不承诺「注册即安全」：名字和描述都可能被模型误用。
