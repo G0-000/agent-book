@@ -10,11 +10,11 @@
 
 **前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
-**本章结束后你能**：一条飞书文本事件能走完「验签 → 解析 → Agent → 发回」，且重复推送不重复回答。
+**本章结束后你能**：一条飞书文本事件能走完「令牌校验 → 解析 → Agent → 发回」，已确认事件在回执保留期间重投会被忽略。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `app/channels/` 中的 `base.py`、`feishu.py`、`message_bus.py`、`service.py`。
+- `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
 - `tests/chapters/` 中的 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。
@@ -32,7 +32,7 @@
 3. **总线解耦**：`MessageBus.publish_inbound()` 是唯一入口：取 handler → 拿回复 → 调渠道发回。渠道不知道 Agent 存在，Agent 不知道飞书存在。
 4. **飞书最小适配**：`/api/channels/feishu/events` 处理 `url_verification`、校验 `verification token`、按 `event_id` 去重、解析 `im.message.receive_v1` 文本。
 5. **出站真调用**：`FeishuApi.tenant_token()` 缓存 token（提前 60 秒失效），`send_text()` 调 `im/v1/messages?receive_id_type=chat_id`。
-6. **回答复用主链路**：`agent_reply()` 与 `/api/chat` 建同一张图（工具、策略、审批、记忆、上下文管理器），只是把流式换成 `ainvoke`。
+6. **回答复用主链路**：`agent_reply()` 与 `/api/chat` 建同一张图（本章只注册 echo，沿用会话检查点并归档消息），只是把流式换成 `ainvoke`。
 
 ### 知识点如何体现
 
@@ -41,35 +41,37 @@
 | 渠道只做传输 | `FeishuChannel` 只有 `send()`；不建图、不碰记忆 | `test_text_event_to_channel_send` |
 | 会话映射 | `thread_id = feishu:<chat_id>`，可选 `#topic` | 断言发送目标 `feishu:oc_1` |
 | 回调地址验证 | `url_verification` 原样回 `challenge` | `test_url_verification` |
-| 来源校验 | 配了 `FEISHU_VERIFICATION_TOKEN` 就 401 | `test_token_mismatch_401` |
+| 来源校验 | 配置了预期令牌且收到的令牌不匹配时返回 401 | `test_token_mismatch_401` |
 | 幂等 | 同 `event_id` 第二次 `ignored=duplicate` | `test_duplicate_event_answered_once` |
 | 事件类型过滤 | 图片/文件不进 Agent | `test_non_text_ignored` |
 | 提及清洗 | `@_user_xxx` 不进 prompt | `test_mention_stripped` |
 | 凭证缓存 | 两次发送只取一次 token | `test_feishu_api_token_cache_and_payload` |
 
-**最小验收**：一条飞书文本事件能走完「验签 → 解析 → Agent → 发回」，且重复推送不重复回答。
+**最小验收**：一条飞书文本事件能走完「令牌校验 → 解析 → Agent → 发回」，已确认事件在回执保留期间重投会被忽略。
 
 ## 2. 最小实现 {#implementation}
 
 ```mermaid
 flowchart TD
-    A[飞书 POST /api/channels/feishu/events] --> B{type=url_verification?}
+    A[飞书 POST /api/channels/feishu/events] --> D[校验 verification token]
+    D --> B{type=url_verification?}
     B -- 是 --> C[回 challenge]
-    B -- 否 --> D[校验 verification token]
-    D --> E{event_type 是文本消息?}
+    B -- 否 --> E{event_type 是文本消息?}
     E -- 否 --> F[ignored]
-    E -- 是 --> G{event_id 已见过?}
+    E -- 是 --> G{该会话事件已确认?}
     G -- 是 --> F
     G -- 否 --> H[parse_message_event]
     H --> I[MessageBus.publish_inbound]
-    I --> J[agent_reply: 建图 + ainvoke]
+    I --> P{已有待发原文?}
+    P -- 否 --> J[agent_reply 生成并保存原文]
+    P -- 是 --> K
     J --> K[FeishuChannel.send]
-    K --> L[tenant_token + im/v1/messages]
+    K --> L[渠道返回成功后记回执]
 ```
 
 ### 2.1 从入站事件到出站回复
 
-HTTP 路由校验事件，再把文本归一为 InboundMessage；总线按渠道选择出口。同一事件只处理一次。正文示例默认只给远端会话 echo 工具，宿主文件和命令仍由本机审批入口控制。配置真实回调前应启用平台令牌校验。
+HTTP 路由校验事件，再把文本归一为 InboundMessage；总线按渠道选择出口。携带稳定事件 ID 时，总线先查同会话的投递记录，再决定生成、重发或忽略。正文示例默认只给远端会话 echo 工具，宿主文件和命令仍由本机审批入口控制。配置真实回调前应启用平台令牌校验。
 
 ### 按顺序保存本章文件
 
@@ -257,6 +259,109 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
     )
 ```
 
+先新建投递记录模块，复用 04.1 的应用 SQLite 库。再建总线，将发送操作放在待发原文提交之后。
+
+`my-agent-flow/backend/app/channels/delivery_store.py`
+
+```python
+"""一、文件说明
+    保存单个入站事件的待发回复和最近的投递回执。模型生成和网络发送都在事务外。
+
+二、目录结构
+    app/channels/
+    ├── delivery_store.py  ← 本文件：认领、保存原文、确认
+    └── message_bus.py     驱动生成和发送
+
+三、关键方法
+    claim()      认领新事件或读取已保存的回复
+    save_reply() 提交待发原文后才允许调用渠道
+    confirm()    记录成功，保留最近 500 条已确认事件
+    release()    失败时释放认领，等待同一事件重投
+"""
+from __future__ import annotations
+
+import time
+import uuid
+from contextlib import contextmanager
+
+from myagentflow.persistence import db
+
+
+@contextmanager
+def _transaction():
+    """与 04.1 共用应用库。先认领写事务，竞争者才能看到最新状态。"""
+    with db.db_connection_lock():
+        conn = db.get_db()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS channel_deliveries (
+                    thread_id TEXT NOT NULL, event_id TEXT NOT NULL,
+                    reply TEXT, owner TEXT NOT NULL DEFAULT '',
+                    lease_until REAL NOT NULL DEFAULT 0, sent_at REAL,
+                    PRIMARY KEY (thread_id, event_id)
+                )
+            """)
+            yield conn
+
+
+def claim(thread_id: str, event_id: str) -> tuple[str, str | None, bool]:
+    """返回本次令牌、已有原文、是否已确认；租约过期可由新进程接手。"""
+    key = (thread_id, event_id)
+    owner = uuid.uuid4().hex
+    with _transaction() as conn:
+        now = time.time()
+        row = conn.execute("SELECT reply, lease_until, sent_at FROM channel_deliveries "
+                           "WHERE thread_id=? AND event_id=?", key).fetchone()
+        if row:
+            reply, lease_until, sent_at = row
+            if sent_at is not None:
+                return "", reply, True
+            if lease_until > now:
+                raise RuntimeError("事件正在处理，请稍后重试")
+            conn.execute("UPDATE channel_deliveries SET owner=?, lease_until=? "
+                         "WHERE thread_id=? AND event_id=?", (owner, now + 60, *key))
+            return owner, reply, False
+
+        count = conn.execute("SELECT count(*) FROM channel_deliveries WHERE sent_at IS NULL").fetchone()[0]
+        if count >= 500:
+            raise RuntimeError("待投递事件已满，请稍后重试")
+        conn.execute("INSERT INTO channel_deliveries(thread_id,event_id,owner,lease_until) "
+                     "VALUES(?,?,?,?)", (*key, owner, now + 60))
+        return owner, None, False
+
+
+def save_reply(key: tuple[str, str], owner: str, text: str) -> None:
+    """只有当前认领者可登记原文；提交成功之后才开始网络发送。"""
+    with _transaction() as conn:
+        changed = conn.execute("UPDATE channel_deliveries SET reply=?, lease_until=? "
+                               "WHERE thread_id=? AND event_id=? AND owner=?",
+                               (text, time.time() + 60, *key, owner))
+        if changed.rowcount != 1:
+            raise RuntimeError("事件已由其他处理者接手")
+
+
+def confirm(key: tuple[str, str], owner: str) -> None:
+    """仅清理旧回执；待投递的回复再旧也不能按容量淘汰。"""
+    with _transaction() as conn:
+        changed = conn.execute("UPDATE channel_deliveries SET sent_at=?, owner='', lease_until=0 "
+                               "WHERE thread_id=? AND event_id=? AND owner=?", (time.time(), *key, owner))
+        if changed.rowcount != 1:
+            raise RuntimeError("发送确认时事件已由其他处理者接手")
+        conn.execute("DELETE FROM channel_deliveries WHERE rowid IN (SELECT rowid "
+                     "FROM channel_deliveries WHERE sent_at IS NOT NULL "
+                     "ORDER BY sent_at DESC, rowid DESC LIMIT -1 OFFSET 500)")
+
+
+def release(key: tuple[str, str], owner: str) -> None:
+    """未生成时可从头再试；已有回复时保留待发记录，释放本次租约。"""
+    with _transaction() as conn:
+        conn.execute("DELETE FROM channel_deliveries WHERE thread_id=? AND event_id=? "
+                     "AND owner=? AND reply IS NULL", (*key, owner))
+        conn.execute("UPDATE channel_deliveries SET owner='', lease_until=0 "
+                     "WHERE thread_id=? AND event_id=? AND owner=?", (*key, owner))
+```
+
 `my-agent-flow/backend/app/channels/message_bus.py`
 
 ```python
@@ -269,6 +374,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.channels import delivery_store
 from app.channels.base import Channel
 
 
@@ -306,6 +412,7 @@ class OutboundMessage:
     chat_id: str
     text: str
     is_final: bool = True
+    duplicate: bool = False
 
 
 ReplyHandler = Callable[[InboundMessage], str | Awaitable[str]]
@@ -317,8 +424,6 @@ class MessageBus:
     def __init__(self) -> None:
         self._channels: dict[str, Channel] = {}
         self._handler: ReplyHandler | None = None
-        # None 表示正在生成；有值表示已完成归档，等待投递确认。
-        self._pending: dict[tuple[str, str], OutboundMessage | None] = {}
 
     def register(self, channel: Channel) -> None:
         self._channels[channel.name] = channel
@@ -333,29 +438,29 @@ class MessageBus:
         return ch
 
     async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
-        """入站 → 调度器 → 出站；没有 handler 时抛错，不静默丢消息。"""
+        """相同事件重投时恢复待发原文；缺少稳定事件 ID 的消息直接发送。"""
         event_id = str(msg.metadata.get("event_id") or "")
-        key = (msg.thread_id, event_id)
-        if event_id and key in self._pending:
-            reply = self._pending[key]
-            if reply is None:
-                raise RuntimeError("此事件正在生成回复")
-        else:
-            if event_id:
-                if len(self._pending) >= 500:
-                    raise RuntimeError("待投递事件已满，请稍后重试")
-                self._pending[key] = None
-            try:
-                reply = await self._generate_reply(msg)
-            except BaseException:
-                self._pending.pop(key, None)
-                raise
-            if event_id:
-                self._pending[key] = reply
+        if not event_id:
+            reply = await self._generate_reply(msg)
+            self.channel(msg.channel_name).send(msg.thread_id, reply.text)
+            return reply
 
-        self.channel(msg.channel_name).send(msg.thread_id, reply.text)
-        self._pending.pop(key, None)
-        return reply
+        key = (msg.thread_id, event_id)
+        owner, text, confirmed = delivery_store.claim(*key)
+        if confirmed:
+            return OutboundMessage(msg.channel_name, msg.chat_id, text, duplicate=True)
+        try:
+            if text is None:
+                reply = await self._generate_reply(msg)
+                delivery_store.save_reply(key, owner, reply.text)
+            else:
+                reply = OutboundMessage(msg.channel_name, msg.chat_id, text)
+            self.channel(msg.channel_name).send(msg.thread_id, reply.text)
+            delivery_store.confirm(key, owner)
+            return reply
+        except BaseException:
+            delivery_store.release(key, owner)
+            raise
 
     async def _generate_reply(self, msg: InboundMessage) -> OutboundMessage:
         if self._handler is None:
@@ -402,8 +507,12 @@ class ChannelService:
     def __init__(self, bus: MessageBus):
         self.bus = bus
 
+    async def handle_event(self, msg):
+        """给 HTTP 入口返回回执状态；原有 handle 调用者只取文本。"""
+        return await self.bus.publish_inbound(msg)
+
     async def handle(self, msg):
-        reply = await self.bus.publish_inbound(msg)
+        reply = await self.handle_event(msg)
         return reply.text
 ```
 
@@ -413,13 +522,12 @@ class ChannelService:
 """渠道事件入口：飞书 Webhook 的最小闭环。"""
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-from collections import OrderedDict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from app.channels.feishu import FeishuChannel, parse_message_event
 from app.channels.message_bus import MessageBus
@@ -429,8 +537,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _service: ChannelService | None = None
-_seen_events: OrderedDict[str, None] = OrderedDict()
-_SEEN_LIMIT = 500
 
 
 def _build_service() -> ChannelService:
@@ -456,7 +562,6 @@ def install_channel_service(service: ChannelService) -> None:
 def reset_channel_service() -> None:
     global _service
     _service = None
-    _seen_events.clear()
 
 
 def _verify_token(payload: dict[str, Any]) -> None:
@@ -467,18 +572,6 @@ def _verify_token(payload: dict[str, Any]) -> None:
     got = str((payload.get("header") or {}).get("token") or payload.get("token") or "")
     if got != expected:
         raise HTTPException(status_code=401, detail="verification token 不匹配")
-
-
-def _first_time(event_id: str) -> bool:
-    """飞书会重推事件；内存去重挡住同一进程内的重复回答。"""
-    if not event_id:
-        return True
-    if event_id in _seen_events:
-        return False
-    _seen_events[event_id] = None
-    while len(_seen_events) > _SEEN_LIMIT:
-        _seen_events.popitem(last=False)
-    return True
 
 
 @router.post("/channels/feishu/events")
@@ -494,25 +587,19 @@ async def feishu_events(request: Request) -> dict[str, Any]:
     if str(header.get("event_type") or "") != "im.message.receive_v1":
         return {"ok": True, "ignored": "event_type"}
 
-    event_id = str(header.get("event_id") or "")
-    if not _first_time(event_id):
-        return {"ok": True, "ignored": "duplicate"}
-
     msg = parse_message_event(payload)
     if msg is None:
         return {"ok": True, "ignored": "non_text"}
 
     try:
-        reply = await get_channel_service().handle(msg)
-    except asyncio.CancelledError:
-        _seen_events.pop(event_id, None)
-        raise
+        reply = await get_channel_service().handle_event(msg)
     except Exception:
-        _seen_events.pop(event_id, None)
         logger.exception("feishu handle failed: chat=%s", msg.chat_id)
-        # 回 200 避免飞书无限重推；错误留在日志与返回体里。
-        return {"ok": False, "error": "agent_failed"}
-    return {"ok": True, "reply_chars": len(reply)}
+        # 暂时失败返回 503。平台或调用方重投同一事件时从持久记录继续。
+        return JSONResponse({"ok": False, "error": "agent_failed"}, status_code=503)
+    if reply.duplicate:
+        return {"ok": True, "ignored": "duplicate"}
+    return {"ok": True, "reply_chars": len(reply.text)}
 ```
 
 在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
@@ -534,9 +621,13 @@ async def feishu_events(request: Request) -> dict[str, Any]:
 
 ### 按顺序保存本章文件
 
-再让总线实际调用本地 Agent，连接消息表和检查点。分别让生成失败、让本地渠道首次发送抛错，再重投同一个事件。生成失败时重新调用模型；已有回复而发送失败时，总线只重发缓存文本。用消息表核对一个事件只归档一问一答。
+再让总线实际调用本地 Agent，连接消息表和检查点。分别让生成失败、让本地渠道首次发送抛错，再重投同一个事件。生成失败时重新调用模型；已有回复而发送失败时，总线从 SQLite 读取原回复再发送。用消息表核对一个事件只归档一问一答。
 
-这一保证覆盖单进程内带事件 ID 的重投。待投递缓存占满时，新的事件在生成前返回错误。接收端已收取消息但确认丢失时，同一文本仍可能重发；进程重启会清空内存状态。
+用应用库中的 `(thread_id, event_id)` 认领事件。生成完毕先提交回复，再调用渠道；投递失败释放认领并返回 HTTP 503。调用方重投同一事件时，新进程也能读取原文。成功发送后保留最近 500 条已确认回执；超过该窗口的旧事件可能重新处理。最多保留 500 条未确认记录，容量耗尽时拒绝新事件，原待发记录仍在。
+
+发送方在网络调用中崩溃时，接手者需等 60 秒租约到期。接收方已收下但确认丢失，可能收到两份相同文本；本章用本地接收器实际重现这个窗口。另一个窗口在 Agent 归档消息之后、回复落入投递表之前，崩溃可能导致重新生成或归档。恢复由事件重投驱动，启动应用本身不会扫描待发记录。
+
+EvoFlow 的 `publish_outbound` 向订阅者投递并记录结果；特定树回执另有持久化认领入口。本章把稳定事件 ID、原文和确认状态放在同一个练习表中。[EvoFlow 出站总线](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/channels/message_bus.py#L341) · [EvoFlow 回执认领](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/channel_push_repositories.py#L951) · [AWS 关于投递重复的说明](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 `my-agent-flow/backend/tests/chapters/test_ch09_03_channel_integration.py`
 
@@ -583,7 +674,9 @@ def test_default_reply_persists_and_sends(tmp_path, monkeypatch):
         db.reset_db()
 
 
-def test_failed_dispatch_can_be_retried(monkeypatch):
+def test_failed_dispatch_can_be_retried(monkeypatch, tmp_path):
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "dispatch.sqlite"))
+    db.reset_db()
     from tests.chapters.test_ch09_03_channels import _event
     monkeypatch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
     channel = LocalChannel()
@@ -691,6 +784,98 @@ def test_delivery_retry_reuses_generated_reply(tmp_path, monkeypatch):
         reset_channel_service()
         reset_checkpointer()
         db.reset_db()
+
+
+def test_restart_reuses_pending_reply_and_remembers_receipt(tmp_path, monkeypatch):
+    """在三个独立进程重投同一 HTTP 事件，分别验证发送失败、重发原文、忽略已确认事件。"""
+    import json
+    import subprocess
+    import sys
+    import textwrap
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "delivery.sqlite"))
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
+    monkeypatch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
+    script = textwrap.dedent("""
+        import json, sys
+        from fastapi.testclient import TestClient
+        from app.channels.message_bus import MessageBus
+        from app.channels.service import ChannelService
+        from app.gateway.main import create_app
+        from app.gateway.routers.channels import install_channel_service
+        from tests.chapters.test_ch09_03_channels import FakeChannel, _event
+
+        phase = sys.argv[1]
+        calls = []
+        class Channel(FakeChannel):
+            def send(self, thread_id, text):
+                if phase == "first":
+                    raise ConnectionError("本地发送失败")
+                super().send(thread_id, text)
+
+        def generate(msg):
+            calls.append(msg.text)
+            return "第一次生成的原文"
+
+        channel, bus = Channel(), MessageBus()
+        bus.register(channel)
+        bus.set_handler(generate)
+        install_channel_service(ChannelService(bus))
+        with TestClient(create_app()) as client:
+            response = client.post("/api/channels/feishu/events", json=_event("同一事件"))
+        print(json.dumps([response.status_code, response.json(), calls, channel.sent]))
+    """)
+    def post(phase):
+        """每次重投重新启动应用，只复用测试目录内的 SQLite 文件。"""
+        result = subprocess.run([sys.executable, "-c", script, phase], check=True,
+                                text=True, capture_output=True, timeout=20)
+        return json.loads(result.stdout.splitlines()[-1])
+
+    status, body, calls, sent = post("first")
+    assert not body["ok"] and calls == ["同一事件"] and sent == []
+    second = post("retry")
+    assert second[0] == 200 and second[1]["ok"]
+    assert second[2:] == [[], [["feishu:oc_1", "第一次生成的原文"]]]
+    assert status == 503
+    assert post("confirmed") == [200, {"ok": True, "ignored": "duplicate"}, [], []]
+
+
+def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
+    """模拟接收方已收消息而发送方没收到确认，观察重复投递同一原文。"""
+    import asyncio
+    import pytest
+    from app.channels.message_bus import InboundMessage, MessageBus
+    from myagentflow.persistence import db
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "lost-ack.sqlite"))
+    db.reset_db()
+    received, calls = [], []
+    class Receiver:
+        name = "feishu"
+
+        def send(self, thread_id, text):
+            received.append(text)
+            if len(received) == 1:
+                raise ConnectionError("接收方已收下，确认在返回时丢失")
+
+    def bus():
+        instance = MessageBus()
+        instance.register(Receiver())
+        def generate(msg):
+            calls.append(msg.text)
+            return "原回复"
+        instance.set_handler(generate)
+        return instance
+
+    msg = InboundMessage("feishu", "room", "问题", metadata={"event_id": "event-1"})
+    try:
+        with pytest.raises(ConnectionError):
+            asyncio.run(bus().publish_inbound(msg))
+        asyncio.run(bus().publish_inbound(msg))
+        assert calls == ["问题"]
+        assert received == ["原回复", "原回复"]
+    finally:
+        db.reset_db()
 ```
 
 ## 3. 内嵌测试
@@ -765,7 +950,12 @@ def _event(text: str = "你好", *, event_id: str = "ev-1", message_type: str = 
     }
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    """每例独占应用库，已确认事件在测试中的生命周期与临时库一致。"""
+    from myagentflow.persistence import db
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "channels.sqlite"))
+    db.reset_db()
     from app.channels.message_bus import MessageBus
     from app.channels.service import ChannelService
     from app.gateway.main import create_app
@@ -789,6 +979,7 @@ def client(monkeypatch):
     with TestClient(app) as c:
         yield c, ch
     reset_channel_service()
+    db.reset_db()
 
 def test_url_verification(client):
     c, _ = client
@@ -860,7 +1051,7 @@ def test_feishu_api_token_cache_and_payload():
 uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+预期 13 项通过。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
 
 ### 4.1 空目录验收命令
 
@@ -876,14 +1067,14 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 按「最小闭环已通、逐项加厚」的顺序：
 
 1. **加密事件**：飞书后台开启 Encrypt Key 后，事件体是 `{"encrypt": "..."}`；需 AES-CBC 解密后再解析。当前只支持明文回调。
-2. **事件持久化去重**：`_seen_events` 换 SQLite 表（`event_id` 唯一），多副本共享；顺带记录处理状态，失败可重放。
+2. **回执保留期**：本章按最近 500 条已确认事件去重。接入外部平台前，还需核对其重投窗口、账号隔离和接收端幂等支持。
 3. **异步投递**：路由只负责入队，后台 worker 跑 Agent，`send` 用线程池或 async HTTP；否则慢回答必然触发飞书重推。
 4. **富消息**：卡片（`msg_type=interactive`）、分段流式更新、图片/文件上传（`im/v1/images`、`im/v1/files`）。
 5. **多租户与渠道管理**：按租户与渠道保存应用凭证、启用状态和会话映射；`ChannelService` 按 `channel_name` 选择实例。
 6. **更多平台**：微信（公众号/客服）、企业微信、钉钉、Telegram、Slack 各自实现 `Channel.send` + 入站解析，总线与 Agent 侧零改动。
 7. **可靠性**：出站重试与退避、`code` 分类（限流/权限/参数）、失败消息落 `channel_io_log`。
 
-**本章不做**：真实凭证联调、加密事件、卡片/文件、流式分段、多平台、持久化去重、渠道管理后台。
+**本章不做**：真实凭证联调、加密事件、卡片/文件、流式分段、多平台、生产多账号隔离、渠道管理后台。
 
 **验收命令与预期**：执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 

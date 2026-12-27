@@ -4,7 +4,7 @@
 
 **一句话**：把 02.2 的预算判断和「回答被截断就自动续写」包成一个模型适配器，图把它当普通模型用；再用 checkpointer 让第二轮自动带上第一轮。
 
-本章**新建 1 个代码文件 + 3 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），原门槛为 66 → 78。承接前篇 12 项回归，另加轮次边界 4 项和适配器流式 4 项，累计 98 项。
+本章**新建 1 个代码文件 + 3 个测试文件**、**改 3 个旧文件**（`graph.py`、`cli/main.py`、`model_config.py`），原门槛为 66 → 78。承接前篇 12 项回归，另加轮次边界 5 项和适配器流式 4 项，累计 99 项。
 
 ## 0. 前置与目录结构
 
@@ -32,7 +32,7 @@ packages/harness/agentflowbot/
     └── ✏️ main.py                    _context_aware / _selected_model_config；run --thread；context 子命令
 tests/context/
 ├── ⏩ test_ch02_03_continuation.py    原阶段 12 项
-├── ⏩ test_ch02_03_turn_boundaries.py    轮次回归 4 项
+├── ⏩ test_ch02_03_turn_boundaries.py    轮次回归 5 项
 └── ⏩ test_ch02_03_stream_context.py     适配器流式回归 4 项
 ```
 
@@ -84,7 +84,7 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 3 | `ContextAwareModel` | 旧轮被摘要、摘要进当轮输入 | 同上 |
 | 4 | `graph.py` 加 `checkpointer`、`run_once(history=)` | 第二轮 state 有四条 | `agents/thread_state.py:77` |
 | 5 | CLI：`run --thread`、`context` | 两次 `run-t` 后 `history` 有 4 条 | `app/gateway/routers/chat.py` |
-| 6 | 12 个原用例 + 回归 | 98 passed | — |
+| 6 | 12 个原用例 + 回归 | 99 passed | — |
 
 ### 2.2 文件页
 
@@ -122,13 +122,13 @@ graph model 节点 → ContextAwareModel.invoke(messages)
 | 11 | `test_make_summarizer_calls_model_and_returns_text` | 摘要器没调模型 |
 | 12 | `test_cli_run_with_thread_persists_both_turns` | CLI 会话没落库 |
 
-**原门槛 66 + 12 = 78；含 20 项回归，累计 98 passed**（02.1–02.3 原阶段共 30 项）。
+**原门槛 66 + 12 = 78；含 21 项回归，累计 99 passed**（02.1–02.3 原阶段共 30 项）。
 
 ## 4. 验收
 
 ```bash
 cd AgentFlowBot/backend
-make test      # 98 passed（原门槛 78 + 同步 2 + 流式 10 + 轮次 4 + 上下文流式 4）
+make test      # 99 passed（原门槛 78 + 同步 2 + 流式 10 + 轮次 5 + 上下文流式 4）
 make lint
 
 export AGENTFLOWBOT_DB_PATH="$(mktemp -d)/demo.sqlite"

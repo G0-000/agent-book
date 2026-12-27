@@ -20,6 +20,7 @@
 │   │   └── harness/
 │   │       └── myagentflow/
 │   │           └── memory/
+│   │               ├── store.py ← 追加同库事务入口
 │   │               ├── queue.py ← 本章新建/修改
 │   │               ├── updater.py ← 本章新建/修改
 │   │               └── worker.py ← 本章新建/修改
@@ -33,13 +34,13 @@
 └── config.yaml ← 前文已建/本章复用
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+> **复现状态**：从 03 篇基线累计到本章。§3 的重启测试会启动独立 Python 进程并在写入中途退出。
 
 ## 1. 功能与知识点
 
 ### 功能
 
-记忆不该在回答链路上同步抽取，否则首字延迟翻倍；队列做三件事：
+记忆不该在回答链路上同步抽取，否则首字延迟翻倍；队列和 worker 配合完成以下步骤：
 
 1. **防抖合并**：同 `namespace + thread` 的多次入队合成一条，`due_at` 顺延（默认 3 秒）。
 2. **到期出队**：`due(now)` 只取到期项，**不出队**；`ack()` 才删，失败还能重试。
@@ -76,32 +77,29 @@ flowchart TD
     I -- 是 --> J[fail + retry_later]
     I -- 否 --> K[从未写入的第一条继续 apply_atoms]
     K -- 写入失败 --> J
-    K --> L[ack]
+    K --> L[atom 和游标一起提交]
+    L --> M[ack 删除已完成批次]
 ```
 
 ### 2.1 防抖合并
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 ```python
-# 同键的队尾尚在防抖窗口时追加文本；已经被 worker 认领过的批次封存。
-batches = self._items.setdefault((ns, thread_id), [])
-if not batches or batches[-1].sealed:
-    item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
-    batches.append(item)
-else:
-    item = batches[-1]
-    item.text += f"\n{body}"
-    item.rounds += 1
-item.due_at = now + self.debounce_seconds
+# 在 enqueue 的写事务中查找尚可合并的批次。认领时 sealed 变为 1，
+# 后续轮次会新建一行，让旧 worker 继续处理已封存的原文。
+row = conn.execute(
+    "SELECT id FROM memory_update_batches WHERE namespace=? AND thread_id=? AND sealed=0",
+    (ns, thread_id),
+).fetchone()
 ```
 
-参考上游 `agents/memory/queue.py::_process_queue` 在锁内划出当前批次的做法。练习的 `claim_due` 封存队首，新到消息进入同键下一批；其他 thread 可独立处理。
+参考上游 `agents/memory/queue.py::_process_queue` 在线程锁内划出当前批次的做法。练习的 `claim_due` 封存队首，新到消息进入同键下一批；其他 thread 可独立处理。
 
 尚未认领时，每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
 
 ### 2.2 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py` 创建或修改 `tick`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，确认单次 tick 处理 1 项、写入 1 项，待处理数归零。
+按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py` 观察 `tick` 如何调用抽取器。此处是局部导读，完整文件在 §2.7。完成 §2.8 后，从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q`，确认单次 tick 处理 1 项、写入 1 项，待处理数归零。
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
 
@@ -109,7 +107,7 @@ my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py
     def tick(self, now: float | None = None) -> dict[str, Any]:
         """跑一次到期批次；模型建不起来时保留队列，等下一轮。"""
         try:
-        # 模型建不起来（缺 key、网络断）不是致命错误：队列留着，下一轮 tick 再试
+            # 模型创建失败时保留队列，下一轮 tick 再试
             model = self._model_factory()
         except Exception:
             logger.exception("memory worker: model unavailable")
@@ -138,9 +136,9 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 ### 2.4 失败点
 
-- 抽取成功后保留结果与下一条待写位置。本进程内写库重试会跳过已经提交的 atom；模型失败则重新抽取。
+- 抽取成功后保留结果与下一条待写位置。应用队列把 atom 和游标放进同一 SQLite 事务，恢复时从最近一次提交的位置继续。抽取结果尚未落库时会重新调用模型。
 - `stop(timeout)` 超时会抛出 `TimeoutError` 并保留活线程引用。待模型调用返回后可再次 stop，再启动新的 worker。
-- 队列在进程内：重启丢未处理项；要做持久化得落表。
+- 认领令牌的租期为 60 秒。worker 中途退出后，下次到期轮询可接手；迟到的旧令牌不能写回或删除新持有者的批次。
 - `debounce_seconds=0`：每次入队立即可取，测试方便，线上会造成每轮一次抽取。
 - 抽取模型和主模型共用：主模型限流时抽取也失败，任务会一直退避。
 
@@ -149,7 +147,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 | 1 | `memory/queue.py` | 防抖队列 | `PendingUpdate`、`MemoryUpdateQueue` |
 | 2 | `memory/updater.py` | 抽取、校验、写回 | `extract_atoms`、`validate_atom`、`flush_queue` |
 | 3 | `memory/facade.py` | 落库与噪声过滤 | `remember` |
-| 4 | `tests/chapters/test_ch05_04_updater.py` | 队列与抽取 | 7 个用例 |
+| 4 | `tests/chapters/test_ch05_04_updater.py` | 队列与抽取 | 9 个用例 |
 
 ### 2.5 为什么队列不直接写库
 
@@ -157,10 +155,60 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 ### 2.6 取舍：内存队列 vs 持久化队列
 
-内存队列零依赖、延迟低；重启丢任务，也无法多 worker 消费。当前选内存，持久化列进完整化。
+直接构造 `MemoryUpdateQueue()` 会建立独立内存队列，适合用显式时间测试防抖。应用入口 `worker.get_queue()` 开启持久化，在与 atom 相同的记忆库中保存原文、抽取结果和游标。新 worker 会再次读取未确认批次。上游的防抖队列使用进程内列表；这里的落表与租约是仿写扩展。[EvoFlow 队列](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/memory/queue.py#L115) · [SQLite 事务说明](https://www.sqlite.org/lang_transaction.html)
 
 
 ### 2.7 可直接保存的完整异步模块
+
+先修改 05.1 已建的记忆仓储。下面的差异让队列写游标和门面写 atom 复用同一条连接；异常退出会把两项一起回滚。
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
+
+```diff
+--- a/packages/harness/myagentflow/memory/store.py
++++ b/packages/harness/myagentflow/memory/store.py
+@@ -33,6 +33,7 @@
+ import os
+ import re
+ import sqlite3
++import threading
+ import uuid
+ from collections.abc import Iterator
+ from contextlib import contextmanager
+@@ -101,9 +102,31 @@
+     return p
+
+
++_transaction_state = threading.local()
++
++
++@contextmanager
++def memory_transaction() -> Iterator[sqlite3.Connection]:
++    """让当前线程的记忆操作共用写事务，便于将 atom 与抽取游标一并提交。"""
++    with _db() as conn:
++        if getattr(_transaction_state, "conn", None) is conn:
++            yield conn
++            return
++        conn.execute("BEGIN IMMEDIATE")
++        _transaction_state.conn = conn
++        try:
++            yield conn
++        finally:
++            del _transaction_state.conn
++
++
+ @contextmanager
+ def _db() -> Iterator[sqlite3.Connection]:
+     """每次操作开一条连接；短事务，避免长连接在测试/多线程里串状态。"""
++    active = getattr(_transaction_state, "conn", None)
++    if active is not None:
++        yield active
++        return
+     conn = sqlite3.connect(str(_db_path()), check_same_thread=False)
+     conn.row_factory = sqlite3.Row
+     try:
+```
+
 
 以下按顺序保存为完整文件；前文片段用于解释局部逻辑，复现时以这里的整文件为准。
 
@@ -188,14 +236,22 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 """
 from __future__ import annotations
 
+import json
+import sqlite3
 import threading
 import time
+import uuid
+import weakref
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+
+from myagentflow.memory import store
 
 
 @dataclass
 class PendingUpdate:
-    """一段待抽取的文本；同 namespace + thread 合并成一条。"""
+    """读取时的快照。批次 ID 和认领令牌共同标识一次有效处理。"""
 
     key: str
     namespace: str
@@ -209,96 +265,158 @@ class PendingUpdate:
     claimed: bool = False
     atoms: list[dict] | None = None
     next_atom: int = 0
+    batch_id: int = 0
+    token: str = ""
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS memory_update_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    namespace TEXT NOT NULL, thread_id TEXT NOT NULL, text TEXT NOT NULL,
+    due_at REAL NOT NULL, rounds INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0,
+    token TEXT NOT NULL DEFAULT '', lease_until REAL NOT NULL DEFAULT 0,
+    atoms TEXT, next_atom INTEGER NOT NULL DEFAULT 0
+)
+"""
 
 
 class MemoryUpdateQueue:
-    """进程内防抖队列；跨进程需要换持久化实现。"""
+    """独立练习队列默认驻内存；聊天与 worker 的共享队列使用同一个记忆库。"""
 
-    def __init__(self, *, debounce_seconds: float = 3.0, max_batch: int = 20) -> None:
+    def __init__(self, *, debounce_seconds: float = 3.0, max_batch: int = 20,
+                 persistent: bool = False) -> None:
         self.debounce_seconds = max(0.0, float(debounce_seconds))
         self.max_batch = max(1, int(max_batch))
-        self._items: dict[tuple[str, str], list[PendingUpdate]] = {}
         self._lock = threading.Lock()
+        self._local = None
+        if not persistent:
+            self._local = sqlite3.connect(":memory:", check_same_thread=False)
+            self._local.row_factory = sqlite3.Row
+            weakref.finalize(self, self._local.close)
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        # 持久队列复用 atom 仓储事务；模型调用在事务之外。
+        if self._local is None:
+            with store.memory_transaction() as conn:
+                conn.execute(_SCHEMA)
+                yield conn
+        else:
+            with self._lock, self._local as conn:
+                conn.execute(_SCHEMA)
+                yield conn
 
     @staticmethod
     def make_key(namespace: str, thread_id: str) -> str:
-        # 同一线程在不同命名空间里可以分别更新记忆，合并待处理文本时两个维度都要匹配。
         return f"{namespace}|{thread_id}"
 
-    def enqueue(
-        self,
-        namespace: str,
-        text: str,
-        *,
-        thread_id: str = "",
-        now: float | None = None,
-    ) -> PendingUpdate:
-        """登记文本；同键再入队只追加内容并顺延到期时间。"""
-        ns = (namespace or "").strip()
-        if not ns:
-            raise ValueError("namespace required")
-        body = (text or "").strip()
-        if not body:
-            raise ValueError("text required")
-        now = time.time() if now is None else float(now)
-        key = self.make_key(ns, thread_id)
-        with self._lock:
-            batches = self._items.setdefault((ns, thread_id), [])
-            if not batches or batches[-1].sealed:
-                item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
-                batches.append(item)
-            else:
-                item = batches[-1]
-                item.text += f"\n{body}"
-                item.rounds += 1
-            item.due_at = now + self.debounce_seconds
-            return item
+    def _item(self, row: sqlite3.Row) -> PendingUpdate:
+        return PendingUpdate(
+            key=self.make_key(row["namespace"], row["thread_id"]),
+            namespace=row["namespace"], thread_id=row["thread_id"], text=row["text"],
+            rounds=row["rounds"], attempts=row["attempts"], due_at=row["due_at"],
+            sealed=bool(row["sealed"]), claimed=bool(row["token"]),
+            atoms=json.loads(row["atoms"]) if row["atoms"] is not None else None,
+            next_atom=row["next_atom"], batch_id=row["id"], token=row["token"],
+        )
 
-    def _ready(self, now: float) -> list[PendingUpdate]:
-        # 只取每个键的队首。一个失败批次退避期间，同键较新的交换不会抢先覆盖偏好。
-        heads = (batches[0] for batches in self._items.values())
-        ready = (item for item in heads if not item.claimed and item.due_at <= now)
-        return sorted(ready, key=lambda item: item.due_at)[:self.max_batch]
+    def enqueue(self, namespace: str, text: str, *, thread_id: str = "",
+                now: float | None = None) -> PendingUpdate:
+        ns, body = (namespace or "").strip(), (text or "").strip()
+        if not ns or not body:
+            raise ValueError("namespace and text required")
+        due = (time.time() if now is None else now) + self.debounce_seconds
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT id FROM memory_update_batches WHERE namespace=? AND thread_id=? AND sealed=0",
+                (ns, thread_id),
+            ).fetchone()
+            if row:
+                batch_id = row["id"]
+                conn.execute("UPDATE memory_update_batches SET text=text || char(10) || ?, "
+                             "rounds=rounds+1, due_at=? WHERE id=?", (body, due, batch_id))
+            else:
+                batch_id = conn.execute(
+                    "INSERT INTO memory_update_batches(namespace,thread_id,text,due_at) VALUES(?,?,?,?)",
+                    (ns, thread_id, body, due),
+                ).lastrowid
+            return self._item(conn.execute("SELECT * FROM memory_update_batches WHERE id=?",
+                                           (batch_id,)).fetchone())
+
+    def _ready(self, conn: sqlite3.Connection, now: float) -> list[PendingUpdate]:
+        # 每个线程只取最早批次，即使新批次先到期也不能越过正在退避的队首。
+        rows = conn.execute("""
+            SELECT * FROM memory_update_batches
+            WHERE id IN (SELECT min(id) FROM memory_update_batches GROUP BY namespace, thread_id)
+              AND due_at<=? AND (token='' OR lease_until<=?)
+            ORDER BY due_at, id LIMIT ?
+        """, (now, now, self.max_batch))
+        return [self._item(row) for row in rows]
 
     def due(self, now: float | None = None) -> list[PendingUpdate]:
-        """查看可处理队首，既不删除也不认领。"""
-        with self._lock:
-            return self._ready(time.time() if now is None else now)
+        with self._transaction() as conn:
+            return self._ready(conn, time.time() if now is None else now)
 
     def claim_due(self, now: float | None = None) -> list[PendingUpdate]:
-        """锁内认领并封存原文；抽取过程中到达的消息进入同键的新批次。"""
-        with self._lock:
-            ready = self._ready(time.time() if now is None else now)
-            for item in ready:
-                item.sealed = item.claimed = True
-            return ready
+        now = time.time() if now is None else now
+        with self._transaction() as conn:
+            items = self._ready(conn, now)
+            for item in items:
+                item.token = uuid.uuid4().hex
+                item.claimed = item.sealed = True
+                conn.execute("UPDATE memory_update_batches SET sealed=1, token=?, lease_until=? "
+                             "WHERE id=?", (item.token, now + 60, item.batch_id))
+            return items
+
+    def save_atoms(self, item: PendingUpdate, atoms: list[dict]) -> None:
+        """先保存抽取结果；重启后的 worker 取相同的列表和顺序。"""
+        with self._transaction() as conn:
+            changed = conn.execute("UPDATE memory_update_batches SET atoms=? WHERE id=? AND token=?",
+                                   (json.dumps(atoms), item.batch_id, item.token))
+            if changed.rowcount != 1:
+                raise RuntimeError("抽取批次已交给其他 worker")
+        item.atoms = atoms
+
+    def apply_next(self, item: PendingUpdate, write: Callable) -> list[str]:
+        """持久队列在同一事务中写一条 atom 并移动游标；任一步失败都会回滚。"""
+        with self._transaction() as conn:
+            changed = conn.execute(
+                "UPDATE memory_update_batches SET next_atom=next_atom+1 "
+                "WHERE id=? AND token=? AND next_atom=?", (item.batch_id, item.token, item.next_atom),
+            )
+            if changed.rowcount != 1:
+                raise RuntimeError("抽取批次或游标已改变")
+            written = write(item.namespace, [item.atoms[item.next_atom]])
+        item.next_atom += 1
+        return written
 
     def ack(self, item: PendingUpdate) -> None:
-        with self._lock:
-            key = (item.namespace, item.thread_id)
-            batches = self._items.get(key)
-            if batches and batches[0] is item:
-                batches.pop(0)
-                if not batches:
-                    del self._items[key]
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM memory_update_batches WHERE id=? AND token=?",
+                         (item.batch_id, item.token))
 
     def fail(self, item: PendingUpdate) -> None:
-        with self._lock:
-            item.attempts += 1
+        with self._transaction() as conn:
+            result = conn.execute("UPDATE memory_update_batches SET attempts=attempts+1 "
+                                  "WHERE id=? AND token=?", (item.batch_id, item.token))
+            item.attempts += result.rowcount
 
     def retry_later(self, item: PendingUpdate, *, delay: float = 5.0, now: float | None = None) -> None:
-        now = time.time() if now is None else now
-        with self._lock:
-            item.due_at = now + max(0.0, float(delay))
-            item.claimed = False
+        due = (time.time() if now is None else now) + max(0.0, delay)
+        with self._transaction() as conn:
+            changed = conn.execute("UPDATE memory_update_batches SET due_at=?, lease_until=0, token='' "
+                                   "WHERE id=? AND token=?", (due, item.batch_id, item.token))
+        if changed.rowcount:
+            item.due_at, item.claimed, item.token = due, False, ""
 
     def pending_count(self) -> int:
-        with self._lock:
-            return sum(len(batches) for batches in self._items.values())
+        with self._transaction() as conn:
+            return conn.execute("SELECT count(*) FROM memory_update_batches").fetchone()[0]
 
     def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM memory_update_batches")
 ```
 
 `my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py`
@@ -444,14 +562,11 @@ def flush_queue(
         stats["processed"] += 1
         try:
             if item.atoms is None:
-                item.atoms = extract_atoms(model, item.text)
+                queue.save_atoms(item, extract_atoms(model, item.text))
             if not item.atoms:
                 stats["skipped"] += 1
             while item.next_atom < len(item.atoms):
-                atom = item.atoms[item.next_atom]
-                written = apply_atoms(item.namespace, [atom])
-                item.next_atom += 1
-                stats["written"] += len(written)
+                stats["written"] += len(queue.apply_next(item, apply_atoms))
         except Exception:
             queue.fail(item)
             queue.retry_later(item, delay=retry_delay, now=now)
@@ -505,12 +620,12 @@ def get_queue() -> MemoryUpdateQueue:
     global _queue
     with _queue_lock:
         if _queue is None:
-            _queue = MemoryUpdateQueue()
+            _queue = MemoryUpdateQueue(persistent=True)
         return _queue
 
 
 def reset_queue() -> None:
-    """测试用：丢掉当前队列，避免用例之间串批次。"""
+    """丢掉单例引用；下次从同一个 SQLite 文件继续。"""
     global _queue
     with _queue_lock:
         _queue = None
@@ -531,7 +646,7 @@ def enqueue_exchange(
 
 
 class MemoryWorker:
-    """进程内 daemon 线程；跨进程需要换持久化队列与租约。"""
+    """进程内后台线程；重启后按 SQLite 租约继续处理未确认的批次。"""
 
     def __init__(
         self,
@@ -761,7 +876,7 @@ def create_app() -> FastAPI:
 app = create_app()
 ```
 
-worker 与聊天共用同一进程队列；入队失败只记日志，不改变成功回答。
+worker 与聊天共用同一个记忆库；入队失败只记日志，不改变成功回答。
 ## 3. 内嵌测试
 
 ### 3.1 覆盖矩阵
@@ -773,7 +888,7 @@ worker 与聊天共用同一进程队列；入队失败只记日志，不改变�
 | 端到端 | `test_flush_writes_atoms_and_recallable` | 抽取 2 条、写 1 条、可召回 |
 | 容错 | `test_extract_empty_and_bad_json` | `[]` 与非 JSON 都返回空 |
 | 失败 | `test_flush_failure_keeps_item` | 模型抛错时任务保留并计数 |
-| 并发与恢复 | 本章末尾三个新增用例 | 认领中到达新交换、部分写入后重试、停止超时与再次启动 |
+| 并发与恢复 | 认领、部分提交和 worker 停止用例 | 认领中到达新交换、部分写入后重试、停止超时与再次启动 |
 
 ### 3.2 运行
 
@@ -784,7 +899,7 @@ worker 与聊天共用同一进程队列；入队失败只记日志，不改变�
 uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
-抽取与更新 7 项、worker 6 项，共 13 项。写入故障回归让临时 SQLite 拒绝第二条记录，恢复后核对每条记忆只写一次。
+抽取与更新 9 项、worker 6 项，共 15 项。写入故障回归让临时 SQLite 拒绝第二条记录，恢复后核对每条记忆只写一次。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -975,6 +1090,78 @@ def test_partial_sqlite_failure_retries_only_unwritten_atoms(monkeypatch, tmp_pa
     assert w.tick(now=5)["written"] == 1
     assert q.pending_count() == 0 and len(calls) == 2
     assert sorted(a["content"] for a in store.list_namespace_atoms("user:a")) == ["乙", "暂缓", "甲"]
+
+
+def test_restart_rolls_back_atom_and_resumes_saved_cursor(tmp_path, monkeypatch):
+    """子进程写第二条时退出；新 worker 读取已提交的游标，继续同一份抽取结果。"""
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    from myagentflow.memory import store, updater, worker
+
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "restart.sqlite"))
+    script = textwrap.dedent("""
+        import os
+        from langchain_core.messages import AIMessage
+        from myagentflow.memory import updater, worker
+
+        class Model:
+            def invoke(self, messages):
+                return AIMessage(content='[{"content":"甲"},{"content":"乙"}]')
+
+        original = updater.apply_atoms
+        def interrupt_after_write(namespace, atoms):
+            result = original(namespace, atoms)
+            if any(atom["content"] == "乙" for atom in atoms):
+                os._exit(73)
+            return result
+
+        updater.apply_atoms = interrupt_after_write
+        queue = worker.get_queue()
+        queue.enqueue("user:restart", "偏好", thread_id="t", now=0)
+        updater.flush_queue(queue, Model(), now=10)
+    """)
+    child = subprocess.run([sys.executable, "-c", script], check=False, env=os.environ.copy(), timeout=20)
+    assert child.returncode == 73
+    worker.reset_queue()
+    try:
+        queue = worker.get_queue()
+        assert queue.pending_count() == 1
+        assert [r["content"] for r in store.list_namespace_atoms("user:restart")] == ["甲"]
+
+        class NoSecondExtraction:
+            def invoke(self, *_args):
+                raise AssertionError("恢复时应使用已持久化的抽取结果")
+
+        assert updater.flush_queue(queue, NoSecondExtraction(), now=1000)["written"] == 1
+        assert sorted(r["content"] for r in store.list_namespace_atoms("user:restart")) == ["乙", "甲"]
+        assert queue.pending_count() == 0
+    finally:
+        worker.reset_queue()
+
+
+def test_expired_worker_cannot_commit_over_new_owner(tmp_path, monkeypatch):
+    """旧 worker 较迟返回时，令牌阻止它覆盖接手者的结果或删除其批次。"""
+    from myagentflow.memory.queue import MemoryUpdateQueue
+
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "lease.sqlite"))
+    first = MemoryUpdateQueue(persistent=True, debounce_seconds=0)
+    second = MemoryUpdateQueue(persistent=True, debounce_seconds=0)
+    first.enqueue("user:a", "第一轮", thread_id="same", now=0)
+    old, = first.claim_due(now=0)
+    second.enqueue("user:a", "第二轮", thread_id="same", now=1)
+    assert second.claim_due(now=59) == []
+    current, = second.claim_due(now=60)
+    with pytest.raises(RuntimeError):
+        first.save_atoms(old, [{"content": "迟到"}])
+    first.retry_later(old, delay=1000, now=60)
+    first.ack(old)
+    assert second.pending_count() == 2
+    second.ack(current)
+    following, = second.claim_due(now=61)
+    assert following.text == "第二轮"
 ```
 
 `my-agent-flow/backend/tests/chapters/test_ch05_04_worker.py`
@@ -1039,11 +1226,11 @@ def _reset_worker(monkeypatch, tmp_path):
     worker.stop_worker()
     worker.reset_queue()
 
-def test_enqueue_exchange_skips_empty_and_merges():
+def test_enqueue_exchange_skips_empty_and_merges(monkeypatch, tmp_path):
     """空回答不入队；同一会话连续两轮问答只占一条队列项。"""
     from myagentflow.memory import worker
 
-    worker.reset_queue()
+    _reset_worker(monkeypatch, tmp_path)
     assert worker.enqueue_exchange("user:u1", "t1", "问题", "   ") is None
     assert worker.get_queue().pending_count() == 0
 
@@ -1061,7 +1248,7 @@ def test_worker_tick_writes_atoms_and_acks(monkeypatch, tmp_path):
     ns = user_ns("u1")
     item = worker.enqueue_exchange(ns, "t1", "我在写 my-agent-flow", "收到，记下了")
     assert item is not None
-    item.due_at = 0  # 跳过防抖，模拟到期
+    # 用已登记的截止时刻驱动 tick，免等待且保留真实的 SQLite 状态。
 
     model = ExtractModel([
         {
@@ -1073,7 +1260,7 @@ def test_worker_tick_writes_atoms_and_acks(monkeypatch, tmp_path):
         }
     ])
     w = worker.MemoryWorker(lambda: model, interval=60, queue=worker.get_queue())
-    stats = w.tick(now=10)
+    stats = w.tick(now=item.due_at)
 
     assert stats["processed"] == 1
     assert stats["written"] == 1
@@ -1189,19 +1376,18 @@ def test_worker_shutdown_does_not_lose_live_thread():
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch05_04_updater.py backend/tests/chapters/test_ch05_04_worker.py -q
+uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
 ## 5. 完整化与边界
 
-`/api/chat` 成功收尾时将用户消息和回答交给 `enqueue_exchange`。应用 lifespan 启停 `MemoryWorker`，按配置 `memory.worker_interval` 轮询，默认 5 秒。队列在进程内合并同一 subject 的上下文，worker 提取到期项、写入 atom 并确认处理。
+`/api/chat` 成功收尾时将用户消息和回答交给 `enqueue_exchange`。应用 lifespan 启停 `MemoryWorker`，按配置 `memory.worker_interval` 轮询，默认 5 秒。队列在记忆库内合并同一 namespace 与 thread 的未封存轮次，worker 提取到期项、写入 atom 并确认处理。
 
-持久化与跨进程认领、模型额度隔离和队列指标可以沿相同链路扩展。当前跨轮偏好的课堂用例使用替身和临时目录。
+先观察每个键的队首，再量测模型耗时和退避次数。长时间超过租期可能重复调用模型；令牌和游标控制哪次结果能提交。当前跨轮偏好的课堂用例使用替身和临时目录。
 
-运行 §3 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。进程重启后仍保留未处理队列的能力需要额外的持久化方案和测试。
+运行 §3 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。最后运行写入中途退出和租约交接用例，检查新进程只续写余下的 atom，旧令牌写回被拒绝。回答归档与请求结束后的入队仍是两个提交，进程在其间退出可能漏掉一次抽取。
 
 ### 5.1 下一章依赖
 

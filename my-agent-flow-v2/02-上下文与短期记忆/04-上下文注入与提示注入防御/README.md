@@ -4,7 +4,7 @@
 
 **一句话**：记忆、摘要、工具结果都是「数据」不是「指令」——给它们加边界标签、写明来源、在 system 里声明层级；本章只做边界与声明，不做扫描过滤，也不宣称「已防御提示注入」。
 
-本章**新建 1 个包（`memory/`）+ 1 个测试文件**，不改旧文件，原门槛为 78 → 81；含前篇 12 项、02.3 的 8 项回归，累计 101 项。
+本章**新建 1 个包（`memory/`）+ 1 个测试文件**，不改旧文件，原门槛为 78 → 81；含前篇 12 项、02.3 的 9 项回归，累计 102 项。
 
 ## 0. 前置与目录结构
 
@@ -103,13 +103,13 @@ MEMORY_PREFIX + <memory>…</memory>  → Fragment(priority=50) → compose() �
 | 2 | `test_empty_memory_creates_no_fragment` | 空记忆生成空 `<memory></memory>` |
 | 3 | `test_atoms_block_format` | 标签、置顶、`layer:kind` 前缀格式错 |
 
-**原门槛 78 + 3 = 81；含回归 101 passed**。
+**原门槛 78 + 3 = 81；含回归 102 passed**。
 
 ## 4. 验收
 
 ```bash
 cd AgentFlowBot/backend
-make test      # 101 passed（原门槛 81 + 回归 20）
+make test      # 102 passed（原门槛 81 + 回归 21）
 make lint
 ```
 
