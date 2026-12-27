@@ -2,7 +2,7 @@
 
 [上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
 
-学习阶段为「多功能协作」。先把任务拆成有依赖的节点，校验后串行执行；动作默认按零参数调用；在 input_steps 中标记的节点接收按直接前置 ID 分组的产物副本，局部恢复复用本轮成功值。
+学习阶段为「多功能协作」。先把任务拆成有依赖的节点，校验后串行执行；动作默认按零参数调用；在 input_steps 中标记的节点接收按直接前置 ID 分组的产物副本，07.3 的局部恢复复用对象内成功值。07.7 给运行分配稳定 ID，跨进程读取已提交产物，遇到结果未知的外部动作先对账。
 
 **本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
@@ -20,7 +20,13 @@
 uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
-本篇练习验证本地节点的次序、失败续跑和非法图处理；自动依赖数据注入尚未实现。子代理隔离、跨服务 A2A、失败补偿需要各自的入口证据。
+07.3 通过 `input_steps` 显式选择接收直接依赖产物的节点；未选中的动作按零参数调用。自动推断哪些函数应接收哪些产物仍属扩展。
+
+2. 在 `my-agent-flow/backend` 验证持久路线。观察终态重复、参数冲突和未确认写入后的处理。
+
+```bash
+uv run pytest tests/chapters/test_ch07_07_durable.py -q
+```
 
 ## 章节
 
@@ -32,6 +38,7 @@ uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_le
 | [07.4 子代理、隔离与结果汇总](./04-%E5%AD%90%E4%BB%A3%E7%90%86%E3%80%81%E9%9A%94%E7%A6%BB%E4%B8%8E%E7%BB%93%E6%9E%9C%E6%B1%87%E6%80%BB/README.md) | [agent_learning · 子代理输入与隔离](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/04_supervisor_vs_decentralized.md) |
 | [07.5 多 Agent 通信与 A2A](./05-%E5%A4%9A%20Agent%20%E9%80%9A%E4%BF%A1%E4%B8%8E%20A2A/README.md) | [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md) |
 | [07.6 失败恢复与幂等](./06-%E5%A4%B1%E8%B4%A5%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B9%82%E7%AD%89/README.md) | [agent_learning · 幂等键与失败恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
+| [07.7 跨进程恢复与副作用对账](./07-跨进程恢复与副作用对账/README.md) | 调用意图、产物提交、稳定业务键与接收方对账 |
 
 ## v1 参考
 
