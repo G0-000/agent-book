@@ -61,7 +61,8 @@ def verify(token: str, secret: str, audience: str, issuer: str,
         raise ValueError("token 结构不合法") from exc
 
     expected = hmac.new(secret.encode(), f"{head_b64}.{body_b64}".encode(), hashlib.sha256).digest()
-    if not hmac.compare_digest(_b64d(sig_b64), expected):
+    expected_segment = base64.urlsafe_b64encode(expected).rstrip(b"=")
+    if not hmac.compare_digest(sig_b64.encode("utf-8"), expected_segment):
         raise ValueError("签名不匹配")
 
     claims = json.loads(_b64d(body_b64))
@@ -74,6 +75,8 @@ def verify(token: str, secret: str, audience: str, issuer: str,
         raise ValueError("issuer 不匹配")
     return claims
 ```
+
+签发夹具输出无填充的 Base64URL；验签时也把期望签名编码成相同格式，再用标准库做常量时间比较。
 
 复跑仿写 verify 的篡改用例，再用本地签发的固定时间样本设定过期与受众不符的期望。用普通合成输入检查护栏返回与审计日志。
 

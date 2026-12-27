@@ -119,9 +119,10 @@ class RunRegistry:
             rec = self._runs.get(run_id)
             if rec is None or rec.status != "running":
                 return False
+            if rec.cancelled.is_set():
+                return False
+            # 停止请求先占住本 thread。流结束后 finish 才允许下一轮进入。
             rec.cancelled.set()
-            rec.status = "cancelled"
-            rec.ended_at = time.time()
             return True
 
     def finish(self, run_id: str, status: str = "finished") -> None:
@@ -132,15 +133,17 @@ class RunRegistry:
             rec = self._runs.get(run_id)
             if rec is None or rec.status != "running":
                 return
-            if rec.cancelled.is_set() and status == "finished":
+            if rec.cancelled.is_set():
                 status = "cancelled"
             rec.status = status
             rec.ended_at = time.time()
 ```
 
-单活由 `start()` 在锁内检查并登记；取消只处理仍在运行的记录，终态不会被第二次写入。`is_cancelled()` 可直接交给03篇阶段基线 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
+单活由 `start()` 在锁内检查并登记；取消先设置停止标志，收尾前同一 thread 的 POST 仍返回 409，其他 thread 可继续；终态只写一次。`is_cancelled()` 可直接交给03篇阶段基线 `stream_graph(should_cancel=...)`，`cancel()` 则作为 `/api/chat/cancel` 的最小状态接点。
 
-取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 `cancelled`。本节注册表提供的是进程内状态；HTTP 路由与数据库持久化还需在聊天 Gateway 中接入，本页测试只验证生命周期模块本身。
+上游 `app/gateway/routers/chat_sessions.py::stop_session_execution_route` 把停止交给运行层。练习在 SSE 收尾时释放 thread，已登记的后台任务在取消和错误两条路径都会停止。
+
+取消标记一旦置上就不可逆；即使模型正常答完，也只能记为 `cancelled`。本节注册表提供的是进程内状态；HTTP 路由接线如下，run 状态保留至本进程结束。本页测试同时走注册表和 HTTP 网关。真实图使用离线模型，异常回归会启动并回收一个本机短时等待进程。预算耗尽和工具参数损坏两组回归都会关闭并重开 SQLite 检查点，用逐个核对调用 ID 的离线模型确认下一轮可以继续。
 
 ### 2.4 失败点
 
@@ -154,7 +157,7 @@ class RunRegistry:
 | 2 | `runtime/events.py` | 事件与 SSE | `StreamEvent`、`EventStream` |
 | 3 | `runtime/streaming.py` | 取消检查与收尾 | `stream_graph` |
 | 4 | `app/gateway/routers/chat.py` | start/cancel/finish 接线 | `_RUNS`、`/chat/cancel` |
-| 5 | `backend/tests/chapters/test_ch02_02_lifecycle.py` | 四种状态行为 | 4 个用例 |
+| 5 | `backend/tests/chapters/test_ch02_02_lifecycle.py` | 注册表和 HTTP 边界 | 10 个用例 |
 
 ### 2.5 为什么不用「一个全局 run 状态机」
 
@@ -201,7 +204,7 @@ class RunRegistry:
 
 
  @router.post("/chat")
-@@ -141,12 +146,44 @@
+@@ -141,12 +146,49 @@
      config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
      history = _history_from_table(body.thread_id)
      state = _initial_state(graph, config, body.thread_id, body.text, history)
@@ -220,15 +223,20 @@ class RunRegistry:
 -        stream_graph(graph, state, config, on_final=on_final),
 -        media_type="text/event-stream",
 -    )
++    def abort_run(status: str) -> None:
++        try:
++            _LINKS.cancel_run(run.run_id, stop_background_command)
++        finally:
++            _RUNS.finish(run.run_id, status)
++
 +    def on_cancel() -> None:
-+        _LINKS.cancel_run(run.run_id, stop_background_command)
-+        _RUNS.finish(run.run_id, "cancelled")
++        abort_run("cancelled")
 +
 +    async def generate():
 +        try:
 +            async for part in stream_graph(
 +                graph, state, config, on_final=on_final,
-+                on_error=lambda _: _RUNS.finish(run.run_id, "error"),
++                on_error=lambda _: abort_run("error"),
 +                should_cancel=lambda: _RUNS.is_cancelled(run.run_id), on_cancel=on_cancel,
 +            ):
 +                yield part
@@ -244,7 +252,7 @@ class RunRegistry:
 +
 +
 +@router.post("/chat/cancel")
-+def cancel_chat(body: CancelIn):
++async def cancel_chat(body: CancelIn):
 +    run = _RUNS.active_for_thread(body.thread_id)
 +    if run is None or not _RUNS.cancel(run.run_id):
 +        raise HTTPException(status_code=404, detail="没有可取消的运行")
@@ -274,7 +282,7 @@ class RunRegistry:
 uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 ```
 
-历史测试结果（未由本轮复跑）：`4 passed`。
+预期 `10 passed`，涵盖注册表、并发取消、异常回收、损坏的工具调用以及耗尽工具预算后的下一轮。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -341,6 +349,232 @@ def test_cancel_unknown_and_done():
     r = reg.start("t3")
     reg.finish(r.run_id)
     assert reg.cancel(r.run_id) is False
+
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, ToolMessage
+
+
+@pytest.fixture
+def offline_chat(tmp_path, monkeypatch):
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.persistence import db
+
+    for name, path in (("MYAF_DB_PATH", "messages.sqlite"), ("MYAF_WORKSPACE", "workspace"),
+                       ("MYAF_DATA_DIR", "data"), ("MYAF_MEMORY_DB", "memory.sqlite")):
+        monkeypatch.setenv(name, str(tmp_path / path))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    db.reset_db()
+    reset_checkpointer()
+
+    def connect(invoke):
+        class Offline:
+            def bind_tools(self, schemas):
+                return self
+
+            def invoke(self, messages):
+                return invoke(messages)
+
+        monkeypatch.setattr(chat, "create_chat_model", Offline)
+        return TestClient(create_app())
+
+    yield connect
+    reset_checkpointer()
+    db.reset_db()
+
+
+def test_cancel_holds_thread_until_old_stream_exits(offline_chat):
+    entered, release = threading.Event(), threading.Event()
+    seen = []
+
+    def model(messages):
+        text = messages[-1].content
+        seen.append((text, [m.content for m in messages]))
+        if text == "等候":
+            entered.set()
+            assert release.wait(8)
+        return AIMessage(content="回复" + text)
+
+    with offline_chat(model) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        def post(thread_id, text):
+            return client.post("/api/chat", json={"thread_id": thread_id, "text": text})
+
+        pending = pool.submit(post, "busy", "等候")
+        try:
+            assert entered.wait(5)
+            assert client.post("/api/chat/cancel", json={"thread_id": "busy"}).status_code == 200
+            assert post("other", "平行").status_code == 200
+            assert post("busy", "争用").status_code == 409
+        finally:
+            release.set()
+        cancelled = pending.result(timeout=8).text
+        assert "event: cancelled" in cancelled and "event: done" not in cancelled
+        assert "event: done" in post("busy", "恢复").text
+        history = client.get("/api/sessions/busy/messages").json()["messages"]
+    assert [r["content"] for r in history] == ["等候", "恢复", "回复恢复"]
+    assert dict(seen)["平行"] == ["平行"]
+    assert "平行" not in dict(seen)["恢复"]
+
+
+def test_model_error_reaps_its_background_process(offline_chat):
+    from myagentflow.tools.host_direct.background_bash import get_task
+    from myagentflow.tools.builtins.shell import stop_background_command
+
+    started = []
+
+    def model(messages):
+        if isinstance(messages[-1], ToolMessage):
+            task_id = messages[-1].content.splitlines()[0].removeprefix("started: ")
+            started.append(get_task(task_id))
+            raise RuntimeError("模型暂时不可用")
+        return AIMessage(content="", tool_calls=[dict(name="start_background_command",
+                         args={"command": "exec sleep 20"}, id="local-wait")])
+
+    try:
+        with offline_chat(model) as client:
+            reply = client.post("/api/chat", json={"thread_id": "error-job", "text": "后台等待"})
+            assert "event: error" in reply.text and "event: done" not in reply.text
+            assert len(started) == 1 and started[0].status == "cancelled"
+            assert started[0].proc.wait(timeout=2) != 0
+            rows = client.get("/api/sessions/error-job/messages").json()["messages"]
+            assert [row["role"] for row in rows] == ["user"]
+    finally:
+        for task in started:
+            if task is not None and task.proc.poll() is None:
+                stop_background_command(task.task_id)
+                task.proc.wait(timeout=2)
+
+
+def test_malformed_call_with_text_does_not_finish_chat(offline_chat):
+    def model(messages):
+        return AIMessage(content="暂不能交付", invalid_tool_calls=[
+            dict(name="echo", args="{", id="malformed", error="参数不完整")])
+
+    with offline_chat(model) as client:
+        reply = client.post("/api/chat", json={"thread_id": "invalid", "text": "执行"})
+        assert "event: error" in reply.text and "event: done" not in reply.text
+        rows = client.get("/api/sessions/invalid/messages").json()["messages"]
+        assert [r["role"] for r in rows] == ["user"]
+
+
+def test_tool_failure_and_budget_allow_next_turn(offline_chat):
+    attempts = []
+
+    def model(messages):
+        if messages[-1].content == "下一轮":
+            return AIMessage(content="可以继续")
+        if isinstance(messages[-1], ToolMessage):
+            assert messages[-1].content.startswith("ERROR:")
+            attempts.append(messages[-1].tool_call_id)
+        return AIMessage(content="仍需工具", tool_calls=[dict(name="unknown_local_tool",
+                         args={}, id=f"attempt-{len(attempts)}")])
+
+    with offline_chat(model) as client:
+        def post(text):
+            return client.post("/api/chat", json={"thread_id": "tool-budget", "text": text})
+        exhausted = post("重试").text
+        assert "event: error" in exhausted and "event: done" not in exhausted
+        assert len(set(attempts)) == 4
+        assert "event: done" in post("下一轮").text
+        rows = client.get("/api/sessions/tool-budget/messages").json()["messages"]
+        assert [row["content"] for row in rows] == ["重试", "下一轮", "可以继续"]
+
+
+from langchain_core.messages import HumanMessage
+
+
+def test_model_protocol_after_exhausted_budget(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.persistence import db
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        def invoke(self, messages):
+            pending = set()
+            for message in messages:
+                if isinstance(message, ToolMessage):
+                    pending.remove(message.tool_call_id)
+                else:
+                    assert not pending, "上轮缺少工具调用的结果"
+                    if isinstance(message, AIMessage):
+                        pending.update(c["id"] for c in message.tool_calls)
+            if messages[-1].content == "恢复":
+                return AIMessage(content="恢复成功")
+            n = sum(isinstance(m, ToolMessage) for m in messages)
+            return AIMessage(content="", tool_calls=[dict(id=f"c{n}", name="echo", args={"text":"本地"})])
+
+    for key, name in (("MYAF_DB_PATH","chat.db"), ("MYAF_MEMORY_DB","memory.db"),
+                      ("MYAF_CHECKPOINT_SQLITE_PATH","checkpoint.db"), ("MYAF_DATA_DIR","data")):
+        monkeypatch.setenv(key, str(tmp_path/name))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "sqlite")
+    monkeypatch.setattr(chat, "create_chat_model", Model)
+    reset_checkpointer()
+    db.reset_db()
+    try:
+        with TestClient(create_app()) as client:
+            first = client.post("/api/chat", json={"thread_id":"budget-reopen", "text":"用工具"})
+            assert "event: error" in first.text and "event: done" not in first.text
+        reset_checkpointer()
+        with TestClient(create_app()) as client:
+            second = client.post("/api/chat", json={"thread_id":"budget-reopen", "text":"恢复"})
+            assert "event: done" in second.text and "恢复成功" in second.text
+            rows = client.get("/api/sessions/budget-reopen/messages").json()["messages"]
+            assert [r["content"] for r in rows] == ["用工具", "恢复", "恢复成功"]
+    finally:
+        db.reset_db()
+        reset_checkpointer()
+
+
+def test_reopen_after_unparseable_call(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from langchain_core.messages import AIMessage
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.persistence import db
+
+    class Model:
+        def bind_tools(self, schemas):
+            return self
+
+        def invoke(self, messages):
+            assert not any(getattr(m, "invalid_tool_calls", ()) for m in messages), "历史含坏参数"
+            if messages[-1].content == "解析失败":
+                return AIMessage(content="暂存文字", invalid_tool_calls=[
+                    dict(name="echo", args="{", id="bad", error="参数不完整")])
+            return AIMessage(content="重新开始")
+
+    for key, name in (("MYAF_DB_PATH","chat.db"), ("MYAF_MEMORY_DB","memory.db"),
+                      ("MYAF_CHECKPOINT_SQLITE_PATH","checkpoint.db"), ("MYAF_DATA_DIR","data")):
+        monkeypatch.setenv(key,str(tmp_path/name))
+    monkeypatch.setenv("MYAF_CHECKPOINTER","sqlite")
+    monkeypatch.setattr(chat, "create_chat_model", Model)
+    reset_checkpointer()
+    db.reset_db()
+    try:
+        with TestClient(create_app()) as client:
+            first = client.post("/api/chat",json={"thread_id":"bad-history","text":"解析失败"})
+        reset_checkpointer()
+        with TestClient(create_app()) as client:
+            second = client.post("/api/chat",json={"thread_id":"bad-history","text":"重开"})
+            assert "event: done" in second.text and "重新开始" in second.text
+            assert "event: error" in first.text and "event: done" not in first.text
+            rows = client.get("/api/sessions/bad-history/messages").json()["messages"]
+            assert [r["content"] for r in rows] == ["解析失败","重开","重新开始"]
+    finally:
+        db.reset_db()
+        reset_checkpointer()
 ```
 
 ## 4. 验收
@@ -353,7 +587,7 @@ uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 
 ### 4.1 验收
 
-按§3.2命令运行；预期 `4 passed`。失败时检查终态白名单、取消幂等和 thread_id。
+按§3.2命令运行；预期 `10 passed`。失败时检查终态白名单、取消幂等和 thread_id。
 
 ### 4.2 空目录验收命令
 

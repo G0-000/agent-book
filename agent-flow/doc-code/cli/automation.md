@@ -4,13 +4,17 @@
 
 ## 📑 目录
 
-- [② `_handle_automation_command()`](#②-_handle_automation_command)
-- [③ automation 分发入口（main 内）](#③-automation-分发入口main-内)
-- [⚠️ 风险点](#️-风险点)
+- [② `_handle_automation_command()`](#_2-handle-automation-command)
+- [③ automation 分发入口（main 内）](#_3-automation-分发入口-main-内)
+- [⚠️ 风险点](#⚠️-风险点)
 
 ## 🧩 代码解析（成块对照 main.py）
 
-**② automation 子命令族函数 `_handle_automation_command`（main.py:198-252）**：
+<span id="②-_handle_automation_command"></span>
+
+### ② `_handle_automation_command()`
+
+**automation 子命令族函数（main.py:198-252）**：
 
 ```python
 def _handle_automation_command(args: argparse.Namespace) -> None:
@@ -72,7 +76,11 @@ def _handle_automation_command(args: argparse.Namespace) -> None:
 
 
 
-**③ main() 里的 automation 分发 + 定时/长任务装配 + 启动信息 + resume/--goal（main.py:264-267 / 339-347 / 363 / 367-383）**：
+### ③ automation 分发入口（main 内）
+
+main() 先分发 automation 子命令；处理后直接返回，不进入 REPL。相关片段如下：
+
+<span id="③-automation-分发入口main-内"></span>
 
 ```python
     # M5：automation 子命令族——轻量装配（无需模型/API key），执行完直接退出，不进 REPL

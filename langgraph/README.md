@@ -33,11 +33,11 @@ langgraph/
 | 章节                               | 课件                                           | 代码                                     |
 | ---------------------------------- | ---------------------------------------------- | ---------------------------------------- | ----------- |
 | 第 00 章 · 环境配置                | [笔记](./课件/00-环境配置.md)                  |
-| 第 01 章 · LangGraph 基础入门      | [笔记](./课件/01-LangGraph基础入门.md)         | [chapter01](./代码/langgraph/chapter01/) |
-| 第 02 章 · 控制流与节点执行        | [笔记](./课件/02-LangGraph控制流与节点执行.md) | [chapter02](./代码/langgraph/chapter02/) |
-| 第 03 章 · 持久化与记忆管理        | [笔记](./课件/03-LangGraph持久化与记忆管理.md) | [chapter03](./代码/langgraph/chapter03/) |
-| 第 04 章 · 中断与工具与部署        | [笔记](./课件/04-LangGraph中断与工具与部署.md) | [chapter04](./代码/langgraph/chapter04/) |
-| 第 05 章 · 高级特性（流式 / 子图） | [笔记](./课件/05-LangGraph高级特性.md)         | [chapter05](./代码/langgraph/chapter05/) |
+| 第 01 章 · LangGraph 基础入门      | [笔记](./课件/01-LangGraph基础入门.md)         | [chapter01](https://github.com/G0-000/agent-book/tree/main/langgraph/%E4%BB%A3%E7%A0%81/langgraph/chapter01) |
+| 第 02 章 · 控制流与节点执行        | [笔记](./课件/02-LangGraph控制流与节点执行.md) | [chapter02](https://github.com/G0-000/agent-book/tree/main/langgraph/%E4%BB%A3%E7%A0%81/langgraph/chapter02) |
+| 第 03 章 · 持久化与记忆管理        | [笔记](./课件/03-LangGraph持久化与记忆管理.md) | [chapter03](https://github.com/G0-000/agent-book/tree/main/langgraph/%E4%BB%A3%E7%A0%81/langgraph/chapter03) |
+| 第 04 章 · 中断与工具与部署        | [笔记](./课件/04-LangGraph中断与工具与部署.md) | [chapter04](https://github.com/G0-000/agent-book/tree/main/langgraph/%E4%BB%A3%E7%A0%81/langgraph/chapter04) |
+| 第 05 章 · 高级特性（流式 / 子图） | [笔记](./课件/05-LangGraph高级特性.md)         | [chapter05](https://github.com/G0-000/agent-book/tree/main/langgraph/%E4%BB%A3%E7%A0%81/langgraph/chapter05) |
 
 ---
 

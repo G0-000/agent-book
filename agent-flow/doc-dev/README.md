@@ -16,15 +16,15 @@
 
 | 目录 | 内容 | 当前状态 |
 |---|---|---|
-| [`00-快速上手/`](00-快速上手/) | **AI 接管指南**（接手者必读：环境验证/当前状态/硬性约定/命令速查） | ✅ |
-| [`01-里程碑/`](01-里程碑/) | 学习路线（总规划）+ M0-M6 里程碑记录 | M0-M5 ✅；M6 ✅ |
-| [`02-架构设计/`](02-架构设计/) | **总体设计**（系统长什么样）+ 目录结构（对照原版） | ✅ |
-| [`03-决策记录/`](03-决策记录/) | 设计决策 ADR（为什么这么做） | 4 条 ✅ |
-| [`04-模块实现/`](04-模块实现/) | 各模块功能详细实现说明 | ✅ |
-| [`05-验收体系/`](05-验收体系/) | 验收方法、M0-M8 清单与验收例子；M0-M6 是当前范围 | M0-M6 已验收；M7/M8 规划 |
-| [`06-问题日志/`](06-问题日志/) | **问题日志**（现象/根因/解法，遇到报错先查） | P-001 至 P-023 |
-| [`07-开发规范/`](07-开发规范/) | **开发指南**（命令/调试/测试/提交）+ **全流程步骤**（M0→M8） | ✅ |
-| [`../doc-code/`](../doc-code/) | **代码地图**：按 agentflow/ 模块导航，含设计说明、场景示例与问题总结 | 详见 doc-code/README |
+| [`00-快速上手/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/00-%E5%BF%AB%E9%80%9F%E4%B8%8A%E6%89%8B) | **AI 接管指南**（接手者必读：环境验证/当前状态/硬性约定/命令速查） | ✅ |
+| [`01-里程碑/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/01-%E9%87%8C%E7%A8%8B%E7%A2%91) | 学习路线（总规划）+ M0-M6 里程碑记录 | M0-M5 ✅；M6 ✅ |
+| [`02-架构设计/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/02-%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1) | **总体设计**（系统长什么样）+ 目录结构（对照原版） | ✅ |
+| [`03-决策记录/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/03-%E5%86%B3%E7%AD%96%E8%AE%B0%E5%BD%95) | 设计决策 ADR（为什么这么做） | 4 条 ✅ |
+| [`04-模块实现/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/04-%E6%A8%A1%E5%9D%97%E5%AE%9E%E7%8E%B0) | 各模块功能详细实现说明 | ✅ |
+| [`05-验收体系/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/05-%E9%AA%8C%E6%94%B6%E4%BD%93%E7%B3%BB) | 验收方法、M0-M8 清单与验收例子；M0-M6 是当前范围 | M0-M6 已验收；M7/M8 规划 |
+| [`06-问题日志/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/06-%E9%97%AE%E9%A2%98%E6%97%A5%E5%BF%97) | **问题日志**（现象/根因/解法，遇到报错先查） | P-001 至 P-023 |
+| [`07-开发规范/`](https://github.com/G0-000/agent-book/tree/main/agent-flow/doc-dev/07-%E5%BC%80%E5%8F%91%E8%A7%84%E8%8C%83) | **开发指南**（命令/调试/测试/提交）+ **全流程步骤**（M0→M8） | ✅ |
+| [`../doc-code/`](../doc-code/README.md) | **代码地图**：按 agentflow/ 模块导航，含设计说明、场景示例与问题总结 | 详见 doc-code/README |
 
 ## 阅读顺序建议
 

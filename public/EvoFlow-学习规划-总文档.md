@@ -609,7 +609,7 @@ CheckpointerType = Literal["memory", "sqlite", "postgres"]
 
 | 站点 | 用途 | 举例 |
 |---|---|---|
-| [agent-book](https://g0-000.github.io/agent-book/) | 系统课：LangGraph 图、状态、持久化 | [LangGraph 课程](https://g0-000.github.io/agent-book/langgraph/)、[记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/) |
+| [agent-book](https://g0-000.github.io/agent-book/) | 系统课：LangGraph 图、状态、持久化 | [LangGraph 课程](https://g0-000.github.io/agent-book/langgraph/)、[记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/README) |
 | [Harbor404](https://harbor404.fushenlin.com/) | 生产经验：为什么要做某件事 | [推理链路延迟优化](https://harbor404.fushenlin.com/notes/llm-agent-latency-optimization/)（TTFT 与「读状态别编译图」同源） |
 
 引用规则：只引**原理**，不引结论当事实；每条外部链接后面必须写「在本章哪一步用到了它」。
@@ -2383,7 +2383,7 @@ uv run pytest tests/chapters/test_ch01_03_messages.py -q
 
 ##### 知识点
 
-- [agent-book · 记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/)：短期记忆的存储形态
+- [agent-book · 记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/README)：短期记忆的存储形态
 
 ##### 验收
 
@@ -3986,7 +3986,7 @@ uv run python -m ruff check packages tests                            # All chec
 #### 知识点
 
 - [agent-book · LangGraph](https://g0-000.github.io/agent-book/langgraph/)：`thread_id` 与 `checkpoint_id` 的区别
-- [agent-book · 记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/)：状态持久化与消息存档的分工
+- [agent-book · 记忆章](https://g0-000.github.io/agent-book/agent-learning/chapter_memory/README)：状态持久化与消息存档的分工
 - [Harbor404 · 推理链路延迟优化](https://harbor404.fushenlin.com/notes/llm-agent-latency-optimization/)：读路径为什么不编译图
 
 #### 源码核对记录（路径与符号实测）

@@ -768,6 +768,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
+from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 from myagentflow.artifacts.collect import collect_artifacts, merge_into
 
@@ -791,7 +792,7 @@ def build_graph(
         background = (config or {}).get("configurable", {}).get("turn_memory")
         if background:
             messages = [SystemMessage(content=background), *messages]
-        return {"messages": [bound_model.invoke(messages)]}
+        return {"messages": [invoke_for_turn(bound_model, messages, with_tools=tools is not None)]}
 
     def call_tools(state: AgentState, config: RunnableConfig) -> dict:
         last = state["messages"][-1]
@@ -830,6 +831,15 @@ def build_graph(
             output_messages.append(ToolMessage(content=content, tool_call_id=call_id))
         return {"messages": output_messages, "artifacts": artifacts}
 
+    def close_budget(state: AgentState) -> dict:
+        # 将每个尚未执行的请求与错误结果配对，便于下一轮从检查点恢复。
+        calls = state["messages"][-1].tool_calls
+        return {"messages": [
+            ToolMessage(content="ERROR: 本轮工具预算已用完，未执行此调用",
+                        tool_call_id=str(call.get("id") or ""), status="error")
+            for call in calls
+        ]}
+
     def route(state: AgentState) -> str:
         last = state["messages"][-1]
         if not isinstance(last, AIMessage) or not last.tool_calls:
@@ -840,7 +850,7 @@ def build_graph(
                 break
             if isinstance(message, AIMessage) and message.tool_calls:
                 turns += 1
-        return "tools" if turns < max_tool_rounds else END
+        return "tools" if turns < max_tool_rounds else "close_budget"
 
     graph.add_node("call_model", call_model)
     graph.add_edge(START, "call_model")
@@ -848,12 +858,14 @@ def build_graph(
         graph.add_edge("call_model", END)
     else:
         graph.add_node("tools", call_tools)
-        graph.add_conditional_edges("call_model", route, {"tools": "tools", END: END})
+        graph.add_node("close_budget", close_budget)
+        graph.add_conditional_edges("call_model", route, {"tools": "tools", "close_budget": "close_budget", END: END})
+        graph.add_edge("close_budget", END)
         graph.add_edge("tools", "call_model")
     return graph.compile(checkpointer=checkpointer)
 ```
 
-工具文件只在工具正常返回后归一和登记；失败工具不会伪造产物。接线测试会核对工具调用、文件真实落盘、ThreadState 中的稳定 key、检查点只读回读和 run 反思记录。
+本章重写图节点时保留预算收尾：`close_budget` 只给未执行的工具调用配错误结果，不触发工具、产物或反思回调。工具文件只在工具正常返回后归一和登记；失败工具不会伪造产物。接线测试会核对工具调用、文件真实落盘、ThreadState 中的稳定 key、检查点只读回读和 run 反思记录。
 
 ## 3. 内嵌测试
 

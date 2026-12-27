@@ -40,7 +40,7 @@
 
 #### 11.1.3.2. `astream_events`
 
-获取图运行过程中产生的 **`Runnable`** 标准事件（组件生命周期、父子调用关系、输入输出等）。详见 **[11.3. `astream_events`](#113-astream_events)**。
+获取图运行过程中产生的 **`Runnable`** 标准事件（组件生命周期、父子调用关系、输入输出等）。详见 **[11.3. `astream_events`](#_11-3-astream-events)**。
 
 ## 11.2. `stream/astream`
 

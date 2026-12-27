@@ -11,8 +11,8 @@
 - [💡 设计思想](#💡-设计思想)
 - [🎯 实用场景](#🎯-实用场景)
 - [📊 顺序执行链流程图](#📊-顺序执行链流程图)
-- [🧩 代码解析（成块对照 thread_data_middleware.py）](#🧩-代码解析成块对照-thread_data_middlewarepy)
-- [❓ Q&A](#❓-qa)
+- [🧩 代码解析（成块对照 thread_data_middleware.py）](#🧩-代码解析-成块对照-thread-data-middleware-py)
+- [❓ Q&A](#❓-q-a)
 - [⚠️ 风险点](#⚠️-风险点)
 
 ## 📋 结构图

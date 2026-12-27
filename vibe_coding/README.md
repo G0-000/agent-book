@@ -39,13 +39,15 @@ vibe_coding/
 | -------------------------------------- | ---------------------------------------------------- | --------------------------------------- | ----------------- |
 | 第 00 章 · 课程介绍与环境准备          | [笔记](./课件/00-课程介绍与环境准备.md)              |
 | 第 01 章 · AI 编程基础理论             | [笔记](./课件/01-AI编程基础理论.md)                  |
-| 第 02 章 · AI 编程工具生态             | [笔记](./课件/02-AI编程工具生态.md)                  | [hello_world](./代码/AICoding/hello_world/)、[claude_deepseek](./代码/AICoding/claude_deepseek/) |
-| 第 03 章 · Claude Code 深度使用        | [笔记](./课件/03-ClaudeCode深度使用与进阶技巧.md)    | [finance_cli](./代码/AICoding/finance_cli/) |
+| 第 02 章 · AI 编程工具生态             | [笔记](./课件/02-AI编程工具生态.md)                  | [hello_world](https://github.com/G0-000/agent-book/tree/main/vibe_coding/%E4%BB%A3%E7%A0%81/AICoding/hello_world)、[claude_deepseek](https://github.com/G0-000/agent-book/tree/main/vibe_coding/%E4%BB%A3%E7%A0%81/AICoding/claude_deepseek) |
+| 第 03 章 · Claude Code 深度使用        | [笔记](./课件/03-ClaudeCode深度使用与进阶技巧.md)    | [finance_cli](https://github.com/G0-000/agent-book/tree/main/vibe_coding/%E4%BB%A3%E7%A0%81/AICoding/finance_cli) |
 | 第 04 章 · AI 技能系统（Skills）       | [笔记](./课件/04-AI技能系统Skills.md)                |
-| 第 05 章 · 完整项目案例实操            | [笔记](./课件/05-完整项目案例实操.md)                | [mini_mall](./代码/AICoding/mini_mall/) |
+| 第 05 章 · 完整项目案例实操            | [笔记](./课件/05-完整项目案例实操.md)                | [mini_mall](https://github.com/G0-000/agent-book/tree/main/vibe_coding/%E4%BB%A3%E7%A0%81/AICoding/mini_mall) |
 | 第 06 章 · 项目实战（独立完成）        | [笔记](./课件/06-项目实战独立完成.md)                | P68（课程总结）   |
-| 第 07 章 · Codex Desktop               | [笔记](./课件/07-CodexDesktop.md)                    | [codex](./代码/AICoding/codex/)         |
+| 第 07 章 · Codex Desktop               | [笔记](./课件/07-CodexDesktop.md)                    | [codex（练习目录未提供）](https://github.com/G0-000/agent-book/tree/main/vibe_coding/代码/AICoding)         |
 | 附录                                   | [笔记](./课件/08-附录.md)                            | —                 |
+
+> Codex 练习代码目录当前在仓库中缺失；表格链接指向同级目录，便于查看现有练习。
 
 ---
 

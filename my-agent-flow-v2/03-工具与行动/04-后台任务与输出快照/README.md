@@ -97,6 +97,9 @@ my-agent-flow/backend/packages/harness/myagentflow/tools/host_direct/background_
 """
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 import threading
 import time
 import uuid
@@ -169,11 +172,29 @@ def stop_task(task_id: str) -> BackgroundBashTask | None:
     if task is None:
         return None
     proc = task.proc
-    if proc is not None and task.status == "running":
+    if proc is None or task.status != "running":
+        return task
+    if isinstance(proc, subprocess.Popen):
+        rc = proc.poll()
+        if rc is not None:
+            mark(task, status="completed" if rc == 0 else "failed", exit_code=rc)
+            return task
+        # 真实 shell 以 start_new_session=True 创建，只停止它自己的 POSIX 进程组。
         try:
-            proc.kill()  # type: ignore[attr-defined]
-        except Exception as exc:
-            task.error = str(exc)
+            if os.name == "posix" and os.getpgid(proc.pid) == proc.pid:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+        rc = proc.wait(timeout=2)
+        if rc >= 0 and os.name == "posix":
+            mark(task, status="completed" if rc == 0 else "failed", exit_code=rc)
+        else:
+            mark(task, status="cancelled", exit_code=-1)
+    else:
+        # 适配由调用方登记、仅提供 kill() 的进程句柄。
+        proc.kill()
         mark(task, status="cancelled", exit_code=-1)
     return task
 
@@ -492,6 +513,7 @@ class ChatRun:
             payload,
             config,
             should_cancel=should_cancel,
+            on_error=lambda _: self.links.cancel_run(run_id, stop_background_command),
             on_cancel=lambda: self.links.cancel_run(run_id, stop_background_command),
         ):
             yield event
@@ -520,6 +542,8 @@ class ChatRun:
 
 ### 2.7 取舍：进程内表 vs 持久化
 
+上游 `tools/zcode_port/bash_tool.py::_kill_process_tree` 在 POSIX 上按进程组结束任务。练习让启动的 shell 自成一组，停止时等待该 shell 退出；子进程测试用本地套接字观察连接何时关闭。模型抛错时也经由当前 run 的关联表回收后台任务。对外的 cancelled 状态沿用退出码约定 -1，真实系统退出码可从进程句柄读取。Windows 使用直接进程句柄，进程组断言仅在 POSIX 执行。
+
 进程内表简单，重启丢失；持久化要处理「进程已死但状态是 running」的孤儿。本章先接受丢失，孤儿检测列进完整化。
 
 ## 3. 内嵌测试
@@ -535,6 +559,7 @@ class ChatRun:
 | 边界 | `test_read_output_snapshot` | 超 8KB 只回尾部且标 truncated |
 | 安全 | `test_bridge_token` | 未配 token 拒绝，配了常量时间比对 |
 | 接线 | `test_background_lifecycle` | 启动 → 读 → 状态离开 running |
+| 回收 | `test_stopping_shell_releases_child_connection`、`test_stop_after_exit_preserves_real_status` | 子进程连接关闭；已退出的命令保留退出码 |
 | 接线 | `test_background_stop` | 停止活动任务后状态为 cancelled |
 | 集成 | `test_cancelled_graph_run_stops_only_its_tasks` | 两个 run 各启动任务；取消 r1 仅停止 r1，r2 保持运行，重复取消幂等 |
 
@@ -547,7 +572,7 @@ class ChatRun:
 uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
 ```
 
-预期：`7 passed`，包括两个 run 隔离、工具结果登记和重复取消幂等。
+在 POSIX 上预期 `10 passed`，包括两个 run 隔离、工具结果登记和重复取消幂等。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -577,6 +602,17 @@ import subprocess
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.runtime.chat_run import ChatRun
+
+@pytest.fixture(autouse=True)
+def isolated_background_tasks(monkeypatch):
+    """每个用例使用自己的内存任务表，结束时回收本用例仍运行的任务。"""
+    from myagentflow.tools.host_direct import background_bash
+
+    monkeypatch.setattr(background_bash, "_TASKS", {})
+    yield
+    for task in background_bash.list_tasks(running_only=True):
+        background_bash.stop_task(task.task_id)
+
 
 def test_register_get_list(tmp_path):
     """任务登记、按 id 取、running_only 过滤、摘要形状。"""
@@ -748,6 +784,97 @@ def test_cancelled_graph_run_stops_only_its_tasks(tmp_path):
     assert run1.links.task_ids("r1") == set()
     assert run2.links.task_ids("r2") == {"task-r2"}
 
+
+
+import os
+import shlex
+import socket
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX 独立进程组")
+def test_stopping_shell_releases_child_connection(monkeypatch, tmp_path):
+    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.host_direct.background_bash import get_task
+
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path))
+    with tempfile.TemporaryDirectory(dir="/tmp") as short_path, socket.socket(socket.AF_UNIX) as listener:
+        address = str(Path(short_path) / "ready")
+        listener.bind(address)
+        listener.listen(1)
+        listener.settimeout(5)
+        child = ("import socket; s=socket.socket(socket.AF_UNIX); "
+                 f"s.connect({address!r}); s.recv(1)")
+        # 后续还有命令，shell 必须保留自身，Python 因此是进程组中的子进程。
+        command = f"{shlex.quote(sys.executable)} -c {shlex.quote(child)}; :"
+        ident = start_background_command(command).splitlines()[0].removeprefix("started: ")
+        try:
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(2)
+                assert stop_background_command(ident).endswith("cancelled")
+                assert peer.recv(1) == b""
+            assert get_task(ident).proc.returncode is not None
+        finally:
+            proc = get_task(ident).proc
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=2)
+
+
+def test_stop_after_exit_preserves_real_status(monkeypatch, tmp_path):
+    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.host_direct.background_bash import get_task
+
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path))
+    ident = start_background_command("exit 7").splitlines()[0].removeprefix("started: ")
+    task = get_task(ident)
+    assert task.proc.wait(timeout=3) == 7
+    assert stop_background_command(ident).endswith("failed")
+    assert task.exit_code == 7
+
+
+def test_chat_run_error_cleans_up_tool_process(monkeypatch, tmp_path):
+    from langchain_core.messages import ToolMessage
+    from myagentflow.runtime.chat_run import ChatRun
+    from myagentflow.tools.builtins.shell import register_shell
+    from myagentflow.tools.host_direct.background_bash import get_task
+    from myagentflow.tools.registry import ToolRegistry
+
+    monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path))
+    started = []
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        def invoke(self, messages):
+            last = messages[-1]
+            if isinstance(last, ToolMessage):
+                started.append(get_task(last.content.splitlines()[0].removeprefix("started: ")))
+                raise RuntimeError("离线模型中断")
+            return AIMessage(content="", tool_calls=[dict(id="start", name="start_background_command",
+                             args={"command":"exec sleep 15"})])
+
+    tools = ToolRegistry()
+    register_shell(tools)
+    run = ChatRun(Model(), tools)
+    async def collect():
+        return [f async for f in run.stream("err", "t", {"messages":[HumanMessage(content="开始")]})]
+    try:
+        frames = asyncio.run(collect())
+        assert any("event: error" in frame for frame in frames)
+        assert len(started) == 1 and started[0].status == "cancelled"
+        assert not run.links.task_ids("err")
+    finally:
+        for task in started:
+            if task.proc.poll() is None:
+                task.proc.kill()
+            task.proc.wait(timeout=2)
 ```
 
 
@@ -759,7 +886,7 @@ def test_cancelled_graph_run_stops_only_its_tasks(tmp_path):
 uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
 ```
 
-从统一练习根目录运行 §3.2 命令，预期 7 passed；确认启动、快照读取、停止与图取消接线按测试断言结束。
+从统一练习根目录运行 §3.2 命令，在 POSIX 上预期 10 passed；确认启动、快照读取、停止与图取消接线按测试断言结束。
 
 ## 5. 完整化与边界
 

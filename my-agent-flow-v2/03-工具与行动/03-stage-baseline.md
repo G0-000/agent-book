@@ -15,7 +15,7 @@ my-agent-flow/
     │   ├── pyproject.toml
     │   └── myagentflow/
     │       ├── __init__.py
-    │       ├── agents/lead_agent/{__init__.py,state.py,graph.py}
+    │       ├── agents/lead_agent/{__init__.py,state.py,history.py,graph.py}
     │       ├── config/{__init__.py,app_config.py}
     │       ├── models/{__init__.py,factory.py,providers/stub.py}
     │       └── runtime/{__init__.py,events.py,streaming.py}
@@ -308,6 +308,45 @@ class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 ```
 
+先保存模型调用适配。旧版检查点可能留有坏参数或仅有请求 ID 的工具调用。恢复时只调整送入模型的消息副本，原始 SQLite 审计记录仍可读取。新轮次的坏参数在节点写回之前报错。
+
+`backend/packages/harness/myagentflow/agents/lead_agent/history.py`
+
+```python
+"""适配前一轮未闭合的工具消息，保留原始检查点供回读。"""
+from langchain_core.messages import AIMessage, ToolMessage
+
+
+def invoke_for_turn(model, messages, *, with_tools: bool):
+    """只修整模型输入副本。旧检查点里缺少结果的请求，其执行结果未知。"""
+    if not with_tools:
+        return model.invoke(messages)
+
+    history = []
+    pending = {}
+    for message in messages:
+        if isinstance(message, ToolMessage):
+            pending.pop(message.tool_call_id, None)
+        else:
+            for call_id in pending:
+                history.append(ToolMessage(content="ERROR: 历史中缺少工具结果，执行状态未知",
+                                           tool_call_id=call_id, status="error"))
+            pending.clear()
+        if isinstance(message, AIMessage):
+            if message.invalid_tool_calls:
+                # 旧版可能存下坏参数。保留能配到真实结果的合法调用，清除原始坏参数。
+                if not message.tool_calls:
+                    continue
+                kwargs = {k: v for k, v in message.additional_kwargs.items() if k != "tool_calls"}
+                message = message.model_copy(update={"invalid_tool_calls": [], "additional_kwargs": kwargs})
+            pending.update({call["id"]: None for call in message.tool_calls if call.get("id")})
+        history.append(message)
+    reply = model.invoke(history)
+    if isinstance(reply, AIMessage) and reply.invalid_tool_calls:
+        raise ValueError("工具调用参数无法解析，本轮结束")
+    return reply
+```
+
 `backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 
 ```python
@@ -322,6 +361,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
+from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 
 logger = logging.getLogger(__name__)
@@ -341,7 +381,7 @@ def build_graph(
     bound_model = model.bind_tools(tools.schemas()) if tools is not None else model
 
     def call_model(state: AgentState) -> dict:
-        reply = bound_model.invoke(state["messages"])
+        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None)
         return {"messages": [reply]}
 
     def call_tools(state: AgentState, config: RunnableConfig) -> dict:
@@ -376,6 +416,15 @@ def build_graph(
             output_messages.append(ToolMessage(content=content, tool_call_id=call_id))
         return {"messages": output_messages}
 
+    def close_budget(state: AgentState) -> dict:
+        # 将每个尚未执行的请求与错误结果配对，便于下一轮从检查点恢复。
+        calls = state["messages"][-1].tool_calls
+        return {"messages": [
+            ToolMessage(content="ERROR: 本轮工具预算已用完，未执行此调用",
+                        tool_call_id=str(call.get("id") or ""), status="error")
+            for call in calls
+        ]}
+
     def route(state: AgentState) -> str:
         last = state["messages"][-1]
         if not isinstance(last, AIMessage) or not last.tool_calls:
@@ -386,7 +435,7 @@ def build_graph(
                 break
             if isinstance(message, AIMessage) and message.tool_calls:
                 turns += 1
-        return "tools" if turns < max_tool_rounds else END
+        return "tools" if turns < max_tool_rounds else "close_budget"
 
     graph.add_node("call_model", call_model)
     graph.add_edge(START, "call_model")
@@ -394,10 +443,14 @@ def build_graph(
         graph.add_edge("call_model", END)
     else:
         graph.add_node("tools", call_tools)
-        graph.add_conditional_edges("call_model", route, {"tools": "tools", END: END})
+        graph.add_node("close_budget", close_budget)
+        graph.add_conditional_edges("call_model", route, {"tools": "tools", "close_budget": "close_budget", END: END})
+        graph.add_edge("close_budget", END)
         graph.add_edge("tools", "call_model")
     return graph.compile(checkpointer=checkpointer)
 ```
+
+预算用完时，对本轮未执行的每个调用写回明确的错误 ToolMessage，保留其调用 ID，再结束图。SSE 将这一轮报告为 error，下一轮从检查点读到完整配对的历史。
 
 上面是完整 `graph.py` 初版。03.4 的钩子参数与节点调用已经在基线中；03.1–03.3 的练习验证 `tools`/`tool_executor` 的装配和执行。`on_tool_result` 只在成功结果后运行，签名为 `(name, args, output, RunnableConfig)`，run/thread id 只从 config 取。
 
@@ -456,6 +509,14 @@ from myagentflow.runtime.events import EventStream
 logger = logging.getLogger(__name__)
 
 
+def final_text(message: Any) -> str:
+    """用户可见的完成态必须是非空文本，且没有待执行或解析失败的工具调用。"""
+    if (not isinstance(message, AIMessage) or message.tool_calls or message.invalid_tool_calls
+            or not isinstance(message.content, str) or not message.content.strip()):
+        raise ValueError("本轮图未产生最终文本")
+    return message.content
+
+
 async def stream_graph(
     graph: Any,
     payload: dict,
@@ -488,14 +549,21 @@ async def stream_graph(
             elif raw.get("event") == "on_tool_end":
                 yield events.emit("tool", name=raw.get("name"),
                                   output=str(raw.get("data", {}).get("output"))[:500]).to_sse()
-        if (not isinstance(final_message, AIMessage) or final_message.tool_calls
-                or not isinstance(final_message.content, str) or not final_message.content.strip()):
-            raise ValueError("本轮图未产生最终文本")
-        final = final_message.content
+        if should_cancel is not None and should_cancel():
+            if on_cancel is not None:
+                on_cancel()
+            yield events.emit("cancelled").to_sse()
+            return
+        final = final_text(final_message)
         if on_final is not None:
             on_final(final)
         yield events.emit("done", text=final).to_sse()
     except Exception as exc:
+        if should_cancel is not None and should_cancel():
+            if on_cancel is not None:
+                on_cancel()
+            yield events.emit("cancelled").to_sse()
+            return
         if on_error is not None:
             try:
                 on_error(str(exc))

@@ -241,7 +241,7 @@ VAPO 仅用 Qwen-32B 和 5,000 步训练就超越了 671B 的 DeepSeek-R1-Zero�
 | Token 级优势 | Token-level GRPO | 序列级优势对长序列不够精细 |
 | 在线/离线混合 | Hybrid GRPO | 纯在线采样效率低 |
 
-> 其中 GSPO 是最具实践影响力的改进——它已被阿里巴巴 Qwen 团队用于训练 Qwen3 系列模型。关于 GSPO 的详细原理和实现，请参阅 [10.5 GRPO/GSPO：组内相对策略优化与奖励函数设计](./05_grpo.md#gspo从-token-级到序列级的策略优化)。
+> 其中 GSPO 是最具实践影响力的改进——它已被阿里巴巴 Qwen 团队用于训练 Qwen3 系列模型。关于 GSPO 的详细原理和实现，请参阅 [10.5 GRPO/GSPO：组内相对策略优化与奖励函数设计](./05_grpo.md#gspo-从-token-级到序列级的策略优化)。
 
 ---
 

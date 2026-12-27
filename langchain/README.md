@@ -30,16 +30,16 @@ langchain/
 
 | 章节                            | 课件                                                            | 代码                                                                                     |
 | ------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------- |
-| 第 01 章 · LangChain 概述       | [笔记](./课件/01-LangChain概述.md)             | [chapter01_summary](./代码/langchain1.2_tutorial/chapter01_summary/)                     |
-| 第 02 章 · 模型的创建与调用     | [笔记](./课件/02-模型的创建与调用.md)       | [chapter02_model](./代码/langchain1.2_tutorial/chapter02_model/)                         |
-| 第 03 章 · LangSmith 的使用     | [笔记](./课件/03-LangSmith的使用.md)         | [chapter03_langsmith](./代码/langchain1.2_tutorial/chapter03_langsmith/)                 |
-| 第 04 章 · Message 与提示词模板 | [笔记](./课件/04-Message与提示词模板.md) | [chapter04_messages_prompt](./代码/langchain1.2_tutorial/chapter04_messages_prompt/)     |
-| 第 05 章 · Tools                | [笔记](./课件/05-Tools.md)                             | [chapter05-tools](./代码/langchain1.2_tutorial/chapter05-tools/)                         |
-| 第 06 章 · 结构化输出           | [笔记](./课件/06-结构化输出.md)                   | [chapter06-structured_output](./代码/langchain1.2_tutorial/chapter06-structured_output/) |
-| 第 07 章 · 智能体               | [笔记](./课件/07-智能体.md)                           | [chapter07-Agents](./代码/langchain1.2_tutorial/chapter07-Agents/)                       |
-| 第 08 章 · 中间件               | [笔记](./课件/08-中间件.md)                           | [chapter08-Middleware](./代码/langchain1.2_tutorial/chapter08-Middleware/)               |
-| 第 09 章 · 上下文与记忆         | [笔记](./课件/09-上下文与记忆.md)               | [chapter09-memory](./代码/langchain1.2_tutorial/chapter09-memory/)                       |
-| 第 10 章 · RAG                  | [笔记](./课件/10-RAG.md)                                 | [chapter10-RAG](./代码/langchain1.2_tutorial/chapter10-RAG/)                             |
+| 第 01 章 · LangChain 概述       | [笔记](./课件/01-LangChain概述.md)             | [chapter01_summary](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter01_summary)                     |
+| 第 02 章 · 模型的创建与调用     | [笔记](./课件/02-模型的创建与调用.md)       | [chapter02_model](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter02_model)                         |
+| 第 03 章 · LangSmith 的使用     | [笔记](./课件/03-LangSmith的使用.md)         | [chapter03_langsmith](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter03_langsmith)                 |
+| 第 04 章 · Message 与提示词模板 | [笔记](./课件/04-Message与提示词模板.md) | [chapter04_messages_prompt](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter04_messages_prompt)     |
+| 第 05 章 · Tools                | [笔记](./课件/05-Tools.md)                             | [chapter05-tools](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter05-tools)                         |
+| 第 06 章 · 结构化输出           | [笔记](./课件/06-结构化输出.md)                   | [chapter06-structured_output](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter06-structured_output) |
+| 第 07 章 · 智能体               | [笔记](./课件/07-智能体.md)                           | [chapter07-Agents](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter07-Agents)                       |
+| 第 08 章 · 中间件               | [笔记](./课件/08-中间件.md)                           | [chapter08-Middleware](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter08-Middleware)               |
+| 第 09 章 · 上下文与记忆         | [笔记](./课件/09-上下文与记忆.md)               | [chapter09-memory](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter09-memory)                       |
+| 第 10 章 · RAG                  | [笔记](./课件/10-RAG.md)                                 | [chapter10-RAG](https://github.com/G0-000/agent-book/tree/main/langchain/%E4%BB%A3%E7%A0%81/langchain1.2_tutorial/chapter10-RAG)                             |
 | 第 11 章 · MCP 与 Skills（补充） | [笔记](./课件/11-MCP与Skills.md)                         | —           |
 
 ---

@@ -320,14 +320,14 @@ def record_thread_recall(
 +from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 @@ -34,3 +34,7 @@
 -    def call_model(state: AgentState) -> dict:
--        reply = bound_model.invoke(state["messages"])
+-        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None)
 -        return {"messages": [reply]}
 +    def call_model(state: AgentState, config: RunnableConfig) -> dict:
 +        messages = state["messages"]
 +        background = (config or {}).get("configurable", {}).get("turn_memory")
 +        if background:
 +            messages = [SystemMessage(content=background), *messages]
-+        reply = bound_model.invoke(messages)
++        reply = invoke_for_turn(bound_model, messages, with_tools=tools is not None)
 +        return {"messages": [reply]}
 ```
 

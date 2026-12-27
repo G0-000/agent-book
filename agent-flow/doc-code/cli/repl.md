@@ -4,9 +4,9 @@
 
 ## 📑 目录
 
-- [块 5：main() 对话循环（⑬）](#块-5main-对话循环⑬)
-- [④ REPL 每轮 input 前的定时队列 drain 循环](#④-repl-每轮-input-前的定时队列-drain-循环)
-- [⚠️ 风险点](#️-风险点)
+- [块 5：main() 对话循环（⑬）](#块-5-main-对话循环-13-main-内部片段)
+- [④ REPL 每轮 input 前的定时队列 drain 循环](#_4-repl-每轮-input-前的定时队列-drain-循环)
+- [⚠️ 风险点](#⚠️-风险点)
 
 ## 🧩 代码解析（成块对照 main.py）
 
@@ -125,7 +125,11 @@
 
 
 
-**④ REPL 每轮 input 前的定时队列 drain 循环（main.py:388-427）**：
+<span id="④-repl-每轮-input-前的定时队列-drain-循环"></span>
+
+### ④ REPL 每轮 input 前的定时队列 drain 循环
+
+**main.py:388-427**：
 
 ```python
         # M5：每轮 input 之前先非阻塞 drain 定时队列——命中即在主线程同步执行；

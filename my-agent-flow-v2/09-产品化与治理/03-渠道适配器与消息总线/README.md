@@ -317,6 +317,8 @@ class MessageBus:
     def __init__(self) -> None:
         self._channels: dict[str, Channel] = {}
         self._handler: ReplyHandler | None = None
+        # None 表示正在生成；有值表示已完成归档，等待投递确认。
+        self._pending: dict[tuple[str, str], OutboundMessage | None] = {}
 
     def register(self, channel: Channel) -> None:
         self._channels[channel.name] = channel
@@ -332,26 +334,45 @@ class MessageBus:
 
     async def publish_inbound(self, msg: InboundMessage) -> OutboundMessage:
         """入站 → 调度器 → 出站；没有 handler 时抛错，不静默丢消息。"""
+        event_id = str(msg.metadata.get("event_id") or "")
+        key = (msg.thread_id, event_id)
+        if event_id and key in self._pending:
+            reply = self._pending[key]
+            if reply is None:
+                raise RuntimeError("此事件正在生成回复")
+        else:
+            if event_id:
+                if len(self._pending) >= 500:
+                    raise RuntimeError("待投递事件已满，请稍后重试")
+                self._pending[key] = None
+            try:
+                reply = await self._generate_reply(msg)
+            except BaseException:
+                self._pending.pop(key, None)
+                raise
+            if event_id:
+                self._pending[key] = reply
+
+        self.channel(msg.channel_name).send(msg.thread_id, reply.text)
+        self._pending.pop(key, None)
+        return reply
+
+    async def _generate_reply(self, msg: InboundMessage) -> OutboundMessage:
         if self._handler is None:
             raise RuntimeError("MessageBus 没有设置 handler")
         result = self._handler(msg)
         if inspect.isawaitable(result):
             result = await result
-        reply = OutboundMessage(
-            channel_name=msg.channel_name,
-            chat_id=msg.chat_id,
-            text=str(result or ""),
-            is_final=True,
-        )
-        self.channel(msg.channel_name).send(msg.thread_id, reply.text)
-        return reply
+        return OutboundMessage(channel_name=msg.channel_name, chat_id=msg.chat_id,
+                               text=str(result or ""), is_final=True)
 ```
 
 `my-agent-flow/backend/app/channels/service.py`
 
 ```python
 """把平台消息送入 03 篇同一张图，并将最终文本交给渠道总线。"""
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
+from myagentflow.runtime.streaming import final_text
 
 from app.channels.message_bus import MessageBus
 from myagentflow.agents.checkpointer import get_checkpointer
@@ -372,11 +393,9 @@ async def agent_reply(msg):
     graph = build_graph(factory.create_chat_model(), get_checkpointer(), tools=tools)
     result = await graph.ainvoke({"messages": [HumanMessage(content=msg.text)]},
                                  {"configurable": {"thread_id": thread}})
-    last = result["messages"][-1]
-    if not isinstance(last, AIMessage) or last.tool_calls or not str(last.content).strip():
-        raise ValueError("渠道运行未获得最终回复")
-    append_message(thread, "assistant", last.content)
-    return last.content
+    reply = final_text(result["messages"][-1])
+    append_message(thread, "assistant", reply)
+    return reply
 
 
 class ChannelService:
@@ -394,6 +413,7 @@ class ChannelService:
 """渠道事件入口：飞书 Webhook 的最小闭环。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from collections import OrderedDict
@@ -484,6 +504,9 @@ async def feishu_events(request: Request) -> dict[str, Any]:
 
     try:
         reply = await get_channel_service().handle(msg)
+    except asyncio.CancelledError:
+        _seen_events.pop(event_id, None)
+        raise
     except Exception:
         _seen_events.pop(event_id, None)
         logger.exception("feishu handle failed: chat=%s", msg.chat_id)
@@ -511,7 +534,9 @@ async def feishu_events(request: Request) -> dict[str, Any]:
 
 ### 按顺序保存本章文件
 
-再让总线实际调用本地 Agent，连接消息表和检查点。另一个断言使第一次交付失败，确认成功交付后去重，失败记录可重试。
+再让总线实际调用本地 Agent，连接消息表和检查点。分别让生成失败、让本地渠道首次发送抛错，再重投同一个事件。生成失败时重新调用模型；已有回复而发送失败时，总线只重发缓存文本。用消息表核对一个事件只归档一问一答。
+
+这一保证覆盖单进程内带事件 ID 的重投。待投递缓存占满时，新的事件在生成前返回错误。接收端已收取消息但确认丢失时，同一文本仍可能重发；进程重启会清空内存状态。
 
 `my-agent-flow/backend/tests/chapters/test_ch09_03_channel_integration.py`
 
@@ -585,6 +610,87 @@ def test_failed_dispatch_can_be_retried(monkeypatch):
             assert channel.sent == [("feishu:oc_1", "done")]
     finally:
         reset_channel_service()
+
+
+def test_malformed_channel_reply_is_neither_archived_nor_sent(tmp_path, monkeypatch):
+    import asyncio
+    from langchain_core.messages import AIMessage
+    from myagentflow.models import factory
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.persistence import db
+    from myagentflow.persistence.chat_message_repositories import list_messages
+    from app.channels.message_bus import MessageBus, InboundMessage
+    from app.channels.service import ChannelService, agent_reply
+    import pytest
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+        def invoke(self, messages):
+            return AIMessage(content="未完成", invalid_tool_calls=[
+                dict(name="echo", args="{", id="bad", error="参数不完整")])
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    db.reset_db()
+    reset_checkpointer()
+    try:
+        channel, bus = LocalChannel(), MessageBus()
+        bus.register(channel)
+        bus.set_handler(agent_reply)
+        msg = InboundMessage(channel_name="feishu", chat_id="local", text="开始")
+        with pytest.raises(ValueError):
+            asyncio.run(ChannelService(bus).handle(msg))
+        assert channel.sent == []
+        assert [r["role"] for r in list_messages(msg.thread_id)] == ["user"]
+    finally:
+        db.reset_db()
+        reset_checkpointer()
+
+
+def test_delivery_retry_reuses_generated_reply(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.gateway.main import create_app
+    from app.gateway.routers.channels import install_channel_service, reset_channel_service
+    from app.channels.message_bus import MessageBus
+    from app.channels.service import ChannelService, agent_reply
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.persistence import db
+    from myagentflow.persistence.chat_message_repositories import list_messages
+    from tests.chapters.test_ch09_03_channels import _event
+
+    class RetryChannel(LocalChannel):
+        attempts = 0
+        def send(self, thread_id, text):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ConnectionError("本地通道尚未接收")
+            super().send(thread_id, text)
+
+    monkeypatch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    channel, bus = RetryChannel(), MessageBus()
+    bus.register(channel)
+    bus.set_handler(agent_reply)
+    db.reset_db()
+    reset_checkpointer()
+    reset_channel_service()
+    install_channel_service(ChannelService(bus))
+    try:
+        with TestClient(create_app()) as client:
+            def send():
+                return client.post("/api/channels/feishu/events", json=_event("重投")).json()
+            assert not send()["ok"]
+            assert send()["ok"]
+            assert send().get("ignored") == "duplicate"
+        assert channel.attempts == 2 and channel.sent == [("feishu:oc_1", "echo: 重投")]
+        assert [r["content"] for r in list_messages("feishu:oc_1")] == ["重投", "echo: 重投"]
+    finally:
+        reset_channel_service()
+        reset_checkpointer()
+        db.reset_db()
 ```
 
 ## 3. 内嵌测试

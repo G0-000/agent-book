@@ -70,11 +70,12 @@ flowchart TD
     C -- 否 --> E[新建 PendingUpdate]
     D --> F[worker/tick]
     E --> F
-    F --> G[queue.due now]
+    F --> G[claim_due 锁内认领并封存]
     G --> H[extract_atoms model]
     H --> I{异常?}
     I -- 是 --> J[fail + retry_later]
-    I -- 否 --> K[validate/apply_atoms]
+    I -- 否 --> K[从未写入的第一条继续 apply_atoms]
+    K -- 写入失败 --> J
     K --> L[ack]
 ```
 
@@ -82,20 +83,21 @@ flowchart TD
 
 my-agent-flow/backend/packages/harness/myagentflow/memory/queue.py
 ```python
-# 防抖合并：同一个 (namespace, thread) 在窗口内多次入队只留一条，正文拼接、轮次加一。
-# 目的：一轮对话会产生多条消息，逐条抽取既贵又容易抽出重复事实。
-item = self._items.get(key)
-if item is None:
+# 同键的队尾尚在防抖窗口时追加文本；已经被 worker 认领过的批次封存。
+batches = self._items.setdefault((ns, thread_id), [])
+if not batches or batches[-1].sealed:
     item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
-    self._items[key] = item
+    batches.append(item)
 else:
-    item.text = f"{item.text}\n{body}" if item.text else body
+    item = batches[-1]
+    item.text += f"\n{body}"
     item.rounds += 1
 item.due_at = now + self.debounce_seconds
-# 每来一次就顺延到期时间：等用户真的安静下来（窗口结束）再统一抽取
 ```
 
-每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
+参考上游 `agents/memory/queue.py::_process_queue` 在锁内划出当前批次的做法。练习的 `claim_due` 封存队首，新到消息进入同键下一批；其他 thread 可独立处理。
+
+尚未认领时，每次新消息都把到期时间往后推：连续对话期间不抽取，等用户停一下再一次性处理。
 
 ### 2.2 本章实现步骤
 
@@ -136,6 +138,8 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 ### 2.4 失败点
 
+- 抽取成功后保留结果与下一条待写位置。本进程内写库重试会跳过已经提交的 atom；模型失败则重新抽取。
+- `stop(timeout)` 超时会抛出 `TimeoutError` 并保留活线程引用。待模型调用返回后可再次 stop，再启动新的 worker。
 - 队列在进程内：重启丢未处理项；要做持久化得落表。
 - `debounce_seconds=0`：每次入队立即可取，测试方便，线上会造成每轮一次抽取。
 - 抽取模型和主模型共用：主模型限流时抽取也失败，任务会一直退避。
@@ -145,7 +149,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 | 1 | `memory/queue.py` | 防抖队列 | `PendingUpdate`、`MemoryUpdateQueue` |
 | 2 | `memory/updater.py` | 抽取、校验、写回 | `extract_atoms`、`validate_atom`、`flush_queue` |
 | 3 | `memory/facade.py` | 落库与噪声过滤 | `remember` |
-| 4 | `tests/chapters/test_ch05_04_updater.py` | 队列与抽取 | 5 个用例 |
+| 4 | `tests/chapters/test_ch05_04_updater.py` | 队列与抽取 | 7 个用例 |
 
 ### 2.5 为什么队列不直接写库
 
@@ -201,6 +205,10 @@ class PendingUpdate:
     attempts: int = 0
     due_at: float = 0.0
     extra: dict = field(default_factory=dict)
+    sealed: bool = False
+    claimed: bool = False
+    atoms: list[dict] | None = None
+    next_atom: int = 0
 
 
 class MemoryUpdateQueue:
@@ -209,7 +217,7 @@ class MemoryUpdateQueue:
     def __init__(self, *, debounce_seconds: float = 3.0, max_batch: int = 20) -> None:
         self.debounce_seconds = max(0.0, float(debounce_seconds))
         self.max_batch = max(1, int(max_batch))
-        self._items: dict[str, PendingUpdate] = {}
+        self._items: dict[tuple[str, str], list[PendingUpdate]] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -235,42 +243,58 @@ class MemoryUpdateQueue:
         now = time.time() if now is None else float(now)
         key = self.make_key(ns, thread_id)
         with self._lock:
-            item = self._items.get(key)
-            if item is None:
+            batches = self._items.setdefault((ns, thread_id), [])
+            if not batches or batches[-1].sealed:
                 item = PendingUpdate(key=key, namespace=ns, thread_id=thread_id, text=body)
-                self._items[key] = item
+                batches.append(item)
             else:
-                item.text = f"{item.text}\n{body}" if item.text else body
+                item = batches[-1]
+                item.text += f"\n{body}"
                 item.rounds += 1
             item.due_at = now + self.debounce_seconds
             return item
 
+    def _ready(self, now: float) -> list[PendingUpdate]:
+        # 只取每个键的队首。一个失败批次退避期间，同键较新的交换不会抢先覆盖偏好。
+        heads = (batches[0] for batches in self._items.values())
+        ready = (item for item in heads if not item.claimed and item.due_at <= now)
+        return sorted(ready, key=lambda item: item.due_at)[:self.max_batch]
+
     def due(self, now: float | None = None) -> list[PendingUpdate]:
-        """取出到期批次；不删除，调用方 ack 后才出队。"""
-        now = time.time() if now is None else float(now)
+        """查看可处理队首，既不删除也不认领。"""
         with self._lock:
-            ready = [i for i in self._items.values() if i.due_at <= now]
-            ready.sort(key=lambda i: i.due_at)
-            return ready[: self.max_batch]
+            return self._ready(time.time() if now is None else now)
+
+    def claim_due(self, now: float | None = None) -> list[PendingUpdate]:
+        """锁内认领并封存原文；抽取过程中到达的消息进入同键的新批次。"""
+        with self._lock:
+            ready = self._ready(time.time() if now is None else now)
+            for item in ready:
+                item.sealed = item.claimed = True
+            return ready
 
     def ack(self, item: PendingUpdate) -> None:
-        """成功写回后出队；只删同一个对象，避免删掉新入队的同键内容。"""
         with self._lock:
-            if self._items.get(item.key) is item:
-                del self._items[item.key]
+            key = (item.namespace, item.thread_id)
+            batches = self._items.get(key)
+            if batches and batches[0] is item:
+                batches.pop(0)
+                if not batches:
+                    del self._items[key]
 
     def fail(self, item: PendingUpdate) -> None:
-        """抽取失败：计数加一，稍后再试；调用方用 retry_delay 控制节奏。"""
-        item.attempts += 1
+        with self._lock:
+            item.attempts += 1
 
     def retry_later(self, item: PendingUpdate, *, delay: float = 5.0, now: float | None = None) -> None:
-        """失败退避：重新排期，仍留在队列里。"""
-        now = time.time() if now is None else float(now)
-        item.due_at = now + max(0.0, float(delay))
+        now = time.time() if now is None else now
+        with self._lock:
+            item.due_at = now + max(0.0, float(delay))
+            item.claimed = False
 
     def pending_count(self) -> int:
         with self._lock:
-            return len(self._items)
+            return sum(len(batches) for batches in self._items.values())
 
     def clear(self) -> None:
         with self._lock:
@@ -414,23 +438,26 @@ def flush_queue(
     retry_delay: float = 5.0,
 ) -> dict[str, Any]:
     """跑一批到期项；一条失败不影响同批其它项。"""
-    batch = queue.due(now)
+    batch = queue.claim_due(now)
     stats = {"processed": 0, "written": 0, "failed": 0, "skipped": 0}
     for item in batch:
         stats["processed"] += 1
         try:
-            atoms = extract_atoms(model, item.text)
+            if item.atoms is None:
+                item.atoms = extract_atoms(model, item.text)
+            if not item.atoms:
+                stats["skipped"] += 1
+            while item.next_atom < len(item.atoms):
+                atom = item.atoms[item.next_atom]
+                written = apply_atoms(item.namespace, [atom])
+                item.next_atom += 1
+                stats["written"] += len(written)
         except Exception:
             queue.fail(item)
             queue.retry_later(item, delay=retry_delay, now=now)
             stats["failed"] += 1
-            continue
-        if not atoms:
-            stats["skipped"] += 1
+        else:
             queue.ack(item)
-            continue
-        stats["written"] += len(apply_atoms(item.namespace, atoms))
-        queue.ack(item)
     return stats
 ```
 
@@ -540,11 +567,14 @@ class MemoryWorker:
             return True
 
     def stop(self, timeout: float = 2.0) -> None:
-        self._stop.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout=timeout)
-        self._thread = None
+        with self._start_lock:
+            self._stop.set()
+            thread = self._thread
+            if thread is not None:
+                thread.join(timeout=timeout)
+                if thread.is_alive():
+                    raise TimeoutError("记忆 worker 仍在完成当前批次")
+            self._thread = None
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
@@ -579,7 +609,8 @@ def start_worker(
     with _worker_lock:
         if _worker is None:
             _worker = MemoryWorker(model_factory, interval=interval)
-        _worker.start()
+        if not _worker.start() and _worker._stop.is_set():
+            raise RuntimeError("上一记忆 worker 仍在收尾")
         return _worker
 
 
@@ -742,6 +773,7 @@ worker 与聊天共用同一进程队列；入队失败只记日志，不改变�
 | 端到端 | `test_flush_writes_atoms_and_recallable` | 抽取 2 条、写 1 条、可召回 |
 | 容错 | `test_extract_empty_and_bad_json` | `[]` 与非 JSON 都返回空 |
 | 失败 | `test_flush_failure_keeps_item` | 模型抛错时任务保留并计数 |
+| 并发与恢复 | 本章末尾三个新增用例 | 认领中到达新交换、部分写入后重试、停止超时与再次启动 |
 
 ### 3.2 运行
 
@@ -752,7 +784,7 @@ worker 与聊天共用同一进程队列；入队失败只记日志，不改变�
 uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
-抽取、更新与 worker 测试合计 10 项。
+抽取与更新 7 项、worker 6 项，共 13 项。写入故障回归让临时 SQLite 拒绝第二条记录，恢复后核对每条记忆只写一次。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -869,6 +901,80 @@ def test_flush_failure_keeps_item():
     assert stats["failed"] == 1 and stats["processed"] == 1
     assert q.pending_count() == 1
     assert q.due(now=100)[0].attempts == 1
+
+
+import json
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from langchain_core.messages import AIMessage
+from myagentflow.memory import store
+from myagentflow.memory.queue import MemoryUpdateQueue
+from myagentflow.memory.worker import MemoryWorker
+
+
+def test_arrival_during_extraction_preserves_both_exchanges(monkeypatch, tmp_path):
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    class Model:
+        def invoke(self, messages):
+            text = messages[-1].content
+            calls.append(text)
+            if len(calls) == 1:
+                entered.set()
+                assert release.wait(5)
+            return AIMessage(content=json.dumps([{"content": text}]))
+
+    q = MemoryUpdateQueue(debounce_seconds=0)
+    w = MemoryWorker(Model, interval=60, queue=q)
+    q.enqueue("user:a", "第一轮", thread_id="t", now=0)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(w.tick, now=0)
+        try:
+            assert entered.wait(5)
+            q.enqueue("user:a", "第二轮", thread_id="t", now=1)
+            other = w.tick(now=1)
+        finally:
+            release.set()
+        assert pending.result(timeout=5)["written"] == 1
+    assert other["processed"] == 0
+    assert w.tick(now=1)["written"] == 1
+    assert q.pending_count() == 0
+    assert len(calls) == 2 and "第一轮" not in calls[1]
+    assert {a["content"] for a in store.list_namespace_atoms("user:a")} == {
+        "对话记录： 第一轮", "对话记录： 第二轮"}
+
+
+def test_partial_sqlite_failure_retries_only_unwritten_atoms(monkeypatch, tmp_path):
+    path = tmp_path / "memory.sqlite"
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(path))
+    calls = []
+    class Model:
+        def invoke(self, messages):
+            text = messages[-1].content
+            calls.append(text)
+            words = ["甲", "暂缓"] if "第一批" in text else ["乙"]
+            return AIMessage(content=json.dumps([{"content": word} for word in words]))
+
+    store.ensure_namespace("user:a")
+    with sqlite3.connect(path) as conn:
+        conn.execute("""CREATE TRIGGER pause_one BEFORE INSERT ON mem_atoms
+                        WHEN NEW.content='暂缓' BEGIN SELECT RAISE(ABORT, '磁盘写入失败'); END""")
+    q = MemoryUpdateQueue(debounce_seconds=0)
+    w = MemoryWorker(Model, queue=q, interval=60)
+    q.enqueue("user:a", "第一批", thread_id="t1", now=0)
+    q.enqueue("user:a", "第二批", thread_id="t2", now=0)
+    assert w.tick(now=0) == {"processed": 2, "written": 2, "failed": 1, "skipped": 0}
+    assert q.pending_count() == 1 and w.tick(now=4)["processed"] == 0
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TRIGGER pause_one")
+    assert w.tick(now=5)["written"] == 1
+    assert q.pending_count() == 0 and len(calls) == 2
+    assert sorted(a["content"] for a in store.list_namespace_atoms("user:a")) == ["乙", "暂缓", "甲"]
 ```
 
 `my-agent-flow/backend/tests/chapters/test_ch05_04_worker.py`
@@ -1039,6 +1145,40 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
         assert w3.interval == 60
     finally:
         reset_app_config()
+
+
+import threading
+import pytest
+from myagentflow.memory.queue import MemoryUpdateQueue
+from myagentflow.memory.worker import MemoryWorker
+
+
+def test_worker_shutdown_does_not_lose_live_thread():
+    entered, release = threading.Event(), threading.Event()
+    class Model:
+        def invoke(self, messages):
+            entered.set()
+            assert release.wait(5)
+            return AIMessage(content="[]")
+
+    q = MemoryUpdateQueue(debounce_seconds=0)
+    q.enqueue("user:a", "待处理", now=0)
+    w = MemoryWorker(Model, queue=q, interval=0.1)
+    assert w.start()
+    thread = w._thread
+    try:
+        assert entered.wait(5)
+        with pytest.raises(TimeoutError):
+            w.stop(timeout=0.01)
+        assert thread.is_alive() and w._thread is thread
+        assert w.start() is False
+    finally:
+        release.set()
+        w.stop()
+        thread.join(timeout=2)
+    assert not thread.is_alive() and q.pending_count() == 0
+    assert w.start()
+    w.stop()
 ```
 
 ## 4. 验收

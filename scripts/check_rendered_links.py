@@ -54,7 +54,11 @@ def _route_file(dist: Path, route: str) -> Path | None:
 
 
 def check_rendered_links(
-    dist: Path, *, base: str = "/agent-book/", scope: str | None = None
+    dist: Path,
+    *,
+    base: str = "/agent-book/",
+    scope: str | None = None,
+    origin: str = "https://g0-000.github.io",
 ) -> tuple[int, list[str]]:
     dist = dist.resolve()
     base = "/" + base.strip("/") + "/" if base.strip("/") else "/"
@@ -67,6 +71,8 @@ def check_rendered_links(
     if scope:
         wanted = "/" + scope.strip("/") + "/"
         sources = [page for page in pages if route_by_file[page].startswith(wanted)]
+        if not sources:
+            return 0, [f"scope {scope!r} matched no rendered HTML pages under {dist}"]
     else:
         sources = pages
     parsed_pages: dict[Path, PageIndex] = {}
@@ -85,8 +91,23 @@ def check_rendered_links(
         for href in parser.links:
             parts = urlsplit(href)
             if parts.scheme or parts.netloc:
-                continue
-            absolute = urlsplit(urljoin("https://site.invalid" + base + source_route.lstrip("/"), href))
+                origin_parts = urlsplit(origin)
+                has_supported_scheme = parts.scheme.lower() in {"http", "https"}
+                is_protocol_relative = not parts.scheme and bool(parts.netloc)
+                same_site = (
+                    (has_supported_scheme or is_protocol_relative)
+                    and parts.hostname is not None
+                    and parts.hostname.lower() == (origin_parts.hostname or "").lower()
+                )
+                if not same_site:
+                    continue
+                # urlsplit preserves an empty scheme for //host/path. Its path
+                # is already rooted at the site, so resolve it like an absolute URL.
+                absolute = parts
+            else:
+                absolute = urlsplit(
+                    urljoin("https://site.invalid" + base + source_route.lstrip("/"), href)
+                )
             path = unquote(absolute.path)
             if path.startswith(base):
                 route = "/" + path[len(base):]
@@ -101,10 +122,7 @@ def check_rendered_links(
                 errors.append(f"{source.relative_to(dist)}: missing local target: {href}")
                 continue
             fragment = unquote(absolute.fragment)
-            if not fragment:
-                continue
-            if target.suffix.lower() != ".html":
-                errors.append(f"{source.relative_to(dist)}: fragment on non-HTML target: {href}")
+            if not fragment or target.suffix.lower() != ".html":
                 continue
             target_parser = parsed_pages.get(target)
             if target_parser is None:
@@ -123,32 +141,63 @@ def check_rendered_links(
 
 
 def self_test() -> None:
-    """Prove a missing cross-page fragment is surfaced as an error."""
+    """Exercise scope, same-site absolute URLs, and static-resource fragments."""
     import tempfile
 
     with tempfile.TemporaryDirectory() as temp:
         dist = Path(temp)
         (dist / "a").mkdir()
         (dist / "b").mkdir()
-        (dist / "a" / "index.html").write_text('<a href="../b/#missing">go</a>', encoding="utf-8")
+        (dist / "a" / "index.html").write_text(
+            '<a href="../b/#missing">bad cross-page anchor</a>'
+            '<a href="https://site.invalid/base/b/#missing">bad same-site absolute anchor</a>'
+            '<a href="https://site.invalid/base/b/#present">valid same-site absolute anchor</a>'
+            '<a href="https://other.invalid/base/not-local">external site</a>'
+            '<a href="//site.invalid/base/b/#present">valid same-site protocol-relative anchor</a>'
+            '<a href="//site.invalid/base/b/#missing-relative">bad same-site protocol-relative anchor</a>'
+            '<a href="//site.invalid/base/missing#absent">bad same-site protocol-relative target</a>'
+            '<a href="//other.invalid/base/not-local#absent">external protocol-relative URL</a>'
+            '<a href="../manual.pdf#page=2">PDF page</a>',
+            encoding="utf-8",
+        )
         (dist / "b" / "index.html").write_text('<h1 id="present">target</h1>', encoding="utf-8")
-        checked, errors = check_rendered_links(dist, base="/")
-        if checked != 1 or not any("missing fragment #missing" in error for error in errors):
+        (dist / "manual.pdf").write_bytes(b"%PDF-1.4\n")
+        checked, errors = check_rendered_links(
+            dist, base="/base/", origin="https://site.invalid"
+        )
+        if (
+            checked != 7
+            or len(errors) != 4
+            or not any("missing fragment #missing in " in error for error in errors)
+            or not any("missing fragment #missing-relative in " in error for error in errors)
+            or not any("missing local target: //site.invalid/base/missing#absent" in error for error in errors)
+            or any("other.invalid" in error for error in errors)
+        ):
             raise SystemExit(f"self-test failed: checked={checked}, errors={errors}")
-    print("self-test passed: nonexistent cross-page anchor is rejected")
+        checked, errors = check_rendered_links(dist, base="/base/", scope="not-a-page")
+        if checked != 0 or not any("matched no rendered HTML pages" in error for error in errors):
+            raise SystemExit(f"scope self-test failed: checked={checked}, errors={errors}")
+    print(
+        "self-test passed: relative, same-site absolute, and same-site protocol-relative "
+        "targets/fragments are checked; external URLs and PDF fragments are skipped; "
+        "unmatched scope fails"
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dist", type=Path, default=Path(".vitepress/dist"))
     parser.add_argument("--base", default="/agent-book/")
+    parser.add_argument("--origin", default="https://g0-000.github.io")
     parser.add_argument("--scope", help="Only check links originating in this rendered page subtree")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
-    checked, errors = check_rendered_links(args.dist, base=args.base, scope=args.scope)
+    checked, errors = check_rendered_links(
+        args.dist, base=args.base, scope=args.scope, origin=args.origin
+    )
     source_note = f" (source scope: {args.scope})" if args.scope else ""
     print(f"checked {checked} local rendered links in {args.dist}{source_note}")
     for error in errors:
