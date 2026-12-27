@@ -17,10 +17,10 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
 ```
 
-本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属、快照以及拒绝前后的下游调用。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
+本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属、快照以及拒绝前后的下游调用。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
 
 ## 章节
 

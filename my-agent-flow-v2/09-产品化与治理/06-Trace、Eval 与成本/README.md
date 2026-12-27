@@ -1,60 +1,335 @@
 # 第 09.6 章　Trace、Eval 与成本
 
-[章节目录](../README.md#章节) · [agent_learning · 链路追踪、评估与成本](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/05_observability.md)
+[章节目录](../README.md#章节) · [接口权限与可观测评估](../../知识进阶/09-接口权限与可观测评估.md)
 
-**知识点**　结构化事件回答一次请求经过哪里，Eval 衡量结果或轨迹是否符合目标，成本记录模型及工具开销。
+一次本地运行产生了业务文件，怎么知道时间花在模型、工具还是归档？本章为三个步骤计时，将状态和用量来源写成一条可按 `run_id` 找回的 JSONL。随后用固定 Eval 用例检查输出约束。工程沿用 03 篇基线至 09.5 的同一目录，所有命令在 `my-agent-flow/backend` 执行。
 
-**动手观察**　为一次仿写运行写下 run_id、一个质量断言和可取得的开销字段，再比较原仓录制器与计费用量表的职责。
+## 1. 沿一次调用读 EvoFlow
 
-[本篇导航](../README.md)
+2026-12-28 核对 EvoFlow `400459d13`。先看实际入口，再看一次事件如何成为可查的行。
 
-## 0. 前置与目录结构
+| 阅读顺序 | 数据何时变化 | 教学落点与边界 |
+|---|---|---|
+| [lead_agent/agent.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/lead_agent/agent.py#L2033) → [lg_blind_span_patch.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/lg_blind_span_patch.py#L76) | 编译图包装器在流入口、第一次 yield 和退出埋点；用 `perf_counter()` 算间隔，退出事件在 finally 中发出。 | `trace.py` 只包装显式的本地阶段。一次阶段结束与第一次可见输出是两种观测。 |
+| [run_latency_trace.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/run_latency_trace.py#L595) → [recorder.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/recorder.py#L157) → [sqlite_store.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/sqlite_store.py#L472) | 事件带发生时刻和 thread；可附 trace_id。队列交给持久化函数，满时可丢；后者从行里取可选 run_id，record_trace_event 经配置开关调用 insert_trace_event 并提交 SQLite。 | `Trace.dump()` 只产生 JSON，`demo.py` 负责单写者 JSONL。教学实现没有后台队列或数据库；上游的 trace_id 和可选 run_id 也不能互换。 |
+| [工具中间件](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/middlewares/tool_error_handling_middleware.py#L874) → [record_tool_invocation](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/recorder.py#L180) → [insert_tool_invocation](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/observability/sqlite_store.py#L569) → [Gateway 工具列表](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/routers/observability.py#L390) | 中间件包住 handler，这条路径以墙钟相减；有 thread 时可记运行标识、结果状态和执行时长，读取侧按状态、时长等筛选。原仓可保存更多输入输出。 | 本章用可注入单调钟，主动缩小可写属性，`find_runs` 只按完整标识查本地文件。 |
+| [eval_engine.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/eval/eval_engine.py#L549) · [usage_ledger.py](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/usage_ledger.py#L249) | 评估执行与用量入账有各自入口。 | `eval/runner.py` 只算固定规则通过率；`Trace.add_tokens(n)` 只累加调用方明确取得的 token 数。 |
 
-**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
+旧版[诊断笔记](../../../my-agent-flow/11-身份组织与运维治理/04-Trace日志诊断与成本.md)把「完整时间线＋费用」作为学习目标，图中写了双参数计数与带参数导出。当前仿写入口是 `add_tokens(n)` 和 `dump()`。阅读 [agent-learning 20.5](../../../agent-learning/chapter_20_evaluation/05_observability.md) 的「支柱一：结构化日志」「支柱二：链路追踪」「支柱三：监控指标」，留意同一个工具名如何同时回答“哪一次调用失败”和“最近有多少失败”这两个不同问题。这决定了我们保留每阶段的状态，把跨样本聚合留给后续分析。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+## 2. 写代码前，先定观测口径
 
-**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
+**日志、Trace 和指标。** 一条日志回答某个时刻发生了什么。一次 Trace 用关联标识把相关工作串起来，Span 描述一段有起止的操作。指标把多个观测按明确口径归集，例如一次运行只给错误率的分子贡献 0 或 1。本例只有同一进程中的顺序阶段；标准分布式追踪还要传递上下文和父子标识。[OpenTelemetry 的 Trace 概念](https://opentelemetry.io/docs/concepts/signals/traces/)
 
-- `packages/harness/myagentflow/eval/` 中的 `runner.py`。
-- `packages/harness/myagentflow/observability/` 中的 `trace.py`。
-- `tests/chapters/` 中的 `test_ch11_05_eval.py`。
+**计时。** 墙钟适合回答“何时发生”，系统校时可能令读数倒退。单调钟没有日历意义，同一时钟两次读数的差才是持续时间。以秒取样，乘 1000 得毫秒，导出保留一位小数。结束点 `0` 合法，`None` 表示尚无结束点；读未结束快照只给 `ms: null`。若计时器倒退，把差值截成零会把采集失败混同于同刻结束。[Python 单调时钟](https://docs.python.org/3/library/time.html#time.monotonic)
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+**退出与异常。** 正常返回记 `ok`；异步任务收到 `asyncio.CancelledError` 记 `cancelled`；其余抛出记 `error`。记录业务结果后继续抛出原对象，调用者才能按取消或失败走各自路径。进入阶段时需要合法起点；结束时读钟错误只使 `ms` 缺测，同时置 `clock_error: true`，仍能看见业务结果。字段值属于本章约定。[Python 取消异常](https://docs.python.org/3/library/asyncio-exceptions.html#asyncio.CancelledError)
 
-## 1. 功能与知识点
+**属性与隐私。** 系统生成 `run_id/tokens` 和阶段的 `name/ms/status/clock_error`。业务属性只进入 `attributes`。仅允许 `usage_source` 是字面值 `fixture` 或 `provider`（最多 8 个字符），以及 `attempt` 是 1–100 的普通整数。最多两个字段，其他键、错误类型、嵌套对象、超长文本直接舍弃，不调用它们的字符串方法。输入、输出、异常全文、密码及访问令牌都不进入诊断。标识要由代码或 UUID 生成；格式检查不能识别伪装成合法标识的秘密，业务文本也不能拿来命名阶段。
 
-把一次运行的 trace、用量与质量评估关联到可复查的记录。
+**质量、延迟和费用。** Eval 的分母是固定用例总数，失败仍占一个样本；某个关键词命中只能证明片段存在。比较延迟要固定版本与任务，区分整次请求和单阶段，报告窗口、成功/错误/取消各多少、缺测多少、分位数算法和参与样本数。只有一次模型步骤时只能报告这一次的毫秒数。示例模型返回 7 个教学 token，没有真实服务用量拆分、价格版本、折扣或币种，无法据此对账。本章不算 p95，也不把缺测当 0。
 
-- Trace 串起一次运行，span 表示阶段。
-- 用量按模型与时间口径归集。
-- Eval 用固定输入和期望行为检查回归，成本与答案质量分别观察。
+## 3. 从 09.5 的目录继续 {#implementation}
 
-### 把评估做成可比较的实验
+本章新增或完整保存以下五个文件。若从空目录开始，先按 03 篇基线和其后各章正文依次保存到 09.5；09.7 与 10 篇不提供本章依赖。
 
-固定数据集版本、模型与参数、提示版本、工具集和评分规则。每次同时记录任务成功率、失败类型、首字与总耗时、输入输出用量；p95必须附样本数。检索、答案与工具轨迹分别评分，规则断言可离线运行，LLM裁判才需要调用模型并校准偏差。[LangSmith评估文档](https://docs.langchain.com/langsmith/evaluation)于2026-12-28复核。没有真实费率与用量数据时只报告计数，不估造账单。
+```text
+my-agent-flow/backend/
+├── packages/harness/myagentflow/
+│   ├── observability/trace.py
+│   ├── observability/demo.py
+│   └── eval/runner.py
+└── tests/chapters/
+    ├── test_trace_integrity.py
+    └── test_ch11_05_eval.py
+```
 
-### 原理与调用逻辑：轨迹质量不能由答案关键词代替
+### 3.1 保存阶段、计时和字段边界
 
-Case与score提供低成本回归起点，Trace与Span提供阶段观测。关键词命中可能发生在错误答案中，任务评价还要检查工具选择、参数、来源支持与最终业务状态。
+先读 `Trace.span` 的进入、抛出、finally 三处，再跟到 `Span.record`。手工构造 `Span(name, start, end, meta)` 仍接受原位置参数；起止必须是绝对值不超过 1e300 的有限普通数且同源、非倒序，否则抛出 `ValueError`。手工闭合区间缺少业务退出证据，状态为 `unknown`。按原方式调用 `span(name=...)`、`add_tokens(n)`、`dump()`，总量和原有字段仍可读。旧的任意元数据平铺方式取消：要读允许的值，改读 `attributes`。重复提供 Python 形参 `name` 会在调用处报错；手工 meta 内的同名键会被丢弃。这里的稳定性指连续读取同一状态；显式修改对象或新增阶段自然形成新的快照。
 
-**带着问题实现：** 同一任务固定输入比较不同版本，记录成功率、工具次数、延迟和费用。只记录可观察行为与结果，不依赖模型私有推理；评估模型的评分也需抽样人工校准。
+my-agent-flow/backend/packages/harness/myagentflow/observability/trace.py
 
-跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+```python
+"""一、文件说明
+    单进程 Trace 收集顺序阶段。计时、业务结果、应用属性分开编码。
 
-## 2. 最小实现 {#implementation}
+二、目录结构
+    observability/
+    ├── trace.py  ← 本文件：记录与导出
+    └── demo.py   固定模型、工具和归档示例
 
-读 recorder 到 Gateway 的 observability 入口和 usage_ledger，再到 eval_engine 查看评测执行和判分。
+三、关键方法
+    Span.ms       计算同一单调时钟上的毫秒差
+    Trace.span    随业务退出收尾
+    Trace.add_tokens / dump    累加计数 / 导出安全快照
+"""
+from __future__ import annotations
 
-### 2.1 本章实现步骤
+import asyncio
+import json
+import re
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 依次定义 `Case`、`score` 与 `run`；`run` 捕获单条用例异常并继续汇总。运行 `uv run pytest tests/chapters/test_ch11_05_eval.py -q`，检查必需片段全有才通过、缺一个就失败。
 
-answer_fn 是外部回调。单个用例抛错时记录该用例的名称、失败与 error，然后评下一条；失败用例仍计入 total，分母不会因异常变小。
+def _label(value: str) -> str:
+    """只接受调用方生成的短标识；错误消息不回显输入。"""
+    if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value):
+        raise ValueError("expected a short diagnostic identifier")
+    return value
+
+
+def _tokens(value: int) -> int:
+    """校验非负 64 位有符号整数范围，排除布尔值。"""
+    if type(value) is not int or not 0 <= value <= 2**63 - 1:
+        raise ValueError("invalid token count")
+    return value
+
+
+def _attributes(meta: object) -> dict:
+    """只复制两个封闭字段，不序列化或转字符串未知对象。"""
+    safe = {}
+    if type(meta) is dict:
+        for key, value in meta.items():
+            if type(key) is not str:
+                continue
+            if key == "usage_source" and type(value) is str and value in ("fixture", "provider"):
+                safe[key] = value
+            if key == "attempt" and type(value) is int and 1 <= value <= 100:
+                safe[key] = value
+    return safe
+
+
+def _tick(value: float) -> float:
+    """校验时钟读数；极大整数和非有限浮点数均不能进入 JSON。"""
+    if type(value) not in (int, float) or not -1e300 <= value <= 1e300:
+        raise ValueError("invalid clock reading")
+    return float(value)
+
+
+def _milliseconds(start: float, end: float) -> float:
+    """拒绝倒序区间，保留零结束点与零耗时。"""
+    elapsed = (_tick(end) - _tick(start)) * 1000
+    if elapsed < 0:
+        raise ValueError("clock moved backwards")
+    return elapsed
+
+
+@dataclass
+class Span:
+    """支持手工传入起止秒数；单凭结束点无法推断业务成功。"""
+
+    name: str
+    start: float = field(default_factory=time.monotonic)
+    end: float | None = None
+    meta: dict = field(default_factory=dict)
+    _outcome: str | None = field(default=None, init=False, repr=False)
+    _clock_error: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """在入口清理属性，并检查手工提供的区间。"""
+        _label(self.name)
+        _tick(self.start)
+        if self.end is not None:
+            _milliseconds(self.start, self.end)
+        self.meta = _attributes(self.meta)
+
+    @property
+    def ms(self) -> float | None:
+        """缺少结束点时返回 None；读取本身不再采时。"""
+        return None if self.end is None else _milliseconds(self.start, self.end)
+
+    @property
+    def status(self) -> str:
+        """报告实际退出原因，或手工区间的未结束 / 结果未知。"""
+        return self._outcome or ("open" if self.end is None else "unknown")
+
+    def _finish(self, outcome: str, clock: Callable[[], float]) -> None:
+        """收尾只采时；时钟故障留标记，避免掩盖业务退出原因。"""
+        self._outcome = outcome
+        with suppress(Exception):  # 计时器故障只使这一次耗时缺测。
+            end = clock()
+            _milliseconds(self.start, end)
+            self.end = end
+            return
+        self.end = None
+        self._clock_error = True
+
+
+    def record(self) -> dict:
+        """在输出边界重新过滤可变属性，仅导出系统字段及允许的值。"""
+        ms = self.ms
+        return {"name": _label(self.name), "ms": None if ms is None else round(ms, 1),
+                "status": self.status, "clock_error": self._clock_error,
+                "attributes": _attributes(self.meta)}
+
+
+@dataclass
+class Trace:
+    """一次运行的顺序阶段与 token 总数。clock 仅接受关键字注入。"""
+
+    run_id: str
+    spans: list[Span] = field(default_factory=list)
+    tokens: int = 0
+    clock: Callable[[], float] = field(default=time.monotonic, kw_only=True, repr=False)
+
+    def __post_init__(self) -> None:
+        """在开始工作前验证标识与初始计数。"""
+        _label(self.run_id)
+        _tokens(self.tokens)
+
+    @contextmanager
+    def span(self, name: str, **meta: object) -> Iterator[Span]:
+        """登记阶段；区分 asyncio 取消与其他异常，原对象继续传播。"""
+        span = Span(name, start=self.clock(), meta=meta)
+        self.spans.append(span)
+        outcome = "ok"
+        try:
+            yield span
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except BaseException:
+            outcome = "error"
+            raise
+        finally:
+            span._finish(outcome, self.clock)
+
+    def add_tokens(self, n: int) -> None:
+        """整次增量校验通过才更新总数。"""
+        self.tokens = _tokens(_tokens(self.tokens) + _tokens(n))
+
+    def dump(self) -> str:
+        """导出一条 JSON；读取不会结束阶段，也不会重新采时。"""
+        return json.dumps({"run_id": _label(self.run_id), "tokens": _tokens(self.tokens),
+                           "spans": [span.record() for span in self.spans]},
+                          ensure_ascii=False, allow_nan=False)
+```
+
+### 3.2 串起模型替身、工具和归档
+
+入口创建一个新标识。替身返回业务值及用量，工具取值的长度，归档以独占创建写下结果。模型 span 上的 `usage_source` 解释这 7 个 token 从哪来。成功或业务异常退出都尝试追加诊断；若编码也失败，原业务异常只加一条固定附注。正常完成后的导出失败会直接报告给调用者。JSONL 面向本地单写者，无并发写入、崩溃原子性或跨主机保证。
+
+my-agent-flow/backend/packages/harness/myagentflow/observability/demo.py
+
+```python
+"""一、文件说明
+    用一个固定返回值的模型替身演示阶段归因。业务产物和诊断文件独立。
+
+二、目录结构
+    observability/
+    ├── trace.py  记录阶段、属性与用量
+    └── demo.py   ← 本文件：本地运行和按 run_id 查阅
+
+三、关键方法
+    run_local      调用替身、工具并写产物，退出时追加诊断
+    find_runs      按完整运行标识读 JSONL
+    main           新建一次运行，或查询已有记录
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from contextlib import suppress
+from pathlib import Path
+from uuid import uuid4
+
+from .trace import Trace
+
+
+def fixed_model() -> tuple[str, int]:
+    """返回固定业务数据和随响应给出的教学用量。"""
+    return "delta", 7
+
+
+def _append_trace(directory: Path, trace: Trace) -> None:
+    """先完成序列化，再往单写者 JSONL 追加一整行。"""
+    line = trace.dump()
+    with (directory / "runs.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(line + "\n")
+
+
+def _export_failed_run(directory: Path, trace: Trace, original: BaseException) -> None:
+    """优先传播原业务异常；诊断也失败时留下固定附注。"""
+    with suppress(Exception):
+        _append_trace(directory, trace)
+        return
+    original.add_note("trace export failed")
+
+
+def run_local(directory: Path, trace: Trace) -> None:
+    """执行三个实际步骤；双重失败时在原业务异常上加固定诊断。"""
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        with trace.span("model", usage_source="fixture"):
+            value, count = fixed_model()
+            trace.add_tokens(count)
+        with trace.span("tool"):
+            size = len(value)
+        archive = directory / f"{trace.run_id}.txt"
+        with trace.span("archive"), archive.open("x", encoding="utf-8") as stream:
+            stream.write(f"{size}\n")
+    except BaseException as original:
+        _export_failed_run(directory, trace, original)
+        raise
+    _append_trace(directory, trace)
+
+
+def find_runs(directory: Path, run_id: str) -> list[dict]:
+    """逐行解码，按完整标识取本机示例的匹配记录。"""
+    with (directory / "runs.jsonl").open(encoding="utf-8") as stream:
+        return [row for line in stream if (row := json.loads(line))["run_id"] == run_id]
+
+
+def main() -> None:
+    """默认生成唯一标识并回读；--find 只查询已写入的标识。"""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--find")
+    args = parser.parse_args()
+    run_id = args.find
+    if run_id is None:
+        run_id = uuid4().hex
+        run_local(args.directory, Trace(run_id))
+    print(json.dumps(find_runs(args.directory, run_id), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+运行一次，打印按新标识回读的一条记录。顺序应为 model、tool、archive，状态均为 ok。实际毫秒数随机器变化，短步骤可能显示 0.0。
+
+```bash
+uv run python -m myagentflow.observability.demo tmp/ch09-trace
+```
+
+### 3.3 单独计算固定用例的通过率
+
+评测器会继续跑余下用例；发生异常的单条结果只存固定类别 `answer_failed`。评测用例的名字也使用测试人员预先给出的标签。Trace 在业务边界原样传播异常，Eval 在一批独立试题的边界隔离单条失败，两层的调用者不同。
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
+"""一、文件说明
+    Eval：固定用例 + 可判定的断言。
+    为什么不用「让模型打分」：模型评分每次都会飘，
+    回归测试需要的是稳定信号，哪怕它很粗糙。
+
+二、目录结构
+    packages/harness/myagentflow/eval/
+    ├── __init__.py
+    └── runner.py  ← 本文件
+
+三、关键方法
+    Case     一条评测用例：提示词与回答必须包含的片段。
+    score()  回答是否包含用例要求的全部片段。
+    run()    跑完全部用例并汇总；单条失败不影响其余用例。
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -63,108 +338,251 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Case:
+    """一条评测用例：提示词与回答必须包含的片段。"""
     name: str
     prompt: str
     must_contain: tuple[str, ...] = ()
+
 
 def score(case: Case, answer: str) -> bool:
     """回答是否包含用例要求的全部片段。"""
     return all(k in answer for k in case.must_contain)
 
+
 def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
+    """跑完全部用例并汇总；单条失败不影响其余用例。"""
     results = []
-    for case in cases:
+    for c in cases:
         try:
-            ok = score(case, answer_fn(case.prompt))
-        except Exception as exc:
-            results.append({"name": case.name, "ok": False, "error": str(exc)})
+            ok = score(c, answer_fn(c.prompt))
+        except Exception:
+            results.append({"name": c.name, "ok": False, "error": "answer_failed"})
             continue
-        results.append({"name": case.name, "ok": ok})
-    passed = sum(1 for result in results if result["ok"])
+        results.append({"name": c.name, "ok": ok})
+
+    # 每个用例单独记录结果，再计算总体通过率；用例列表为空时分母取 1，结果为零。
+    passed = sum(1 for r in results if r["ok"])
     return {"total": len(results), "passed": passed,
             "rate": round(passed / max(1, len(results)), 3), "results": results}
 ```
 
-用仿写 trace 记录一个示例阶段，再运行评测组件。编三条固定问题覆盖成功、边界和失败，每条保存期望及实际得分。
+## 4. 用反例验收
 
-仿写代码对照见 [`h:observability/trace.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/observability/trace.py)、[`h:eval/runner.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/eval/runner.py)、[`t:test_ch11_05_eval.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_05_eval.py)。
+先保存两个测试文件，再进入本节命令。先试着预判：若监测程序既看到业务失败又写不出诊断，调用方应当收到哪一个对象？
 
-### 按顺序保存本章文件
-
-评估用例记录质量；同一运行的 span 记录持续时间和属性。这两个结果使用不同的分母。
-
-`my-agent-flow/backend/packages/harness/myagentflow/observability/trace.py`
-
-```python
-"""Trace：一次运行的耗时与成本。"""
-from __future__ import annotations
-
-import json
-import time
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-
-
-@dataclass
-class Span:
-    """一段耗时：名称、起止时间、附加字段。"""
-    name: str
-    start: float = field(default_factory=time.time)
-    end: float | None = None
-    meta: dict = field(default_factory=dict)
-
-    @property
-    def ms(self) -> float:
-        return ((self.end or time.time()) - self.start) * 1000
-
-
-@dataclass
-class Trace:
-    """一次运行的 span 集合与 token 计数，提供计时的上下文管理器。"""
-    run_id: str
-    spans: list[Span] = field(default_factory=list)
-    tokens: int = 0
-
-    @contextmanager
-    def span(self, name: str, **meta):
-        s = Span(name=name, meta=meta)
-        try:
-            yield s
-        finally:
-            s.end = time.time()
-            self.spans.append(s)
-
-    def add_tokens(self, n: int) -> None:
-        self.tokens += n
-
-    def dump(self) -> str:
-        return json.dumps({
-            "run_id": self.run_id,
-            "tokens": self.tokens,
-            "spans": [{"name": s.name, "ms": round(s.ms, 1), **s.meta} for s in self.spans],
-        }, ensure_ascii=False)
-```
-
-## 3. 内嵌测试
-
-本节测试命令均在 `my-agent-flow/backend` 执行。
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_05_eval.py -q
-```
-
-可从一次运行找回相关观测，评测结果含可解释的通过条件，为成本声明保留用量单位和记录来源。
-
-### 3.1 完整测试文件（可直接保存后运行）
-
-`my-agent-flow/backend/tests/chapters/test_ch11_05_eval.py`
+my-agent-flow/backend/tests/chapters/test_trace_integrity.py
 
 ```python
 """一、文件说明
-    11/05 评测：通过率与异常隔离。
+    09.6 从时钟、业务退出、JSON 字段和本地文件四个边界检查阶段记录。
+
+二、覆盖
+    test_clock_and_snapshot        墙钟倒退、未结束与稳定快照
+    test_direct_interval           手工零结束点、未知结果和倒序区间
+    test_invalid_input             非法时刻、标识和没有元数据的手工记录
+    test_attributes                保留字段冲突、封闭值域、可变字段复核
+    test_token_contract            非法增量与溢出不会污染累计值
+    test_business_exit             错误与取消均保留原对象
+    test_task_cancel               真实任务在等待点取消也能收尾
+    test_close_clock_failure       计时器失效独立于业务结果
+    test_local_chain               两次运行的业务产物、用量来源和精确查询
+    test_double_failure            归档与诊断同时失败仍抛原异常
+
+三、运行
+    uv run pytest tests/chapters/test_trace_integrity.py -q
+"""
+import asyncio
+import json
+import time
+
+import pytest
+from myagentflow.observability import demo
+from myagentflow.observability.trace import Span, Trace
+
+
+def ticks(*values):
+    """构造只按给定次序报时的单调钟；多读一次就会失败。"""
+    return iter(values).__next__
+
+
+def test_clock_and_snapshot(monkeypatch):
+    """墙钟回拨；开始和结束只各采单调钟一次。"""
+    assert Trace("default").clock is time.monotonic
+    monkeypatch.setattr(time, "time", ticks(100, 90))
+    trace = Trace("r1", clock=ticks(-0.125, 0))
+    with trace.span(name="work") as span:
+        assert time.time() == 100
+        assert span.ms is None
+        first = trace.dump()
+        assert first == trace.dump()
+        assert json.loads(first)["spans"][0]["status"] == "open"
+        assert time.time() == 90
+    assert span.end == 0 and span.ms == 125
+    final = trace.dump()
+    assert final == trace.dump()
+    assert json.loads(final)["spans"] == [
+        {"name": "work", "status": "ok", "ms": 125, "attributes": {}, "clock_error": False}]
+
+
+def test_direct_interval():
+    """零既可作结束也可作起点；手工闭合区间没有业务结果。"""
+    assert Span("work", -1, 0).ms == 1000
+    assert Span("work", 0, 0).ms == 0
+    assert Span("work", 0, 0).status == "unknown"
+    assert Span("work", 0).status == "open"
+    with pytest.raises(ValueError, match="backwards"):
+        Span("work", 100, 90)
+
+
+def test_invalid_input():
+    """拒绝非有限时刻和越界标识；不接受自由文本属性容器。"""
+    for bad in (False, "0", float("nan"), float("inf"), 10**400):
+        with pytest.raises(ValueError):
+            Span("work", start=bad)
+        with pytest.raises(ValueError):
+            Span("work", start=0, end=bad)
+    for label in ("", "x" * 65, "multi\nline", "../other"):
+        with pytest.raises(ValueError):
+            Trace(label)
+        with pytest.raises(ValueError):
+            Span(label)
+    assert Span("work", 0, meta=["password"]).record()["attributes"] == {}
+
+
+def test_attributes():
+    """未知、保留、越界和不可编码的值都在输出前丢弃。"""
+    collision = {"name": "wrong", "ms": -99, "run_id": "wrong", "status": "wrong",
+                 "tokens": 99, "clock_error": True, "attributes": {"secret": "wrong"}}
+    raw = {**collision, "usage_source": "fixture", "attempt": 100,
+           "prompt": "private prompt", "output": "private output",
+           "password": "private password", "token": "private token", "bad": object()}
+    span = Span("actual", 1, 2, raw)
+    trace = Trace("r2", [span], 3)
+    assert json.loads(trace.dump()) == {"run_id": "r2", "tokens": 3, "spans": [
+        {"name": "actual", "ms": 1000, "status": "unknown", "clock_error": False,
+         "attributes": {"usage_source": "fixture", "attempt": 100}}]}
+    for bad in (None, object(), True, 0, 101, "x" * 500, {"password": "bad"}):
+        span.meta.update(usage_source=bad, attempt=bad, prompt=object())
+        assert json.loads(trace.dump())["spans"][0]["attributes"] == {}
+    trace = Trace("r3", clock=ticks(1, 2))
+    with trace.span("tool", ms=-99, status="wrong", attempt=1, usage_source="provider"):
+        pass
+    assert json.loads(trace.dump())["spans"][0] == {
+        "name": "tool", "status": "ok", "ms": 1000, "clock_error": False,
+        "attributes": {"attempt": 1, "usage_source": "provider"}}
+
+
+def test_token_contract():
+    """校验初值、零增量、普通累计和 64 位溢出。"""
+    trace = Trace("count")
+    for n in (0, 2, 3):
+        trace.add_tokens(n)
+    for bad in (True, -1, 2.5, "3", None, 2**63):
+        with pytest.raises(ValueError):
+            trace.add_tokens(bad)
+        with pytest.raises(ValueError):
+            Trace("count", tokens=bad)
+        assert trace.tokens == 5
+    trace.add_tokens(2**63 - 1 - 5)
+    with pytest.raises(ValueError):
+        trace.add_tokens(1)
+    assert trace.tokens == 2**63 - 1
+
+
+@pytest.mark.parametrize(("error", "status"), [
+    (ValueError("private prompt"), "error"), (asyncio.CancelledError("private token"), "cancelled")])
+def test_business_exit(error, status):
+    """同一个异常越过阶段；结果和耗时保留，异常文本不进 JSON。"""
+    trace = Trace("fail", clock=ticks(1, 1.25))
+    with (
+        pytest.raises(type(error)) as caught,
+        trace.span("tool", output=object(), usage_source=object()),
+    ):
+        raise error
+    assert caught.value is error
+    assert "private" not in trace.dump()
+    assert json.loads(trace.dump())["spans"] == [
+        {"name": "tool", "ms": 250, "status": status, "attributes": {}, "clock_error": False}]
+
+
+@pytest.mark.asyncio
+async def test_task_cancel():
+    """任务进入等待点后由调用方取消，用事件同步代替等待固定时长。"""
+    trace = Trace("task", clock=ticks(0, 0))
+    started = asyncio.Event()
+
+    async def work():
+        """通知调用方已进入阶段，随后保持可取消的等待。"""
+        with trace.span("tool"):
+            started.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(work())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    assert trace.spans[0].status == "cancelled" and trace.spans[0].ms == 0
+
+
+def test_close_clock_failure():
+    """回退与读钟异常都使耗时缺测，不会伪造零或替换业务错误。"""
+    for clock in (ticks(2, 1), ticks(2)):
+        trace = Trace("clock", clock=clock)
+        error = RuntimeError("original")
+        with pytest.raises(RuntimeError) as caught, trace.span("tool"):
+            raise error
+        assert caught.value is error
+        assert json.loads(trace.dump())["spans"] == [
+            {"name": "tool", "status": "error", "ms": None, "attributes": {}, "clock_error": True}]
+
+
+def test_local_chain(tmp_path):
+    """两个 run 在同一 JSONL 中精确匹配；产物属于归档文件。"""
+    for run_id in ("run-a", "run-ab"):
+        demo.run_local(tmp_path, Trace(run_id, clock=ticks(1, 1.25, 2, 2.5, 3, 4)))
+    assert demo.find_runs(tmp_path, "run") == []
+    row, = demo.find_runs(tmp_path, "run-a")
+    assert row["run_id"] == "run-a" and row["tokens"] == 7
+    assert [(s["name"], s["status"], s["ms"]) for s in row["spans"]] == [
+        ("model", "ok", 250), ("tool", "ok", 500), ("archive", "ok", 1000)]
+    assert row["spans"][0]["attributes"] == {"usage_source": "fixture"}
+    assert (tmp_path / "run-a.txt").read_text() == "5\n"
+    assert "delta" not in (tmp_path / "runs.jsonl").read_text()
+    with pytest.raises(FileExistsError):
+        demo.run_local(tmp_path, Trace("run-a"))
+    assert demo.find_runs(tmp_path, "run-a")[-1]["spans"][-1]["status"] == "error"
+
+
+def test_double_failure(tmp_path, monkeypatch):
+    """模拟业务失败叠加 JSON 编码失败；业务异常按原对象返回。"""
+    problem = KeyError("business secret")
+
+    def broken_model():
+        """抛出可按身份比对的业务异常。"""
+        raise problem
+
+    def broken_dump():
+        """让诊断输出失败，验证固定附注且不会落半行。"""
+        raise TypeError("private encoding detail")
+
+    trace = Trace("double", clock=ticks(1, 2))
+    monkeypatch.setattr(demo, "fixed_model", broken_model)
+    monkeypatch.setattr(trace, "dump", broken_dump)
+    with pytest.raises(KeyError) as caught:
+        demo.run_local(tmp_path, trace)
+    assert caught.value is problem and problem.__notes__ == ["trace export failed"]
+    assert trace.spans[0].status == "error" and trace.spans[0].ms == 1000
+    assert not (tmp_path / "runs.jsonl").exists()
+```
+
+my-agent-flow/backend/tests/chapters/test_ch11_05_eval.py
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch11_05_eval.py
+"""一、文件说明
+    09.6 固定用例评测：通过率与异常隔离。
 
 二、覆盖
     test_eval()  通过率按用例算；模型异常记 error 而不是整体崩。
@@ -185,49 +603,51 @@ def test_eval():
     assert report["passed"] == 1 and report["rate"] == 0.5
 
     def boom(_p):
+        """让每个用例失败，检查失败计入分母且响应独立。"""
         raise RuntimeError("model down")
 
     report = run(cases, boom)
     assert report["passed"] == 0 and all("error" in r for r in report["results"])
+    assert report["total"] == len(report["results"]) == 2 and report["rate"] == 0
+    assert all(r["error"] == "answer_failed" for r in report["results"])
 ```
 
-## 4. 验收
+1. 检查计时、属性与退出。固定单调钟让三个步骤分别得到 250、500、1000 ms；另有真实 asyncio 任务在等待点被取消。双重失败检查异常对象身份及固定附注。
 
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+```bash
+uv run pytest tests/chapters/test_trace_integrity.py -q
+```
+
+2. 检查 Eval 分母与隐私。先有一个用例通过，再让两个用例同时失败，后者仍产生两个可判别的结果。
 
 ```bash
 uv run pytest tests/chapters/test_ch11_05_eval.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
-
-### 4.1 空目录验收命令
+3. 回归到目前为止的全部章节。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_05_eval.py -q
+uv run pytest -q
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+**动手改变一个条件。** 将测试输入中的 `attempt=1` 改为 101，先观察断言如何指出属性消失，再恢复。用首次打印的完整标识作为 `--find` 的值可重查同一记录；部分标识返回空列表。再次用同一标识归档时，独占创建失败，诊断行的末段显示 error。测试全部使用临时目录，数值来自替身或显式时钟。
 
-## 5. 完整化与边界
+## 5. 排障与边界
 
-仿写有轻量 trace 与 eval 组件。真实用量费率、模型账单、多阶段观测与产品 dashboard 各需自己的证据。
+| 观察到的现象 | 如何定位 |
+|---|---|
+| ms 为 null | 先看状态 open，再看 clock_error。后者要求检查计时器的读数、单位和起止源；0.0 表示测得一个可舍入到零的时长。 |
+| 字段消失或出现异常文本 | 查看 attributes 的键和值域；将异常消息或业务文本写入标识会违反调用契约。旧实现的顶层自定义字段应迁移到允许字段。 |
+| 业务文件存在但没有对应诊断 | 查导出路径、写入错误和异常附注。导出与业务写入分两步；重试前先确认归档状态。 |
+| Eval 通过、业务仍错 | 检查规则是否只命中关键词；把来源支持、工具参数和产物内容拆成可验证的业务断言。 |
+| 想把一条慢记录当作 p95 或账单 | 查任务数、缺测数、分组与真实供应商用量。需要真实费率、分布式传递、生产负载或远端导出时，应独立接线验收。 |
 
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+### 从本地样本走向离线评估
 
-### 5.1 业界观测与评估工具对照（扩展阅读，非本章实现）
+把一次失败加入固定数据集，写明输入、预期工具、产物检查和判分规则。比较版本时固定模型参数、提示版本与工具集；分别计算检索、答案、工具轨迹的得分。规则断言可以离线运行，模型裁判还需检查与人工评分的一致性。先看用例数和失败原因，再决定质量是否真的变化。
 
-本章的最小 trace/eval 是教学契约。生产中常见三类现成工具，它们不改变本章概念，提供采集或评估设施，仍需设计指标与用例：
+需要对照现成平台的职责时，可读 LangSmith 的数据集与离线实验，以及 Langfuse 的运行记录与阶段视图。本章所有命令都在本机运行。资料核对日期为 2026-12-28。[LangSmith Evaluation](https://docs.langchain.com/langsmith/evaluation) · [Langfuse Observability](https://langfuse.com/docs/observability/overview)
 
-| 工具 | 定位 | 官方资料（2026-12-28 查阅） | 与本章的对应 |
-|---|---|---|---|
-| OpenTelemetry | 供应商中立的 traces/metrics/logs 标准，SDK + OTLP 导出 | <https://opentelemetry.io/docs/what-is-opentelemetry/> | 为 `Trace`/`Span` 提供标准模型；跨服务串联仍需埋点、传播上下文和配置导出 |
-| LangSmith | LangChain 官方观测与评估平台，含数据集与回归评测 | <https://docs.langchain.com/langsmith/evaluation> | `eval/runner.py` 的平台版：用例→数据集→回归报告 |
-| Langfuse | 开源 LLM 观测与评估，可自托管 | <https://langfuse.com/docs/> | 同上，按开源/自托管与 SaaS 取舍 |
+### 跨章关联：前缀缓存诊断 {#audit-cache-diagnostics-related}
 
-评估方法上，本章用「必须包含片段」的确定性判分；业界还常用 LLM 当裁判（LLM-as-judge）与轨迹评估（检查工具调用序列是否合理），规则式轨迹评估可以离线执行，LLM裁判才需要模型；本章没有实现这两类扩展。EvoFlow 侧的对应观测实现在 `backend/packages/harness/evoflow/observability/cache_metrics.py`（前缀缓存诊断），已在 02.1 与下方跨章关联引用。
-
-## 跨章关联：前缀缓存诊断 {#audit-cache-diagnostics-related}
-
-供应商前缀缓存的命中诊断与风险分类见[02.1 前缀缓存命中诊断](../../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/01-Context%20Window%20%E4%B8%8E%E9%A2%84%E7%AE%97/README.md#audit-cache-diagnostics)。本节的成本/观测概念可供阅读该指标；此处不宣称仿写已有相同诊断。
+[02.1 前缀缓存命中诊断](../../02-上下文与短期记忆/01-Context%20Window%20与预算/README.md#audit-cache-diagnostics)介绍供应商返回字段及分母。缓存诊断依赖相应来源，本章固定替身只演示用量归属。后续 [10.3 发布与回归](../../10-综合集成与验收/03-发布、回归与运维/README.md#implementation)会沿用本地排障证据。

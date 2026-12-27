@@ -45,27 +45,10 @@
 
 ### 2.1 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 创建或修改 `run`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q`，确认通过率按用例算；模型异常记 error 而不是整体崩。
+沿用 [09.6 的评测器和三阶段诊断](../../09-产品化与治理/06-Trace、Eval%20与成本/README.md#implementation)，将固定用例通过率与本地阶段结果分别登记。评测回调异常保留固定类别 `answer_failed`；诊断按 run_id 回读。检查诊断和评测时，在 backend 执行以下命令。
 
-下方先读关键逻辑。完整文件以本章注明的保存路径为准，已保存的测试可原样复用。
-
-my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
-
-```python
-def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
-    """跑完全部用例并汇总；单条失败不影响其余用例。"""
-    results = []
-    for c in cases:
-        try:
-            ok = score(c, answer_fn(c.prompt))
-        except Exception as exc:
-            results.append({"name": c.name, "ok": False, "error": str(exc)})
-            continue
-        results.append({"name": c.name, "ok": ok})
-
-    passed = sum(1 for r in results if r["ok"])
-    return {"total": len(results), "passed": passed,
-            "rate": round(passed / max(1, len(results)), 3), "results": results}
+```bash
+uv run pytest tests/chapters/test_trace_integrity.py tests/chapters/test_ch11_05_eval.py -q
 ```
 
 例如先填一行：`通知去重 | 08.4 Notifier.send | 同键第二次 skipped | 本地通过 | 真渠道送达未验证`。只有同一提交、同一入口、同一可观察结果才可标成通过，空白不是通过。再选工具、知识和通知各一项，记录项目文件、对应入口、可运行用例和剩余范围。找不到入口时保留待验收状态。
