@@ -309,61 +309,103 @@ uv run python -m myagentflow.observability.demo tmp/ch09-trace
 
 ### 3.3 单独计算固定用例的通过率
 
-评测器会继续跑余下用例；发生异常的单条结果只存固定类别 `answer_failed`。评测用例的名字也使用测试人员预先给出的标签。Trace 在业务边界原样传播异常，Eval 在一批独立试题的边界隔离单条失败，两层的调用者不同。
+为什么先验题？原实现用 `all` 检查所有片段。给它零个片段时，循环一次也不执行，于是空约束和 `None` 竟得到 1/1。给空集指定分母 1 同样掩盖了配置错误。先构造题，再运行，最后判分。公开题号、提示和每个片段都须为非空白文本；无约束、空批、重复题号及错误元素在答题前抛出 ValueError。片段列表会复制为不可变元组。给 score 传非 Case，或给 run 传非序列／不可调用对象会抛 TypeError。
+
+一次有效执行固定分母：非空文本缺片段记 mismatch，空白或非文本记 invalid_answer，回答回调抛普通异常记 answer_failed。score 直接返回布尔值，run 另外保留失败类别。取消和系统中断向上传播，此时没有完成的批报告。用例名是公开的合成标识，请勿写入业务数据。评测器会继续跑余下用例；发生异常的单条结果只存固定类别 `answer_failed`。评测用例的名字也使用测试人员预先给出的标签。Trace 在业务边界原样传播异常，Eval 在一批独立试题的边界隔离单条失败，两层的调用者不同。
 
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 """一、文件说明
-    Eval：固定用例 + 可判定的断言。
-    为什么不用「让模型打分」：模型评分每次都会飘，
-    回归测试需要的是稳定信号，哪怕它很粗糙。
+    执行前验证整批题目。执行中隔离回答函数的普通异常，保留每题的分母。
 
 二、目录结构
-    packages/harness/myagentflow/eval/
-    ├── __init__.py
-    └── runner.py  ← 本文件
+    eval/runner.py ← 本文件：用例契约、单题执行、片段汇总。
 
 三、关键方法
-    Case     一条评测用例：提示词与回答必须包含的片段。
-    score()  回答是否包含用例要求的全部片段。
-    run()    跑完全部用例并汇总；单条失败不影响其余用例。
+    Case 固定题号、输入和片段。
+    evaluate_one 只向被评函数提供提示，给判定器提供回答。
+    score 检查有意义的片段约束。
+    run 校验题集并汇总逐题结果。
 """
-from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class Case:
-    """一条评测用例：提示词与回答必须包含的片段。"""
+    """公开题号和非空提示对应至少一条非空片段约束。"""
+
     name: str
     prompt: str
     must_contain: tuple[str, ...] = ()
 
+    def __post_init__(self):
+        """构造时冻结规则；兼容以列表给出片段的调用者。"""
+        if not all(type(s) is str and s.strip() for s in (self.name, self.prompt)):
+            raise ValueError("invalid case metadata")
+        if not isinstance(self.must_contain, (tuple, list)) or not self.must_contain:
+            raise ValueError("missing constraints")
+        if not all(type(s) is str and s.strip() for s in self.must_contain):
+            raise ValueError("invalid constraint")
+        object.__setattr__(self, "must_contain", tuple(self.must_contain))
 
-def score(case: Case, answer: str) -> bool:
-    """回答是否包含用例要求的全部片段。"""
-    return all(k in answer for k in case.must_contain)
+
+def score(case: Case, answer: object) -> bool:
+    """只有非空文本可能命中全部片段；无效题目属于配置错误。"""
+    if not isinstance(case, Case):
+        raise TypeError("invalid case")
+    return (
+        type(answer) is str
+        and bool(answer.strip())
+        and all(fragment in answer for fragment in case.must_contain)
+    )
 
 
-def run(cases: list[Case], answer_fn: Callable[[str], str]) -> dict:
-    """跑完全部用例并汇总；单条失败不影响其余用例。"""
+def evaluate_one(prompt: str, answer_fn: Callable, judge: Callable[[str], str]) -> str:
+    """捕获边界只包住被评实现；判定器自身的程序错误留给调用者处理。"""
+    try:
+        answer = answer_fn(prompt)
+    except CancelledError:
+        raise
+    except Exception:
+        return "answer_failed"
+    if type(answer) is not str or not answer.strip():
+        return "invalid_answer"
+    return judge(answer)
+
+
+def run(cases: Sequence[Case], answer_fn: Callable[[str], object]) -> dict:
+    """先快照并校验整批，再按输入顺序统计，失败也占一个样本。"""
+    if not isinstance(cases, Sequence) or not callable(answer_fn):
+        raise TypeError("invalid evaluation configuration")
+    batch = tuple(cases)
+    if not batch or not all(isinstance(case, Case) for case in batch):
+        raise ValueError("invalid case batch")
+    if len({case.name for case in batch}) != len(batch):
+        raise ValueError("duplicate case id")
+
     results = []
-    for c in cases:
-        try:
-            ok = score(c, answer_fn(c.prompt))
-        except Exception:
-            results.append({"name": c.name, "ok": False, "error": "answer_failed"})
-            continue
-        results.append({"name": c.name, "ok": ok})
-
-    # 每个用例单独记录结果，再计算总体通过率；用例列表为空时分母取 1，结果为零。
-    passed = sum(1 for r in results if r["ok"])
-    return {"total": len(results), "passed": passed,
-            "rate": round(passed / max(1, len(results)), 3), "results": results}
+    for case in batch:
+        reason = evaluate_one(
+            case.prompt,
+            answer_fn,
+            lambda a, c=case: "pass" if score(c, a) else "mismatch",
+        )
+        row = {"name": case.name, "ok": reason == "pass"}
+        if reason != "pass":
+            row["error"] = reason
+        results.append(row)
+    passed = sum(row["ok"] for row in results)
+    return {
+        "total": len(batch),
+        "passed": passed,
+        "rate": round(passed / len(batch), 3),
+        "results": results,
+    }
 ```
 
 ## 4. 用反例验收
@@ -587,16 +629,25 @@ my-agent-flow/backend/tests/chapters/test_ch11_05_eval.py
 二、覆盖
     test_eval()  通过率按用例算；模型异常记 error 而不是整体崩。
 
+    test_configuration  整批预检，无效题不执行。
+    test_results  区分执行、返回类型与断言错误，保护错误文本。
+    test_interrupt  取消和系统中断保留原对象。
+
 三、运行
     uv run pytest tests/chapters/test_ch11_05_eval.py -q
 """
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import CancelledError
+
+import pytest
+from myagentflow.eval.runner import Case, run, score
+
 
 def test_eval():
     """通过率按用例算；模型异常记 error 而不是整体崩。"""
-    from myagentflow.eval.runner import Case, run
 
     cases = [Case("a", "x", ("你好",)), Case("b", "y", ("再见",))]
     report = run(cases, lambda p: "你好")
@@ -610,6 +661,77 @@ def test_eval():
     assert report["passed"] == 0 and all("error" in r for r in report["results"])
     assert report["total"] == len(report["results"]) == 2 and report["rate"] == 0
     assert all(r["error"] == "answer_failed" for r in report["results"])
+
+
+def test_configuration():
+    """晚出现的坏题或重复 ID 也要在调用回答函数之前报错。"""
+    with pytest.raises(ValueError):
+        run([Case("empty", "p")], lambda _: None)
+    for args in [
+        ("", "p", ("a",)),
+        ("x", None, ("a",)),
+        ("x", "p", "a"),
+        ("x", "p", [" "]),
+        ("x", "p", [1]),
+    ]:
+        with pytest.raises(ValueError):
+            Case(*args)
+    terms = ["a"]
+    c = Case("a", "p", terms)
+    terms.clear()
+    assert c.must_contain == ("a",)
+    calls = []
+    for batch in ([], [c, c], [c, "x"]):
+        with pytest.raises(ValueError):
+            run(batch, calls.append)
+    assert calls == []
+    with pytest.raises(TypeError):
+        run(None, calls.append)
+    with pytest.raises(TypeError):
+        run([c], None)
+    with pytest.raises(TypeError):
+        score(None, "a")
+
+
+def test_results():
+    """四种出口各占一行，重复执行产生相同的可公开报告。"""
+    answers = {"ok": "abcd", "miss": "ab", "invalid": None}
+
+    def answer(prompt):
+        """缺少映射时生成带私有消息的业务异常。"""
+        if prompt not in answers:
+            raise KeyError("sensitive sample")
+        return answers[prompt]
+
+    cases = [Case(key, key, ("ab", "cd")) for key in (*answers, "down")]
+    for invalid in (None, {}, b"abcd", 42, "", " "):
+        assert score(cases[0], invalid) is False
+    report = run(cases, answer)
+    assert report == run(cases, answer)
+    assert (report["total"], report["passed"], report["rate"]) == (4, 1, 0.25)
+    assert [r.get("error") for r in report["results"]] == [
+        None,
+        "mismatch",
+        "invalid_answer",
+        "answer_failed",
+    ]
+    assert "sensitive" not in str(report)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [CancelledError(), asyncio.CancelledError(), KeyboardInterrupt(), SystemExit()],
+)
+def test_interrupt(exc):
+    """取消和进程级中断必须从批处理传播出去。"""
+
+    def interrupted(_):
+        """抛出调用者用来核对身份的同一对象。"""
+        raise exc
+
+    with pytest.raises(type(exc)) as caught:
+        run([Case("a", "p", ("x",))], interrupted)
+    assert caught.value is exc
 ```
 
 1. 检查计时、属性与退出。固定单调钟让三个步骤分别得到 250、500、1000 ms；另有真实 asyncio 任务在等待点被取消。双重失败检查异常对象身份及固定附注。
@@ -644,7 +766,7 @@ uv run pytest -q
 
 ### 从本地样本走向离线评估
 
-把一次失败加入固定数据集，写明输入、预期工具、产物检查和判分规则。比较版本时固定模型参数、提示版本与工具集；分别计算检索、答案、工具轨迹的得分。规则断言可以离线运行，模型裁判还需检查与人工评分的一致性。先看用例数和失败原因，再决定质量是否真的变化。
+在 [10.5 离线逐题回归](../../10-综合集成与验收/05-离线逐题回归/README.md#implementation) 中，先冻结题目与门槛，再按相同题号查找回退。把一次失败加入固定数据集，写明输入、预期工具、产物检查和判分规则。比较版本时固定模型参数、提示版本与工具集；分别计算检索、答案、工具轨迹的得分。规则断言可以离线运行，模型裁判还需检查与人工评分的一致性。先看用例数和失败原因，再决定质量是否真的变化。
 
 需要对照现成平台的职责时，可读 LangSmith 的数据集与离线实验，以及 Langfuse 的运行记录与阶段视图。本章所有命令都在本机运行。资料核对日期为 2026-12-28。[LangSmith Evaluation](https://docs.langchain.com/langsmith/evaluation) · [Langfuse Observability](https://langfuse.com/docs/observability/overview)
 
