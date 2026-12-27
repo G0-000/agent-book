@@ -2,7 +2,7 @@
 
 [上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
 
-学习阶段为「多功能协作」。拆成 research 与 draft 两个节点，草稿只能收到显式依赖的结果。
+学习阶段为「多功能协作」。先把任务拆成有依赖的节点，校验后串行执行；当前动作是零参数函数，显式依赖产物传递是后续扩展目标。
 
 **本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
@@ -20,7 +20,7 @@
 uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
-这个实验验证两个本地节点的次序、数据传递和非法图处理。子代理隔离、跨服务 A2A、失败补偿需要各自的入口证据。
+本篇练习验证本地节点的次序、失败续跑和非法图处理；自动依赖数据注入尚未实现。子代理隔离、跨服务 A2A、失败补偿需要各自的入口证据。
 
 ## 章节
 
