@@ -299,6 +299,11 @@ class MemoryUpdateQueue:
             self._local.row_factory = sqlite3.Row
             weakref.finalize(self, self._local.close)
 
+    @property
+    def persistent(self) -> bool:
+        """教学用内存队列独享连接；只有持久队列能与记忆回执共享写事务。"""
+        return self._local is None
+
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         # 持久队列复用 atom 仓储事务；模型调用在事务之外。
@@ -580,6 +585,73 @@ def flush_queue(
     return stats
 ```
 
+
+先保存抽取意图与跨库转交代码。应用库中的回答和意图同事务提交。记忆库中的事件回执与入队也同事务提交，两次提交之间可安全重试。
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/exchange_outbox.py`
+
+```python
+"""在应用库保存抽取意图，再可靠地交给另一个 SQLite 文件中的记忆队列。"""
+from __future__ import annotations
+
+import uuid
+
+from myagentflow.memory import store
+from myagentflow.memory.queue import MemoryUpdateQueue
+from myagentflow.persistence.chat_message_repositories import insert_message
+from myagentflow.persistence.db import db_connection_lock, get_db
+
+_OUTBOX = """
+CREATE TABLE IF NOT EXISTS memory_exchange_outbox (
+    event_id TEXT NOT NULL UNIQUE, namespace TEXT NOT NULL,
+    thread_id TEXT NOT NULL, body TEXT NOT NULL
+)
+"""
+
+
+def archive_exchange(namespace: str, thread_id: str, question: str, answer: str) -> None:
+    """成功回答和抽取意图同生共灭；空回答延用聊天网关的跳过规则。"""
+    if not answer.strip():
+        return
+    body = f"用户：{question.strip()}\n助手：{answer.strip()}"
+    with db_connection_lock():
+        db = get_db()
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(_OUTBOX)
+            insert_message(db, thread_id, "assistant", answer)
+            # 新建唯一事件号。会话删除重建后 seq 可以复用，不能仅凭 seq 去重。
+            db.execute("INSERT INTO memory_exchange_outbox VALUES (?, ?, ?, ?)",
+                       (uuid.uuid4().hex, namespace, thread_id, body))
+
+
+def relay_exchanges(queue: MemoryUpdateQueue, *, limit: int = 32) -> int:
+    """按归档顺序转交一页意图。queue 必须是共享持久队列，回执与入队才能共同提交。"""
+    if limit < 1:
+        raise ValueError("limit 必须为正整数")
+    if not queue.persistent:
+        raise ValueError("转交需要持久队列")
+    with db_connection_lock():
+        db = get_db()
+        db.execute(_OUTBOX)
+        rows = db.execute("SELECT event_id, namespace, thread_id, body FROM memory_exchange_outbox "
+                          "ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+    for event_id, namespace, thread_id, body in rows:
+        # 第一笔事务在记忆库中。入队失败时回滚回执；入队成功后即使进程退出也能识别重放。
+        with store.memory_transaction() as target:
+            target.execute("CREATE TABLE IF NOT EXISTS memory_exchange_receipts "
+                           "(event_id TEXT PRIMARY KEY NOT NULL)")
+            fresh = target.execute("INSERT OR IGNORE INTO memory_exchange_receipts VALUES (?)", (event_id,))
+            if fresh.rowcount:
+                queue.enqueue(namespace, body, thread_id=thread_id)
+        # 第二笔事务只删除源待办。获取应用库的锁前已释放记忆库写锁。
+        with db_connection_lock():
+            db = get_db()
+            with db:
+                db.execute("DELETE FROM memory_exchange_outbox WHERE event_id=?", (event_id,))
+    return len(rows)
+```
+
 `my-agent-flow/backend/packages/harness/myagentflow/memory/worker.py`
 
 ```python
@@ -608,6 +680,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from myagentflow.memory.exchange_outbox import relay_exchanges
 from myagentflow.memory.queue import MemoryUpdateQueue
 from myagentflow.memory.updater import flush_queue
 
@@ -704,6 +777,12 @@ class MemoryWorker:
 
     def tick(self, now: float | None = None) -> dict[str, Any]:
         """跑一次到期批次；模型建不起来时保留队列，等下一轮。"""
+        if self.queue.persistent:
+            # 先交接未入队的问答。应用库短时不可读时，记忆库已有的批次仍可继续抽取。
+            try:
+                relay_exchanges(self.queue)
+            except Exception:
+                logger.exception("memory worker: source outbox unavailable")
         try:
             model = self._model_factory()
         except Exception:
@@ -823,15 +902,19 @@ def reset_app_config() -> None:
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -163,3 +163,9 @@
+@@
      def on_final(text: str) -> None:
-         _safe_append(body.thread_id, "assistant", text)
+-        _safe_append(body.thread_id, "assistant", text)
 +        try:
++            from myagentflow.memory.exchange_outbox import archive_exchange, relay_exchanges
 +            from myagentflow.memory.namespaces import user_ns
-+            from myagentflow.memory.worker import enqueue_exchange
-+            enqueue_exchange(user_ns("default"), body.thread_id, body.text, text)
++            from myagentflow.memory.worker import get_queue
++
++            archive_exchange(user_ns("default"), body.thread_id, body.text, text)
++            relay_exchanges(get_queue())
 +        except Exception:
-+            logger.exception("enqueue memory update failed: thread=%s", body.thread_id)
++            # 回答仍可返回；归档已提交时，worker 会从源待办继续转交。
++            logger.exception("archive or memory relay failed: thread=%s", body.thread_id)
          _RUNS.finish(run.run_id, "finished")
 ```
 
@@ -880,7 +963,7 @@ def create_app() -> FastAPI:
 app = create_app()
 ```
 
-worker 与聊天共用同一个记忆库；入队失败只记日志，不改变成功回答。
+聊天先提交回答与抽取意图，随后尝试转交；目标库故障时，下一次 worker.tick 会重试，已有回答仍可读。若源事务本身失败，则两者同时回滚并记日志，本章保留原先的流式回答策略。
 ## 3. 内嵌测试
 
 ### 3.1 覆盖矩阵
@@ -903,7 +986,7 @@ worker 与聊天共用同一个记忆库；入队失败只记日志，不改变�
 uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04_worker.py -q
 ```
 
-抽取与更新 9 项、worker 6 项，共 15 项。写入故障回归让临时 SQLite 拒绝第二条记录，恢复后核对每条记忆只写一次。
+在本节列出的两个测试文件中逐项验证抽取、worker 和跨库转交。写入故障回归让临时 SQLite 拒绝第二条记录，恢复后核对每条记忆只写一次。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -1370,6 +1453,100 @@ def test_worker_shutdown_does_not_lose_live_thread():
     assert not thread.is_alive() and q.pending_count() == 0
     assert w.start()
     w.stop()
+
+
+def test_worker_recovers_archived_answer_after_queue_outage(monkeypatch, tmp_path):
+    """聊天成功后立刻关闭库连接；新的 worker 必须能从磁盘找回未入队的问答。"""
+    from fastapi.testclient import TestClient
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.memory import worker
+    from myagentflow.memory.queue import MemoryUpdateQueue
+    from myagentflow.persistence import db
+    from myagentflow.persistence.chat_message_repositories import list_messages
+
+    from app.gateway.main import create_app
+
+    _reset_worker(monkeypatch, tmp_path)
+    db.reset_db()
+    reset_checkpointer()
+    monkeypatch.setattr("myagentflow.models.factory.create_chat_model", lambda: StreamModel())
+    try:
+        def offline(*args, **kwargs):
+            raise OSError("暂时不能写记忆库")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(MemoryUpdateQueue, "enqueue", offline)
+            response = TestClient(create_app()).post("/api/chat", json={"thread_id": "recover", "text": "请记住"})
+            assert response.status_code == 200
+            assert [r["role"] for r in list_messages("recover")] == ["user", "assistant"]
+        db.reset_db()
+        worker.reset_queue()
+        fresh = worker.MemoryWorker(lambda: ExtractModel("[]"), interval=60)
+        assert fresh.tick(now=float("inf"))["processed"] == 1
+        assert fresh.tick(now=float("inf"))["processed"] == 0
+    finally:
+        db.reset_db()
+        reset_checkpointer()
+        worker.reset_queue()
+
+
+def test_source_ack_failure_cannot_enqueue_twice_after_restart(tmp_path, monkeypatch):
+    """子进程在源确认处退出。新进程读源待办时，记忆库的回执应阻止重复合并。"""
+    import os
+    import subprocess
+    import sys
+
+    from myagentflow.memory import worker
+    from myagentflow.memory.exchange_outbox import relay_exchanges
+    from myagentflow.persistence import db
+
+    _reset_worker(monkeypatch, tmp_path)
+    db.reset_db()
+    code = """
+import os
+from myagentflow.memory.exchange_outbox import archive_exchange, relay_exchanges
+from myagentflow.memory.worker import get_queue
+from myagentflow.persistence.db import get_db
+archive_exchange('user:test', 't', '问', '答')
+conn = get_db()
+conn.create_function('stop_here', 0, lambda: os._exit(72))
+conn.execute('CREATE TEMP TRIGGER stop BEFORE DELETE ON memory_exchange_outbox '
+             'BEGIN SELECT stop_here(); END')
+relay_exchanges(get_queue())
+"""
+    try:
+        dead = subprocess.run([sys.executable, "-c", code], check=False, env=os.environ.copy(), timeout=15)
+        assert dead.returncode == 72
+        queue = worker.get_queue()
+        assert relay_exchanges(queue) == 1
+        assert relay_exchanges(queue) == 0
+        [item] = queue.due(now=float("inf"))
+        assert (item.rounds, item.text) == (0, "用户：问\n助手：答")
+    finally:
+        db.reset_db()
+        worker.reset_queue()
+
+
+def test_failed_intent_rolls_back_assistant_archive(monkeypatch, tmp_path):
+    """故意拒绝同一事务中的第二次插入，第一笔 assistant 归档也必须回滚。"""
+    import sqlite3
+
+    import pytest
+    from myagentflow.memory.exchange_outbox import archive_exchange
+    from myagentflow.persistence import db
+    from myagentflow.persistence.chat_message_repositories import list_messages
+
+    _reset_worker(monkeypatch, tmp_path)
+    db.reset_db()
+    try:
+        archive_exchange("user:test", "t", "第一个问题", "第一个回答")
+        db.get_db().execute("CREATE TEMP TRIGGER reject BEFORE INSERT ON memory_exchange_outbox "
+                            "BEGIN SELECT RAISE(ABORT, '拒绝意图'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="拒绝意图"):
+            archive_exchange("user:test", "t", "第二个问题", "第二个回答")
+        assert [row["content"] for row in list_messages("t")] == ["第一个回答"]
+    finally:
+        db.reset_db()
 ```
 
 ## 4. 验收
@@ -1391,7 +1568,7 @@ uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04
 
 先观察每个键的队首，再量测模型耗时和退避次数。长时间超过租期可能重复调用模型；令牌和游标控制哪次结果能提交。当前跨轮偏好的课堂用例使用替身和临时目录。
 
-运行 §3 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。最后运行写入中途退出和租约交接用例，检查新进程只续写余下的 atom，旧令牌写回被拒绝。回答归档与请求结束后的入队仍是两个提交，进程在其间退出可能漏掉一次抽取。
+运行 §3 的两组测试，核对成功回调入队、空输入跳过、写入与确认、重复启动和停止，以及配置间隔注入。最后运行写入中途退出和租约交接用例，检查新进程只续写余下的 atom，旧令牌写回被拒绝。模拟记忆库短时不可写，再重开连接执行 worker.tick；检查已归档问答被转交一次。再让子进程在删除源待办前退出，验证目标库回执能阻止重复入队。旧归档没有抽取意图，升级时不回填；两库要配套备份，回执会随已转交问答数增长。
 
 ### 5.1 下一章依赖
 

@@ -77,6 +77,46 @@ flowchart TD
 
 HTTP 路由校验事件，再把文本归一为 InboundMessage；总线按渠道选择出口。携带稳定事件 ID 时，总线先查同会话的投递记录，再决定生成、重发或忽略。正文示例默认只给远端会话 echo 工具，宿主文件和命令仍由本机审批入口控制。配置真实回调前应启用平台令牌校验。
 
+### 主动恢复已落盘的回复
+
+在 backend 保存下面文件。运维时运行 `uv run python -m app.channels.recover`，读取同一应用库，每次扫描最多 32 条。需要持续恢复时运行 `uv run python -m app.channels.recover --interval 15`，每隔 15 秒读取一页。单次模式适合手工排查，持续模式适合独立运行的补发进程。输出给出本轮成功与失败数，单次扫描遇到投递失败时退出码为 1。接入真实渠道时这条命令会实际发送；本章测试注入本地接收器。
+
+`my-agent-flow/backend/app/channels/recover.py`
+
+```python
+"""在 backend 运行 python -m app.channels.recover，可一次扫描或持续补发。"""
+from __future__ import annotations
+
+import argparse
+import math
+import time
+
+from app.gateway.routers.channels import get_channel_service
+
+
+def main(interval: float | None = None) -> int:
+    """每轮扫描一页待发记录。默认跑一轮；持续模式在两轮之间释放数据库和 CPU。"""
+    if interval is not None and (not math.isfinite(interval) or interval <= 0):
+        raise ValueError("扫描间隔必须是正的有限秒数")
+    bus = get_channel_service().bus
+    try:
+        while True:
+            stats = bus.recover_pending()
+            print(f"sent={stats['sent']} failed={stats['failed']}", flush=True)
+            if interval is None:
+                return int(stats["failed"] > 0)
+            # 发送结果未知时保留租约，后续轮次负责重试。应用重启不依赖上次进程内的计时器。
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--interval", type=float, help="持续扫描的间隔秒数；省略时只扫描一页")
+    raise SystemExit(main(parser.parse_args().interval))
+```
+
 ### 按顺序保存本章文件
 
 依次建立渠道契约、收发适配器、消息总线和 HTTP 入口。测试传入本地传输函数，核对发出的请求，无需平台账号。
@@ -364,6 +404,38 @@ def release(key: tuple[str, str], owner: str) -> None:
                      "AND owner=? AND reply IS NULL", (*key, owner))
         conn.execute("UPDATE channel_deliveries SET owner='', lease_until=0 "
                      "WHERE thread_id=? AND event_id=? AND owner=?", (*key, owner))
+
+
+def ready_replies(channels: tuple[str, ...], limit: int) -> list[tuple[str, str]]:
+    """只扫描已注册渠道、已有原文且租约到期的记录；每轮最多取一页。"""
+    if not channels:
+        return []
+    if limit < 1:
+        raise ValueError("limit 必须为正整数")
+    placeholders = ",".join("?" for _ in channels)
+    with _transaction() as conn:
+        rows = conn.execute(
+            "SELECT thread_id, event_id FROM channel_deliveries WHERE sent_at IS NULL "
+            "AND reply IS NOT NULL AND lease_until<=? "
+            f"AND substr(thread_id,1,instr(thread_id,':')-1) IN ({placeholders}) "
+            "ORDER BY lease_until, rowid LIMIT ?", (time.time(), *channels, limit),
+        ).fetchall()
+    return [(thread_id, event_id) for thread_id, event_id in rows]
+
+
+def claim_saved(key: tuple[str, str]) -> tuple[str, str] | None:
+    """扫描只是候选快照。发前再原子检查一次，其他进程已接手或确认就跳过。"""
+    owner = uuid.uuid4().hex
+    with _transaction() as conn:
+        now = time.time()
+        changed = conn.execute("UPDATE channel_deliveries SET owner=?, lease_until=? "
+                               "WHERE thread_id=? AND event_id=? AND sent_at IS NULL "
+                               "AND reply IS NOT NULL AND lease_until<=?", (owner, now + 60, *key, now))
+        if not changed.rowcount:
+            return None
+        reply = conn.execute("SELECT reply FROM channel_deliveries WHERE thread_id=? AND event_id=?",
+                             key).fetchone()[0]
+        return owner, reply
 ```
 
 `my-agent-flow/backend/app/channels/message_bus.py`
@@ -373,6 +445,7 @@ def release(key: tuple[str, str], owner: str) -> None:
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -380,6 +453,9 @@ from typing import Any
 
 from app.channels import delivery_store
 from app.channels.base import Channel
+
+
+logger = logging.getLogger(__name__)
 
 
 class InboundMessageType(StrEnum):
@@ -465,6 +541,26 @@ class MessageBus:
         except BaseException:
             delivery_store.release(key, owner)
             raise
+
+    def recover_pending(self, limit: int = 32) -> dict[str, int]:
+        """主动补发一页已保存的回复，无需等待新的入站事件或重新生成原文。"""
+        stats = {"sent": 0, "failed": 0}
+        for key in delivery_store.ready_replies(tuple(self._channels), limit):
+            claimed = delivery_store.claim_saved(key)
+            if claimed is None:
+                continue
+            owner, text = claimed
+            try:
+                thread_id, _ = key
+                self.channel(thread_id.partition(":")[0]).send(thread_id, text)
+                delivery_store.confirm(key, owner)
+                stats["sent"] += 1
+            except Exception:
+                # 发送或确认失败时保留 60 秒租约，避免坏记录连续占用下一页。
+                # 对端可能已经接收；此处不把未知结果记成成功。
+                logger.exception("待发回复仍待确认：thread=%s event=%s", *key)
+                stats["failed"] += 1
+        return stats
 
     async def _generate_reply(self, msg: InboundMessage) -> OutboundMessage:
         if self._handler is None:
@@ -629,7 +725,7 @@ async def feishu_events(request: Request) -> dict[str, Any]:
 
 用应用库中的 `(thread_id, event_id)` 认领事件。生成完毕先提交回复，再调用渠道；投递失败释放认领并返回 HTTP 503。调用方重投同一事件时，新进程也能读取原文。成功发送后保留最近 500 条已确认回执；超过该窗口的旧事件可能重新处理。最多保留 500 条未确认记录，容量耗尽时拒绝新事件，原待发记录仍在。
 
-发送方在网络调用中崩溃时，接手者需等 60 秒租约到期。接收方已收下但确认丢失，可能收到两份相同文本；本章用本地接收器实际重现这个窗口。另一个窗口在 Agent 归档消息之后、回复落入投递表之前，崩溃可能导致重新生成或归档。恢复由事件重投驱动，启动应用本身不会扫描待发记录。
+发送方在网络调用中崩溃时，接手者需等 60 秒租约到期。接收方已收下但确认丢失，可能收到两份相同文本；本章用本地接收器实际重现这个窗口。另一个窗口在 Agent 归档消息之后、回复落入投递表之前，崩溃可能导致重新生成或归档。事件重投或运维命令都能补发。恢复命令只认领已注册渠道、已保存原文且租约到期的记录；可独立运行持续扫描进程。
 
 EvoFlow 的 `publish_outbound` 向订阅者投递并记录结果；特定树回执另有持久化认领入口。本章把稳定事件 ID、原文和确认状态放在同一个练习表中。[EvoFlow 出站总线](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/channels/message_bus.py#L341) · [EvoFlow 回执认领](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/channel_push_repositories.py#L951) · [AWS 关于投递重复的说明](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
@@ -900,7 +996,7 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channels.py -q
-# 7 passed
+# 8 passed
 ```
 
 累计回归在 backend 执行 `uv run pytest -q`；定向渠道测试与累计回归分别记录。
@@ -1045,6 +1141,40 @@ def test_feishu_api_token_cache_and_payload():
     assert payload["msg_type"] == "text"
     assert json.loads(payload["content"]) == {"text": "hi"}
     assert headers["Authorization"] == "Bearer tok"
+
+
+def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypatch):
+    """模拟上个进程留下已过期的发送租约；恢复者没有模型，也没有新的入站事件。"""
+    from app.channels import delivery_store
+    from app.channels.message_bus import MessageBus
+    from myagentflow.persistence import db
+
+    class Receiver:
+        name = "local"
+
+        def __init__(self):
+            self.received = []
+
+        def send(self, thread_id, text):
+            self.received.append((thread_id, text))
+
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "application.sqlite"))
+    db.reset_db()
+    try:
+        with monkeypatch.context() as old_clock:
+            old_clock.setattr(delivery_store.time, "time", lambda: 100)
+            key = ("local:room#topic", "event-1")
+            owner, _, _ = delivery_store.claim(*key)
+            delivery_store.save_reply(key, owner, "落盘的原文")
+        db.reset_db()
+        bus = MessageBus()
+        receiver = Receiver()
+        bus.register(receiver)
+        assert bus.recover_pending() == {"sent": 1, "failed": 0}
+        assert bus.recover_pending() == {"sent": 0, "failed": 0}
+        assert receiver.received == [(key[0], "落盘的原文")]
+    finally:
+        db.reset_db()
 ```
 
 ## 4. 验收
@@ -1055,7 +1185,7 @@ def test_feishu_api_token_cache_and_payload():
 uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py -q
 ```
 
-预期 13 项通过。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
+预期 14 项通过。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
 
 ### 4.1 空目录验收命令
 
@@ -1084,7 +1214,7 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 7 passed
+uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 8 passed
 uv run pytest -q
 ```
 

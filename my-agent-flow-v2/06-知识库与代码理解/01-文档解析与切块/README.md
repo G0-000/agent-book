@@ -12,14 +12,14 @@
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `packages/harness/myagentflow/knowledge/` 中的 `chunker.py`、`__init__.py`。
+- `packages/harness/myagentflow/knowledge/` 中的 `parser.py`、`chunker.py`、`ingest.py`、`__init__.py`。
 - `tests/knowledge/` 中的 `test_ch06_01_chunker_minimal.py`、`__init__.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 ## 1. 功能与知识点
 
-本章先把纯文本切成块。文件格式解析器（Markdown、Office、PDF）负责产生输入文本，下一步再把文本交给切块器；这里的闭环从已提取的字符串开始。
+本章从本地 UTF-8 文件读出文本，再把来源路径和字符区间交给索引。测试用每块记录的路径重新读取原文，验证引文能逐字对上。课程支持文本和 Markdown；真实工程还提供 Office 与可选 PDF 解析。
 
 - 段落是语义边界，预算限制每块大小。
 - 超长段落无法按空行拆分时，按字符窗口硬切。
@@ -80,18 +80,27 @@ def _make_chunk(text: str, char_start: int, char_end: int) -> dict:
 
 def _hard_split(text: str, *, chunk_size: int, overlap: int,
                 base_start: int) -> list[tuple[str, int, int]]:
-    window = max(1, chunk_size * 4)
-    step = max(1, window - overlap * 4)
-    chunks = []
-    for start in range(0, len(text), step):
-        piece = text[start:start + window]
-        if piece.strip():
-            chunks.append((piece, base_start + start, base_start + start + len(piece)))
-        if start + window >= len(text):
+    """超长段先取候选字符窗，再用同一个计数器验证。返回原文切片及全局位置。"""
+    pieces = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + chunk_size * 4)
+        while end > start + 1 and _count_tokens(text[start:end]) > chunk_size:
+            end = start + (end - start) // 2
+        value = text[start:end]
+        if _count_tokens(value) > chunk_size:
+            raise ValueError("单个字符已超出 token 预算，请增大 chunk_size")
+        if value.strip():
+            pieces.append((value, base_start + start, base_start + end))
+        if end == len(text):
             break
-    return chunks
+        # 重叠只影响下一块的起点。至少前进一个字符，避免小窗口原地循环。
+        start = max(start + 1, end - overlap * 4)
+    return pieces
+
 
 def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> list[dict]:
+    """先按段落装箱，超长段再硬切；每块都携带原文的左闭右开字符区间。"""
     if not text or not text.strip():
         return []
     chunk_size = max(1, int(chunk_size))
@@ -115,6 +124,7 @@ def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> list[dict
                 chunks.append(_make_chunk(text, piece_start, piece_end))
             continue
 
+        # 候选区间包含原文分隔符；插入空行或重拼段落都会使引文位置失真。
         if start is not None and _count_tokens(text[start:para["end"]]) > chunk_size:
             chunks.append(_make_chunk(text, start, end))
             candidate_start = max(start, end - overlap_chars)
@@ -135,6 +145,43 @@ def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> list[dict
 ```
 
 用正文示例和本章的最小测试验证主入口。测试文件不要从现成仓库复制。
+
+### 2.2 从本地文件生成可引用的块
+
+先保存解析器，再保存调用解析器和切块器的文件入口。每个块的坐标都相对于本次解码后的字符序列。换行会按文本读取规则归一化，重新编辑文件后应重建引用。
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/parser.py`
+
+```python
+"""第一阶段的文件入口：读取本地 UTF-8 文本，交给后续切块器。"""
+from pathlib import Path
+
+
+def parse_file(file_path: str | Path) -> str:
+    """返回解码后的文本；格式或编码错误明确失败，避免用乱码建立搜索索引。"""
+    path = Path(file_path)
+    if path.suffix.lower() not in {".txt", ".md", ".markdown"}:
+        raise ValueError(f"本章支持 .txt / .md / .markdown：{path.name}")
+    return path.read_text(encoding="utf-8")
+```
+
+`my-agent-flow/backend/packages/harness/myagentflow/knowledge/ingest.py`
+
+```python
+"""把来源和切片一起交给索引层，让检索命中能回到本次解析得到的原文。"""
+from pathlib import Path
+
+from myagentflow.knowledge.chunker import chunk_text
+from myagentflow.knowledge.parser import parse_file
+
+
+def chunk_file(file_path: str | Path, *, chunk_size: int = 512, overlap: int = 50) -> list[dict]:
+    """坐标以解析后的 Unicode 字符计；文档内容变化后应重新解析、切块并更新索引。"""
+    path = Path(file_path)
+    source = parse_file(path)
+    return [dict(chunk, source=str(path))
+            for chunk in chunk_text(source, chunk_size=chunk_size, overlap=overlap)]
+```
 
 my-agent-flow/backend/tests/knowledge/test_ch06_01_chunker_minimal.py
 ```python
@@ -176,6 +223,51 @@ def test_overlap_preserves_budget_and_source_offsets():
     second = chunks[1]
     assert second["content"] == "gh\n\nijklmnop"
     assert text[second["char_start"]:second["char_end"]] == second["content"]
+
+
+def test_citation_points_to_exact_slice_across_irregular_blank_lines():
+    """若分段后再用两个换行拼接，展示的引文与标注位置就会指向不同的正文。"""
+    from myagentflow.knowledge.chunker import chunk_text
+
+    source = "alpha\n  \n\nbeta\n\nomega"
+    chunks = chunk_text(source, chunk_size=80, overlap=1)
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk["content"] == source[chunk["char_start"]:chunk["char_end"]] == source
+
+
+def test_measured_budget_controls_hard_split(monkeypatch):
+    """把计数器替换成每字符一单位，复现稠密文本中固定四字符窗口超过预算的情况。"""
+    from itertools import pairwise
+
+    from myagentflow.knowledge import chunker
+
+    monkeypatch.setattr(chunker, "_count_tokens", len)
+    text = "春夏秋冬" * 16
+    parts = chunker.chunk_text(text, chunk_size=5, overlap=1)
+    assert max(item["token_count"] for item in parts) <= 5
+    assert parts[0]["char_start"] == 0 and parts[-1]["char_end"] == len(text)
+    assert all(left["char_start"] < right["char_start"] <= left["char_end"]
+               for left, right in pairwise(parts))
+
+
+def test_file_to_citable_chunks(tmp_path):
+    """从磁盘进入主入口。用第二块的来源路径和字符区间回读，而非只检查键存在。"""
+    import pytest
+    from myagentflow.knowledge.ingest import chunk_file
+    from myagentflow.knowledge.parser import parse_file
+
+    path = tmp_path / "读书笔记.md"
+    path.write_text("先识别输入格式。\n \n再保存每块的字符区间。" * 12, encoding="utf-8")
+    parts = chunk_file(path, chunk_size=5, overlap=1)
+    assert len(parts) > 1
+    for part in parts:
+        assert part["source"] == str(path)
+        assert parse_file(part["source"])[part["char_start"]:part["char_end"]] == part["content"]
+    binary = tmp_path / "unknown.bin"
+    binary.write_bytes(b"\x01")
+    with pytest.raises(ValueError):
+        chunk_file(binary)
 ```
 
 从练习根目录运行完整的本章测试：
@@ -185,7 +277,7 @@ def test_overlap_preserves_budget_and_source_offsets():
 uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py -q
 ```
 
-预期 `5 passed`。测试覆盖 `_count_tokens` 定义与计数、原文偏移、段落分隔符预算、重叠后的预算和硬切。
+预期 `8 passed`。测试覆盖文件回读、按实际计数器收缩窗口、段间不规则空白，以及 `_count_tokens` 定义与计数、原文偏移、段落分隔符预算、重叠后的预算和硬切。
 
 - Markdown / Office / PDF 解析器应先产出纯文本，再调用 `chunk_text`。
 - 标题路径可以作为独立元数据拼入块，但字符区间仍以原文件提取出的文本为准。

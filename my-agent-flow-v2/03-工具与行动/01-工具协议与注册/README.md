@@ -71,7 +71,8 @@ my-agent-flow/backend/packages/harness/myagentflow/tools/registry.py
 # 作用：工具的「声明 + 注册 + 调用」三件事，全部集中在这一个类里。
 # 为什么要声明（ToolSpec）：模型只认识 JSON Schema，不认识 Python 函数；
 #   所以每个工具都要同时给出「给模型看的说明」和「真正执行用的函数」。
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 @dataclass
@@ -92,12 +93,13 @@ class ToolRegistry:
         """注册一个工具；重名直接报错，避免后注册的静默覆盖前一个。"""
         if spec.name in self._tools:
             raise ValueError(f"工具重名：{spec.name}")
-        self._tools[spec.name] = spec
+        # 拷贝参数声明，保留原可调用对象；注册方随后调整嵌套字典不会改变工具协议。
+        self._tools[spec.name] = replace(spec, input_schema=deepcopy(spec.input_schema))
 
     def schemas(self) -> list[dict[str, Any]]:
         """导出 OpenAI function-calling 格式的 schema 列表，交给 bind_tools 用。"""
         return [{"type": "function", "function": {
-            "name": s.name, "description": s.description, "parameters": s.input_schema
+            "name": s.name, "description": s.description, "parameters": deepcopy(s.input_schema)
         }} for s in self._tools.values()]
 
     def call(self, name: str, args: dict[str, Any]) -> Any:
@@ -201,6 +203,20 @@ def test_echo_runs_through_the_01_5_graph():
     # 图里应出现一条 ToolMessage（工具真的被执行了），最终回复是工具结果驱动的文本
     assert any(isinstance(m, ToolMessage) and m.content == "hello" for m in result["messages"])
     assert result["messages"][-1].content == "hello"
+
+
+def test_tool_schema_is_a_snapshot_in_both_directions():
+    """注册方和模型适配器都可以调整自己的 schema，下一次调用仍应看到注册时的约定。"""
+    from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+    original = {"type": "object", "properties": {"text": {"type": "string"}}}
+    registry = ToolRegistry()
+    registry.register(ToolSpec("echo", "回显", original, lambda text: text))
+    original["properties"].clear()
+    exported = registry.schemas()[0]["function"]["parameters"]
+    assert exported["properties"] == {"text": {"type": "string"}}
+    exported["properties"].clear()
+    assert "text" in registry.schemas()[0]["function"]["parameters"]["properties"]
 ```
 
 `ScriptedModel` 是本测试文件中的离线替身，不需要API密钥。
@@ -218,7 +234,7 @@ def test_echo_runs_through_the_01_5_graph():
 | 1 | `tools/registry.py` | 声明 + 注册 + 调用 | `ToolSpec`、`ToolRegistry` |
 | 2 | `tools/builtins/echo.py` | 最小工具样例 | `echo`、`register_echo` |
 | 3 | `agents/lead_agent/graph.py` | 复用03篇阶段基线的工具请求与ToolMessage回灌 | `build_graph(model, tools=registry)` |
-| 4 | `backend/tests/tools/test_ch03_01_registry_body.py` | registry单测与图集成 | 正文提供的3个用例 |
+| 4 | `backend/tests/tools/test_ch03_01_registry_body.py` | registry单测与图集成 | 正文提供的4个用例 |
 
 ### 2.5 echo 为什么值得留着
 
@@ -230,7 +246,7 @@ def test_echo_runs_through_the_01_5_graph():
 
 ### 按顺序保存本章文件
 
-额外回归覆盖带工具的中间文本、无 token 事件的模型和跨用户轮次的工具预算。原注册表的 3 项门槛单独保留。
+额外回归覆盖带工具的中间文本、无 token 事件的模型和跨用户轮次的工具预算。注册表的 3 项原断言仍保留，另新增一次嵌套 schema 快照检查。
 
 `my-agent-flow/backend/tests/tools/test_ch03_01_graph_boundaries.py`
 
@@ -332,7 +348,7 @@ def test_budget_resets_on_new_user_turn():
 uv run pytest tests/tools/test_ch03_01_registry_body.py -q
 ```
 
-正文复现：`3 passed`。
+正文复现：`4 passed`。
 
 ## 4. 验收
 
@@ -344,7 +360,7 @@ uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01
 
 ### 4.1 验收
 
-按§3.2运行正文测试；预期 `3 passed`。失败时先查 schema 的 required 字段、是否注册了 echo，以及图调用后是否按相同 `tool_call_id` 回灌 `ToolMessage`。
+按§3.2运行正文测试；预期 `4 passed`。失败时先查 schema 的 required 字段、是否注册了 echo，以及图调用后是否按相同 `tool_call_id` 回灌 `ToolMessage`。
 
 ### 4.2 空目录验收命令
 

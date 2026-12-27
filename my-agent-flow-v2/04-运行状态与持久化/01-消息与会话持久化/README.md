@@ -209,6 +209,16 @@ def _next_seq(db: sqlite3.Connection, thread_id: str) -> int:
     return int(row[0])
 
 
+def insert_message(db: sqlite3.Connection, thread_id: str, role: str, content: str) -> int:
+    """在调用者已取得的写事务中分配会话序号并插入；提交时机由调用者决定。"""
+    seq = _next_seq(db, thread_id)
+    db.execute(
+        "INSERT INTO chat_messages (thread_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+        (thread_id, seq, role, content, time.time()),
+    )
+    return seq
+
+
 def append_message(
     thread_id: str,
     role: str,
@@ -218,15 +228,11 @@ def append_message(
 ) -> int:
     """追加一条消息并返回它的 seq；role 只允许 user/assistant/tool（由调用方保证）。"""
     db = conn or get_db()
-    with db_connection_lock():
-        # 序号仅在线程内递增。取号与插入共享同一把锁，两个并发写入者不会同时取得下一个序号。
-        seq = _next_seq(db, thread_id)
-        db.execute(
-            "INSERT INTO chat_messages (thread_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            (thread_id, seq, role, content, time.time()),
-        )
-        db.commit()
-        return seq
+    with db_connection_lock(), db:
+        # 跨进程在读 MAX(seq) 前就要取得写事务；本进程的 RLock 只能挡住线程。
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        return insert_message(db, thread_id, role, content)
 
 
 def list_messages(

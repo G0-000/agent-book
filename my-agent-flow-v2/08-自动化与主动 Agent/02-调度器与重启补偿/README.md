@@ -94,7 +94,9 @@ class Scheduler:
         if not matches(cron, now):
             return False
         # 同一分钟内只触发一次
-        return int(now // 60) * 60 != int(self.last_run.get(automation_id, 0) // 60) * 60
+        last = self.last_run.get(automation_id)
+        # 首次运行没有历史记录。0 是合法的时间戳，不能用作缺省哨兵。
+        return last is None or int(now // 60) != int(last // 60)
 
     def catch_up(self, automation_id: str, cron: str, now: float | None = None,
                  limit: int = 3) -> int:
@@ -122,6 +124,7 @@ def claim_slot(database: Path, automation_id: str, when: datetime, cron: str,
         with connection:
             connection.execute("CREATE TABLE IF NOT EXISTS slots (rule TEXT, minute INTEGER,"
                                " PRIMARY KEY(rule, minute))")
+            # 唯一键裁决跨进程竞争。拿到时段后仍需单独处理业务失败或崩溃。
             cur = connection.execute("INSERT OR IGNORE INTO slots VALUES (?, ?)",
                                      (automation_id, int(ts // 60)))
             return cur.rowcount == 1
@@ -204,6 +207,17 @@ def test_cron_basics():
     assert matches("* * * * *", now)
     s = Scheduler(last_run={})
     assert 0 < s.catch_up("a", "*/5 * * * *", now=now, limit=3) <= 3
+
+
+def test_first_minute_is_distinct_from_missing_history():
+    """0 是有效的时间戳。首次运行、已在同一分钟运行、进入下一分钟分别判断。"""
+    from myagentflow.automation.scheduler import Scheduler
+
+    scheduler = Scheduler({})
+    assert scheduler.due("daily", "* * * * *", now=1)
+    scheduler.last_run["daily"] = 0
+    assert not scheduler.due("daily", "* * * * *", now=0)
+    assert scheduler.due("daily", "* * * * *", now=60)
 ```
 
 ## 4. 验收
