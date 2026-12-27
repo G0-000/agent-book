@@ -28,6 +28,12 @@ uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08
 uv run pytest tests/chapters/test_ch08_05_delivery.py -q
 ```
 
+3. 核实人工决议、并发、回滚及零额外发送。
+
+```bash
+uv run pytest tests/chapters/test_ch08_06_reconciliation.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -37,6 +43,7 @@ uv run pytest tests/chapters/test_ch08_05_delivery.py -q
 | [08.3 Heartbeat 与主动任务](./03-Heartbeat%20%E4%B8%8E%E4%B8%BB%E5%8A%A8%E4%BB%BB%E5%8A%A1/README.md) | [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md) |
 | [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md) |
 | [08.5 有界投递队列与受控退避](./05-有界投递队列与受控退避/README.md) | 按作用域保存投递，确定未发送后才按时重试 |
+| [08.6 投递队列人工对账](./06-投递队列人工对账/README.md) | 核实回执或授权放弃，在同一事务中审计并释放容量 |
 
 ## v1 参考
 
