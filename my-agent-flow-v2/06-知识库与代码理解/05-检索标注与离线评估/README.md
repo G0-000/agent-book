@@ -43,12 +43,34 @@ tests/chapters/
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/retrieval_cases.py
 
 ```python
-"""教学合成标注 v1。先冻结问题和原文，再运行排序；分数不参与标注。"""
+"""一、文件说明
+    保存离线检索实验的原文、问题与标注。先冻结原文位置和判断理由，
+    再比较检索结果，使开发集调参和验收集计分共用同一份判据。
+
+二、目录结构
+    packages/harness/myagentflow/knowledge/
+    ├── parser.py           将文件解析为文本
+    ├── chunker.py          按预算切块并记录字符区间
+    ├── wiki_chunker.py     按标题组织文档块
+    ├── index_builder.py    为块补充索引文本
+    ├── ingest.py           从文件生成带来源的块
+    ├── embedding/          将文本转换为向量
+    ├── owned/              管理知识库和可见范围
+    ├── vector/             存储向量并计算相似度
+    ├── retrieval_cases.py  ← 本文件：定义教学语料与预期标签
+    └── retrieval_eval.py   运行检索并对照标签计分
+
+三、关键方法
+    Document  记录可回查的合成原文及其可见范围。
+    Judgment  分别标记片段与问题的相关性、对固定拟答的支持，并说明理由。
+    Case      将一个主体的问题、拟答和片段标注归入开发集或验收集。
+"""
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class Document:
+    """保存一份合成文档的稳定 ID、可读范围与原文；片段坐标相对此原文计算。"""
     key: str
     scope: str
     text: str
@@ -65,6 +87,7 @@ class Judgment:
 
 @dataclass(frozen=True)
 class Case:
+    """记录问题所属集合与提问身份，将固定拟答及其证据标注绑在同一题上。"""
     key: str
     split: str
     actor: str
@@ -136,7 +159,30 @@ CASES = (
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/retrieval_eval.py
 
 ```python
-"""在临时知识库中评估真实切块和向量召回；入口仅面向离线教学标注。"""
+"""一、文件说明
+    在临时 SQLite 知识库中运行离线检索，输出逐题候选和汇总分数。
+    检索只使用身份和问题；评价时另外读取预先冻结的可读范围与证据标签。
+
+二、目录结构
+    packages/harness/myagentflow/knowledge/
+    ├── parser.py           将文件解析为文本
+    ├── chunker.py          按预算切块并记录字符区间
+    ├── wiki_chunker.py     按标题组织文档块
+    ├── index_builder.py    为块补充索引文本
+    ├── ingest.py           从文件生成带来源的块
+    ├── embedding/          将文本转换为向量
+    ├── owned/              管理知识库和可见范围
+    ├── vector/             存储向量并计算相似度
+    ├── retrieval_cases.py  定义教学语料与预期标签
+    └── retrieval_eval.py   ← 本文件：运行检索并对照标签计分
+
+三、关键方法
+    build_index  按范围建库，将原文切块、向量化并记录可回查的坐标。
+    retrieve     在主体可见的库内查询，合并候选后按分数门槛截取前 k 条。
+    measure      将一题的排名与标注对照，计算召回、倒数名次、首引支持及越权次数。
+    summarize    按各指标的适用题目汇总，保留实际分母。
+    main         读取命令参数，在临时目录完成本次评估并输出 JSON。
+"""
 import argparse
 import json
 import os
@@ -291,7 +337,21 @@ if __name__ == "__main__":
 my-agent-flow/backend/tests/chapters/test_retrieval_eval.py
 
 ```python
-"""验证离线检索的真实入口、权限反例、人工引用标签与逐题分母。"""
+"""一、文件说明
+    验证 06.5 的逐题计分、可见范围和无答案行为，兼顾手算边界与真实命令入口。
+
+二、覆盖
+    test_rank_two_and_partial_multi_evidence       部分召回、第二名命中与首引支持
+    test_empty_results_and_absent_denominators     区分零得分与无分母
+    test_leak_diagnostic_counts_returned_private_chunks  逐片段累加越权命中
+    test_cli_runs_real_store_in_isolation          真实临时库中的身份、引文和无答案反例
+    test_invalid_cli_inputs                        拒绝无效的 k 和阈值
+    test_candidate_abstains_on_parking_question    冻结阈值后停车问题应空返
+
+三、运行
+    在 my-agent-flow/backend 目录执行：
+    uv run pytest tests/chapters/test_retrieval_eval.py -q
+"""
 import json
 import os
 import subprocess
@@ -302,6 +362,7 @@ from myagentflow.knowledge.retrieval_eval import measure, summarize
 
 
 def test_rank_two_and_partial_multi_evidence():
+    """两个相关块中只在第二位召回一个，召回率和倒数名次均应为 0.5，首引不支持拟答。"""
     row = measure(["other", "b"], {"a", "b"}, {"other", "a", "b"}, {"a"})
     assert row["recall"] == 0.5 and row["rr"] == 0.5
     assert row["citation_supported"] is False
@@ -309,6 +370,7 @@ def test_rank_two_and_partial_multi_evidence():
 
 
 def test_empty_results_and_absent_denominators():
+    """可答题漏召时得零分，无可答题、无负例或无引用时，对应均值应为 None。"""
     miss = measure([], {"a"}, {"a"}, {"a"})
     empty = measure([], set(), {"a"}, set())
     assert miss["recall"] == miss["rr"] == 0
@@ -319,6 +381,7 @@ def test_empty_results_and_absent_denominators():
 
 
 def test_leak_diagnostic_counts_returned_private_chunks():
+    """注入两条不可读命中，应逐条计两次泄露，且该题不能记为空返。"""
     # 故意给计分器一份错误的结果；先验证能报警，再看真实检索是否为零。
     row = measure(["private", "other_private"], set(), {"public"}, set())
     assert row["leaks"] == 2
@@ -326,6 +389,7 @@ def test_leak_diagnostic_counts_returned_private_chunks():
 
 
 def test_cli_runs_real_store_in_isolation(tmp_path):
+    """从 CLI 运行验收集，检验临时库隔离、同题不同身份的命中、证据标签及负例分母。"""
     env = dict(os.environ, MYAF_DATA_DIR=str(tmp_path / "untouched"))
     cmd = [sys.executable, "-m", "myagentflow.knowledge.retrieval_eval", "--split", "accept"]
     report = json.loads(subprocess.check_output(cmd, env=env))
@@ -344,6 +408,7 @@ def test_cli_runs_real_store_in_isolation(tmp_path):
 
 @pytest.mark.parametrize("flag,value", [("--k", "0"), ("--min-score", "nan")])
 def test_invalid_cli_inputs(flag, value):
+    """k 为零或阈值为 NaN 时，命令都应以参数错误码 2 退出。"""
     cmd = [sys.executable, "-m", "myagentflow.knowledge.retrieval_eval", flag, value]
     assert subprocess.run(cmd, capture_output=True, check=False).returncode == 2
 
