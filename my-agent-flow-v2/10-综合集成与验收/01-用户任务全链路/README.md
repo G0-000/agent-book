@@ -38,6 +38,7 @@ ScriptedModel固定模型行为，HTTP测试从用户实际入口推进。消息
 **带着问题实现：** 按请求→模型→工具→持久化→回读记录真实证据；对故障路径同时断言未发生不该发生的副作用。外部渠道和真实模型仍要单列联调。
 
 跨章节原理见[《从教学闭环走向可维护系统》](../../知识进阶/10-从教学闭环走向可维护系统.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+在本章的第二个集成用例中，本地渠道首次发送失败。重开应用库，给运维入口只装配发送渠道，再运行两次。第一次读出原文并确认，第二次应报告零条待发；两次都不调用模型。
 
 ## 2. 最小实现 {#implementation}
 
@@ -102,6 +103,77 @@ def test_full_chain(monkeypatch, tmp_path):
     event_id, event_type, payload = frame.strip().splitlines()
     assert (event_id, event_type) == ("id: 1", "event: done")
     assert json.loads(payload.removeprefix("data: ")) == {"seq": 1, "text": answer}
+
+
+def test_operator_replays_failed_send_without_invoking_agent(monkeypatch, tmp_path, capsys):
+    """从入站总线故障切到运维入口，验证两条正常入口能在同一 SQLite 状态上接力。"""
+    import asyncio
+
+    import pytest
+
+    from app.channels.message_bus import InboundMessage, MessageBus
+    from app.channels.recover import main
+    from app.channels.service import ChannelService
+    from app.gateway.routers.channels import install_channel_service, reset_channel_service
+    from myagentflow.persistence import db
+
+    class Delivery:
+        name = "local"
+
+        def __init__(self):
+            self.replies = []
+            self.available = False
+
+        def send(self, thread_id, text):
+            if not self.available:
+                raise OSError("模拟接收器离线")
+            self.replies.append((thread_id, text))
+
+    db.reset_db()
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "gateway.sqlite"))
+    receiver = Delivery()
+    original = MessageBus()
+    original.register(receiver)
+    original.set_handler(lambda msg: "收到 " + msg.text)
+    msg = InboundMessage("local", "group", "练习", metadata={"event_id": "e1"})
+    try:
+        with pytest.raises(OSError):
+            asyncio.run(original.publish_inbound(msg))
+        db.reset_db()
+        receiver.available = True
+        recovery = MessageBus()
+        recovery.register(receiver)  # 恢复端只装配发送端，不装配模型。
+        install_channel_service(ChannelService(recovery))
+        assert main() == 0
+        assert capsys.readouterr().out.strip() == "sent=1 failed=0"
+        assert main() == 0
+        assert capsys.readouterr().out.strip() == "sent=0 failed=0"
+        assert receiver.replies == [("local:group", "收到 练习")]
+    finally:
+        reset_channel_service()
+        db.reset_db()
+
+
+def test_operator_interval_rechecks_without_waiting_in_test(monkeypatch, capsys):
+    """用时钟替身推进两轮。首轮失败时持续扫描，第二轮成功后由操作者停止。"""
+    from types import SimpleNamespace
+
+    from app.channels import recover
+
+    outcomes = iter([{"sent": 0, "failed": 1}, {"sent": 1, "failed": 0}])
+    bus = SimpleNamespace(recover_pending=lambda: next(outcomes))
+    monkeypatch.setattr(recover, "get_channel_service", lambda: SimpleNamespace(bus=bus))
+    delays = []
+
+    def wake_or_stop(seconds):
+        delays.append(seconds)
+        if len(delays) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(recover.time, "sleep", wake_or_stop)
+    assert recover.main(interval=10) == 0
+    assert delays == [10, 10]
+    assert capsys.readouterr().out.splitlines() == ["sent=0 failed=1", "sent=1 failed=0"]
 ```
 
 用两节点任务约定依赖与授权，给模型替身一条工具请求，保存入口请求、运行 ID、同线程消息和结果。将取消、重连和失败复跑记录在同一张验证表。

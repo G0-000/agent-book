@@ -38,7 +38,7 @@ Workflow先检查图，再向节点提供依赖结果；这样每个节点输入
 
 ## 2. 最小实现 {#implementation}
 
-从 apps 路由看定义入口，读 validate_app_definition；运行从 start 进入 advance_dag，终态经 continue_after_step 推进新一波可执行节点。
+先用 07.1 的 parse 得到 Step 列表，按步骤 ID 绑定可调用函数，再用 Workflow.from_plan 校验并排序。任一依赖缺失、步骤重复或图中存在环时，发布阶段就会报错。run 顺序执行，resume_from 只接受上次失败的位置。这个练习的历史保存在当前对象；跨进程恢复需要持久的运行记录。
 
 ### 2.1 本章实现步骤
 
@@ -52,7 +52,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
+
+from myagentflow.plans.parser import Step
 
 
 @dataclass
@@ -71,24 +74,54 @@ class Workflow:
     steps: list[tuple[str, Callable[[], Any]]] = field(default_factory=list)
     history: list[StepResult] = field(default_factory=list)
 
+    _failed_index: int | None = field(default=None, init=False, repr=False)
+
+    @classmethod
+    def from_plan(cls, name: str, plan: list[Step],
+                  actions: dict[str, Callable[[], Any]]) -> Workflow:
+        """把 07.1 的步骤 ID 绑定到本地函数。全部校验通过后才生成可执行流程。"""
+        nodes = {step.id: step for step in plan}
+        if len(nodes) != len(plan):
+            raise ValueError("计划中有重复步骤 ID")
+        order = TopologicalSorter()
+        for step in plan:
+            missing = set(step.depends) - nodes.keys()
+            if missing:
+                raise ValueError(f"{step.id} 缺少前置步骤 {sorted(missing)}")
+            if step.id not in actions:
+                raise ValueError(f"{step.id} 尚未绑定可执行函数")
+            if not callable(actions[step.id]):
+                raise TypeError(f"{step.id} 绑定的对象不可调用")
+            order.add(step.id, *step.depends)
+        try:
+            # 先耗尽迭代器，使环在发布阶段暴露；此处不调用任何业务函数。
+            sequence = list(order.static_order())
+        except CycleError as exc:
+            raise ValueError("工作流存在依赖环") from exc
+        return cls(name, [(nodes[node].title, actions[node]) for node in sequence])
+
     def run(self) -> list[StepResult]:
-        for name, fn in self.steps:
-            try:
-                out = fn()
-                self.history.append(StepResult(name, True, out))
-            except Exception as exc:
-                self.history.append(StepResult(name, False, error=str(exc)))
-                break                    # 失败即停：后面的步骤依赖前面的结果
-        return self.history
+        """显式开启一轮，从第一步运行；此前的尝试留在 history 供核对。"""
+        return self._execute_from(0)
 
     def resume_from(self, index: int) -> list[StepResult]:
-        """从第 index 步继续（前面已成功的产物留在 history 里）。"""
-        for name, fn in self.steps[index:]:
+        """仅可重试最近的失败步；拒绝跳过依赖或重复执行已经成功的副作用。"""
+        if self._failed_index is None or index != self._failed_index:
+            raise ValueError(f"可恢复的失败步骤为 {self._failed_index}，收到 {index}")
+        return self._execute_from(index)
+
+    def _execute_from(self, start: int) -> list[StepResult]:
+        # 游标表示当前未完成的工作，history 表示每次尝试，因此不能用历史行数推算游标。
+        self._failed_index = None
+        for index in range(start, len(self.steps)):
+            name, fn = self.steps[index]
             try:
-                self.history.append(StepResult(name, True, fn()))
+                output = fn()
             except Exception as exc:
                 self.history.append(StepResult(name, False, error=str(exc)))
+                self._failed_index = index
                 break
+            self.history.append(StepResult(name, True, output))
         return self.history
 ```
 
@@ -143,6 +176,46 @@ def test_stop_and_resume():
     w.steps[1] = ("b", lambda: calls.append("b") or 2)
     w.resume_from(1)
     assert calls == ["a", "b", "c"]
+
+
+def test_resume_cannot_skip_or_repeat_side_effect():
+    """只有最近失败的那一步可续跑。历史同时保留失败与后来成功的两次尝试。"""
+    import pytest
+    from myagentflow.plans.workflow import Workflow
+
+    calls = []
+    flow = Workflow("入库", [("审阅", lambda: calls.append("审阅")),
+                            ("写入", lambda: 1 / 0), ("通知", lambda: calls.append("通知"))])
+    flow.run()
+    for wrong in (0, 2, -1):
+        with pytest.raises(ValueError):
+            flow.resume_from(wrong)
+    flow.steps[1] = ("写入", lambda: calls.append("写入"))
+    assert [r.ok for r in flow.resume_from(1)] == [True, False, True, True]
+    with pytest.raises(ValueError):
+        flow.resume_from(1)
+    assert calls == ["审阅", "写入", "通知"]
+
+
+def test_compile_plan_validates_before_side_effects():
+    """先声明终点再声明起点，验证执行按依赖排序；依赖缺失、成环或函数缺失均不运行。"""
+    import pytest
+    from myagentflow.plans.parser import Step, parse
+    from myagentflow.plans.workflow import Workflow
+
+    called = []
+    actions = {"s1": lambda: called.append("发布"), "s2": lambda: called.append("审阅")}
+    plan = parse("- [ ] 发布 depends: 审阅\n- [ ] 审阅")
+    flow = Workflow.from_plan("上线", plan, actions)
+    assert called == []
+    assert [item.name for item in flow.run()] == ["审阅", "发布"]
+    assert called == ["审阅", "发布"]
+    for invalid in ([Step("s1", "发布", ["missing"])],
+                    [Step("s1", "发布", ["s2"]), Step("s2", "审阅", ["s1"])],
+                    [Step("s3", "未实现")], [Step("s1", "一"), Step("s1", "二")]):
+        with pytest.raises(ValueError):
+            Workflow.from_plan("无效定义", invalid, actions)
+    assert called == ["审阅", "发布"]
 ```
 
 ## 4. 验收
