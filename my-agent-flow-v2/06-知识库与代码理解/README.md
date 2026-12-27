@@ -17,7 +17,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
+uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_hybrid_retrieval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
 ```
 
 本篇分别检查切块坐标、向量排序、Owned 库可见性、代码索引，以及按身份区分的检索指标。
@@ -25,13 +25,19 @@ uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/te
 2. 对照现有仿写项目时，在该仓库的 `backend` 目录运行对应测试。该仓库把切块测试放在 `tests/chapters/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
+uv run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_hybrid_retrieval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
 ```
 
 3. 在任一工程的 `backend` 目录重放验收题，检查 5 道可答题与 3 道无答案题的独立分母。
 
 ```bash
 uv run python -m myagentflow.knowledge.retrieval_eval --split accept --min-score 0.4
+```
+
+4. 重放冻结配置，逐题比较两个候选池、三路最终排名与权限。
+
+```bash
+uv run python -m myagentflow.knowledge.hybrid_eval --dataset v2 --split accept --keyword-min 0.15
 ```
 
 ## 章节
@@ -43,6 +49,7 @@ uv run python -m myagentflow.knowledge.retrieval_eval --split accept --min-score
 | [06.3 Owned Knowledge 与知识地图](./03-Owned%20Knowledge%20%E4%B8%8E%E7%9F%A5%E8%AF%86%E5%9C%B0%E5%9B%BE/README.md) | [agent_learning · 知识库隔离与检索策略](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_rag/04_retrieval_strategies.md) |
 | [06.4 Workspace 代码索引](./04-Workspace%20%E4%BB%A3%E7%A0%81%E7%B4%A2%E5%BC%95/README.md) | [agent_learning · 代码符号与增量索引](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_23_coding_agent/02_code_understanding.md) |
 | [06.5 检索标注与离线评估](./05-检索标注与离线评估/README.md) | 标注理由、可见性、Recall@k、MRR@k、无答案空返与引用支持 |
+| [06.6 双路召回与名次融合](./06-双路召回与名次融合/README.md) | 倒排词项、可见库内向量召回、RRF 手算、候选池与拒答 |
 
 ## v1 参考
 

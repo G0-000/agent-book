@@ -26,6 +26,8 @@
 
 ## 创建标注、运行检索、再计分 {#implementation}
 
+本章的 v1 题目与验收结果均已公开，后续比较将它们用作固定回归。
+
 前置为 06.1–06.3，按课程顺序接在 06.4 之后。工作目录为 `my-agent-flow/backend`。新增文件如下，评估不调用后篇的 Eval 或 HTTP 身份模块。
 
 ```text
@@ -195,13 +197,13 @@ from myagentflow.knowledge.retrieval_cases import CASES, DOCUMENTS, READABLE
 from myagentflow.knowledge.vector.sqlite_vec import VectorStore
 
 
-def build_index(embed):
+def build_index(embed, documents=DOCUMENTS):
     """每个可读范围使用独立表。目录记录可回查原文的坐标，和排序器分开。"""
     from myagentflow.knowledge.chunker import chunk_text
     from myagentflow.knowledge.owned.service import create_base
 
     catalog, stores = {}, {}
-    for doc in DOCUMENTS:
+    for doc in documents:
         kb_id = f"kb_eval_{doc.scope}"
         if kb_id not in stores:
             create_base({"name": doc.scope, "ownerScope": doc.scope, "kbId": kb_id})
