@@ -86,12 +86,12 @@ flowchart TD
 `my-agent-flow/backend/packages/harness/myagentflow/timeutil.py`
 ```python
 """为持久化记录生成可排序的 UTC ISO-8601 时间戳。"""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def utc_now_iso_z() -> str:
     """返回当前 UTC 时间，精确到秒，并用 Z 表示零时区。"""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 ```
 
 测试会解析时区偏移，避免只检查字符串形状而误收本地时间。
@@ -385,6 +385,8 @@ def parse_namespace(ns_id: str) -> tuple[str, str]:
     return kind.strip(), owner.strip()
 ```
 
+数据库中的 JSON 列可能为空、损坏或来自旧数据。解析器仅在数据形状、编码或嵌套深度无法解码时返回调用方给的默认值；与解码无关的实现异常继续向上传播。
+
 `my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
 
 ```python
@@ -513,7 +515,7 @@ def _loads_obj(raw: str | None, default: Any) -> Any:
         return default
     try:
         return json.loads(raw)
-    except Exception:
+    except (ValueError, TypeError, RecursionError):
         return default
 
 
@@ -1331,6 +1333,7 @@ from myagentflow.config.paths import get_paths, reset_paths_cache
 from myagentflow.memory import facade, recall_snapshot, store
 from myagentflow.memory.namespaces import agent_ns, parse_namespace, user_ns
 
+
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """每个用例独立数据目录；记忆库也指到临时目录，避免污染 ~/.myagentflow。"""
@@ -1343,10 +1346,11 @@ def data_dir(tmp_path, monkeypatch):
 def test_utc_now_iso_z():
     """共享时间 helper 带 UTC 时区，且序列化使用 Z。"""
     from datetime import datetime
+
     from myagentflow.timeutil import utc_now_iso_z
 
     value = utc_now_iso_z()
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(value)
     assert value.endswith("Z")
     assert parsed.utcoffset().total_seconds() == 0
 
@@ -1477,12 +1481,12 @@ uv run pytest tests/chapters/test_ch04_01_memory.py -q
 
 预期：`9 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。
 
-### 4.2 空目录验收命令
+### 4.2 章末复验
+
+在 `my-agent-flow/backend` 运行。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_01_memory.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

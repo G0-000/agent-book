@@ -65,7 +65,8 @@ def test_full_chain(monkeypatch, tmp_path):
     from myagentflow.agents.lead_agent.graph import build_graph
     from myagentflow.agents.memory.agent_memory import AgentMemoryManager
     from myagentflow.persistence.chat_message_repositories import (
-        append_message, list_messages,
+        append_message,
+        list_messages,
     )
     from myagentflow.plans.parser import parse
     from myagentflow.runtime.events import EventStream
@@ -110,12 +111,15 @@ def test_operator_replays_failed_send_without_invoking_agent(monkeypatch, tmp_pa
     import asyncio
 
     import pytest
+    from myagentflow.persistence import db
 
     from app.channels.message_bus import InboundMessage, MessageBus
     from app.channels.recover import main
     from app.channels.service import ChannelService
-    from app.gateway.routers.channels import install_channel_service, reset_channel_service
-    from myagentflow.persistence import db
+    from app.gateway.routers.channels import (
+        install_channel_service,
+        reset_channel_service,
+    )
 
     class Delivery:
         name = "local"
@@ -208,6 +212,7 @@ from typing import Any, ClassVar
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
 
 class StreamingE2EModel(BaseChatModel):
     """真实 LangChain ChatModel 替身：按字符流式输出，并记录每次看到的上下文。"""
@@ -312,6 +317,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 """
 
 from __future__ import annotations
+
 
 class ScriptedModel:
     """假模型：按顺序返回固定回复，保证测试可重复。"""

@@ -418,10 +418,21 @@ def extract_python_internal_refs(
     return out
 ```
 
+索引替换先删旧行，再写符号、引用和全文行，这些写入应在同一个文件事务内完成。失败先回滚，再收录到 failed，允许下一文件提交；批次结束时间另行提交。用独立连接重新查询，才能检出漏提交和误提交。
+
 `my-agent-flow/backend/packages/harness/myagentflow/code_index/store.py`
 
 ```python
-"""工作区代码索引：索引文件、符号表、FTS 全文表与内部调用引用，查询时合并三路结果。"""
+"""一、文件说明
+    用 SQLite 保存工作区的符号、全文与内部引用。
+
+二、目录结构
+    packages/harness/myagentflow/code_index/
+    └── store.py  ← 本文件
+
+三、关键方法
+    index_file 与 build_index 按文件提交；search_index 合并命中；index_status 从新连接读状态。
+"""
 
 from __future__ import annotations
 
@@ -511,7 +522,7 @@ def index_file(
     root = Path(resolve_index_root(workspace_root, thread_id=thread_id))
     rel = _normalize_rel(relative_path)
     path = root / rel
-    with _connect(root) as conn:
+    with _connect(root) as conn, conn:
         return _index_one(conn, root, rel, path, deleted=deleted)
 
 
@@ -529,7 +540,8 @@ def build_index(
     with _connect(root) as conn:
         for rel, path in _iter_source_files(root, max_files=max_files):
             try:
-                result = _index_one(conn, root, rel, path)
+                with conn:
+                    result = _index_one(conn, root, rel, path)
                 if result["action"] == "indexed":
                     indexed += 1
                 else:
@@ -537,7 +549,8 @@ def build_index(
             except Exception as exc:
                 failed.append(f"{rel}: {exc}")
                 skipped += 1
-        _touch_meta(conn, "last_full_build")
+        with conn:
+            _touch_meta(conn, "last_full_build")
     return {
         "root": str(root),
         "dbPath": index_db_path(root),
@@ -692,7 +705,6 @@ def _index_one(
     _delete_path(conn, rel)
     if deleted or not path.exists() or not _should_index_file(path):
         _touch_meta(conn, "last_index_change")
-        conn.commit()
         return {"path": rel, "action": "deleted"}
 
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -734,7 +746,6 @@ def _index_one(
         (rel, build_fts_aux_text(path=rel, symbols=symbols, text=text)),
     )
     _touch_meta(conn, "last_index_change")
-    conn.commit()
     return {
         "path": rel,
         "action": "indexed",
@@ -933,6 +944,7 @@ from __future__ import annotations
 
 from myagentflow.code_index.store import build_index, index_file, search_index
 
+
 def test_index_python_symbols_and_hits(tmp_path):
     """索引后按符号名能拿到准确的 path/line/kind。"""
     root = tmp_path / "repo"
@@ -998,12 +1010,65 @@ def test_build_index_skips_dependency_dirs(tmp_path):
     assert search_index(root, "hidden")["hits"] == []
 ```
 
+### 先建上一个可用索引，再让本次扫描的一份文件失败，最后从新连接查询
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_index_transactions.py`
+
+```python
+"""一、文件说明
+    验证代码索引的两层提交：每个文件的替换和批次完成时间。
+二、覆盖
+    test_failed_replacement_keeps_old_index  下一文件成功提交时保留失败文件的旧索引。
+    test_full_build_timestamp_survives_reopen  新连接能读到扫描时间。
+三、运行
+    uv run pytest tests/chapters/test_index_transactions.py -q
+"""
+from myagentflow.code_index import store
+
+
+def test_failed_replacement_keeps_old_index(tmp_path, monkeypatch):
+    """旧文件清除后模拟解析失败，随后成功索引另一文件，再打开数据库查询。"""
+    first = tmp_path / "first.py"
+    second = tmp_path / "second.py"
+    first.write_text("def original_symbol(): pass\n")
+    store.index_file(tmp_path, relative_path=first.name)
+    second.write_text("def later_symbol(): pass\n")
+    original = store.extract_symbols
+
+    def parse(root, rel, text):
+        """只在第一份文件失败，让第二份能走到真实的 SQLite 提交。"""
+        if rel == first.name:
+            raise OSError("parser interrupted")
+        return original(root, rel, text)
+
+    monkeypatch.setattr(store, "extract_symbols", parse)
+    monkeypatch.setattr(store, "_iter_source_files", lambda *a, **kw: [(p.name, p) for p in (first, second)])
+    result = store.build_index(tmp_path)
+    assert result["indexed"] == 1 and result["failed"] == ["first.py: parser interrupted"]
+    assert store.search_index(tmp_path, "later_symbol")["total"] > 0
+    assert store.search_index(tmp_path, "original_symbol")["total"] > 0
+
+
+def test_full_build_timestamp_survives_reopen(tmp_path):
+    """空目录同样完成了一次扫描，关闭连接后仍应能读到批次时间。"""
+    store.build_index(tmp_path)
+    assert store.index_status(tmp_path)["lastFullBuild"]
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_index_transactions.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch05_04_code_index.py -q
+uv run pytest tests/chapters/test_ch05_04_code_index.py tests/chapters/test_index_transactions.py -q
 ```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。

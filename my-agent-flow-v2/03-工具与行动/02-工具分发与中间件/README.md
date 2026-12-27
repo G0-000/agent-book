@@ -81,7 +81,9 @@ my-agent-flow/backend/packages/harness/myagentflow/agents/middlewares/chain.py
 #   audit:in → approval:in → 真正的工具 → approval:out → audit:out
 # 实现手法：从列表尾部往前包，每次把当前 handler 塞给下一个中间件，
 #   所以列表第一个元素最终变成最外层。
-from typing import Any, Callable, Iterable, Protocol
+from collections.abc import Callable, Iterable
+from typing import Any, Protocol
+
 
 class Middleware(Protocol):
     """中间件协议：实现 wrap_tool_call 即可，不必继承基类。"""
@@ -248,6 +250,7 @@ my-agent-flow/backend/tests/tools/test_ch03_02_chain_body.py
 # 验证点：中间件的进出顺序是「洋葱」；工具调用经 executor 后审计日志真的落了。
 import logging
 from types import SimpleNamespace
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from myagentflow.agents.lead_agent.graph import build_graph
@@ -256,6 +259,7 @@ from myagentflow.agents.middlewares.chain import run_chain
 from myagentflow.tools.builtins.echo import register_echo
 from myagentflow.tools.executor import ToolExecutor
 from myagentflow.tools.registry import ToolRegistry
+
 
 def test_chain_enters_forward_and_exits_reverse():
     events = []

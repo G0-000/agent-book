@@ -298,12 +298,25 @@ class EmbeddingProvider(ABC):
         """批量转换，返回顺序与输入一致。"""
 ```
 
+先区分配置读取与模型选择。有效配置中没有 embedding 条目时才使用离线默认；查找指定名称未命中返回 None。配置解析错误直接交还调用者。维度探针按设计允许后端临时失败，返回指定 fallback 并标记异常类型，正式向量写入仍检查维度。上游 get_embedding_config 还会容忍读配置异常，本课在此作了更严格的选择。
+
 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/embedding/registry.py`
 
 ```python
-"""Embedding 公共入口：解析模型配置、选后端、读写 LRU 缓存、校验维度。"""
+"""一、文件说明
+    读取向量配置，按模型与用途缓存离线向量。
+
+二、目录结构
+    packages/harness/myagentflow/knowledge/embedding/
+    └── registry.py  ← 本文件
+
+三、关键方法
+    get_embedding_config 和 resolve_embedding_model_config 读取模型；get_embeddings 校验批次；detect_embedding_dim 探测维度。
+"""
 
 from __future__ import annotations
+
+import logging
 
 from myagentflow.config.app_config import get_app_config
 from myagentflow.config.model_config import ModelConfig
@@ -319,6 +332,8 @@ from myagentflow.knowledge.embedding.base import (
 )
 from myagentflow.knowledge.embedding.local_provider import LocalEmbeddingProvider
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_EMBEDDING_USE = (
     "myagentflow.knowledge.embedding.local_provider:LocalEmbeddingProvider"
 )
@@ -326,11 +341,8 @@ DEFAULT_EMBEDDING_USE = (
 
 def get_embedding_config() -> ModelConfig:
     """从应用配置挑一个 embedding 模型；没有就用离线哈希 provider 兜底。"""
-    try:
-        cfg = get_app_config()
-        models = list(getattr(cfg, "models", None) or [])
-    except Exception:
-        models = []
+    cfg = get_app_config()
+    models = getattr(cfg, "models", None) or []
     for model in models:
         name = str(getattr(model, "name", "") or "").lower()
         model_id = str(getattr(model, "model", "") or "").lower()
@@ -351,10 +363,7 @@ def resolve_embedding_model_config(identifier: str) -> ModelConfig | None:
     ident = str(identifier or "").strip()
     if not ident:
         return None
-    try:
-        cfg = get_app_config()
-    except Exception:
-        return None
+    cfg = get_app_config()
     for model in getattr(cfg, "models", None) or []:
         for field in ("name", "model", "display_name"):
             if ident == str(getattr(model, field, "") or "").strip():
@@ -476,7 +485,8 @@ async def detect_embedding_dim(
     try:
         vector = await get_embedding("dimension probe", config, purpose="probe")
         return len(vector) if vector else fallback
-    except Exception:
+    except Exception as exc:
+        logger.warning("embedding dimension probe failed: %s", type(exc).__name__)
         return fallback
 ```
 
@@ -841,10 +851,13 @@ class VectorStore:
 
 ```python
 import asyncio
-import pytest
 
+import pytest
 from myagentflow.knowledge.embedding import registry
-from myagentflow.knowledge.embedding.base import EmbeddingDimensionError, clear_embedding_cache
+from myagentflow.knowledge.embedding.base import (
+    EmbeddingDimensionError,
+    clear_embedding_cache,
+)
 
 
 def test_cached_vector_obeys_request_dimension_and_is_not_shared():
@@ -899,6 +912,7 @@ from myagentflow.knowledge.embedding.base import clear_embedding_cache
 from myagentflow.knowledge.embedding.local_provider import LocalEmbeddingProvider
 from myagentflow.knowledge.owned.db import reset_db_state_for_tests
 from myagentflow.knowledge.vector.sqlite_vec import VectorStore, VectorStoreError
+
 
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
@@ -963,12 +977,46 @@ def test_vector_store_rejects_dimension_mismatch(data_dir):
         store.recall([1.0, 0.0])
 ```
 
+### 给两个配置读取入口注入同一种错误，核对它们都保留失败原因
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_embedding_config_error.py`
+
+```python
+"""一、文件说明
+    区分没有配置 embedding 模型与配置文件读取失败。
+二、覆盖
+    test_configuration_errors_propagate  读取或按名称查找均须保留原错误。
+三、运行
+    uv run pytest tests/chapters/test_embedding_config_error.py -q
+"""
+from unittest.mock import Mock
+
+import pytest
+from myagentflow.knowledge.embedding import registry
+
+
+@pytest.mark.parametrize("entry,args", [("get_embedding_config", ()), ("resolve_embedding_model_config", ("local",))])
+def test_configuration_errors_propagate(entry, args, monkeypatch):
+    """配置有错误时不能静默换模型或把它当成名称未命中。"""
+    monkeypatch.setattr(registry, "get_app_config", Mock(side_effect=ValueError("invalid config")))
+    with pytest.raises(ValueError, match="invalid config"):
+        getattr(registry, entry)(*args)
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_embedding_config_error.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py -q
+uv run pytest tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_embedding_config_error.py -q
 ```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。

@@ -17,7 +17,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py -q
+uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/test_cached_dimension.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
 ```
 
 本篇分别检查切块坐标、向量排序、Owned 库可见性、代码索引，以及按身份区分的检索指标。
@@ -25,7 +25,7 @@ uv run pytest tests/knowledge/test_ch06_01_chunker_minimal.py tests/knowledge/te
 2. 对照现有仿写项目时，在该仓库的 `backend` 目录运行对应测试。该仓库把切块测试放在 `tests/chapters/`。
 
 ```bash
-uv run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py -q
+uv run pytest tests/chapters/test_ch05_01_chunker.py tests/chapters/test_ch05_02_vector.py tests/chapters/test_ch05_03_owned.py tests/chapters/test_ch05_04_code_index.py tests/chapters/test_retrieval_eval.py tests/chapters/test_embedding_config_error.py tests/chapters/test_index_transactions.py -q
 ```
 
 3. 在任一工程的 `backend` 目录重放验收题，检查 5 道可答题与 3 道无答案题的独立分母。

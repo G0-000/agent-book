@@ -74,11 +74,10 @@ flowchart TD
 
 ### 2.1 会话层
 
-先安装 HTTP 测试依赖，再创建完整的动作协议与会话表。先校验动作，再执行并计步，因此非法坐标不会消耗步数。
+阶段基线已声明 FastAPI 和 HTTPX。在 `my-agent-flow/backend` 检查环境，再创建完整的动作协议与会话表。先校验动作，再执行并计步，因此非法坐标不会消耗步数。
 
 ```bash
-# 初始化本练习环境并安装本节所需依赖。
-uv add fastapi httpx
+uv run python -c "import fastapi, httpx"
 ```
 
 my-agent-flow/backend/packages/harness/myagentflow/cua/session.py
@@ -363,6 +362,7 @@ my-agent-flow/backend/app/gateway/main.py
 ```python
 """课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
+
 from app.gateway.routers.cua import router as cua_router
 
 
@@ -378,11 +378,10 @@ app = create_app()
 
 ### 2.3 复现步骤
 
-把以上三个文件保存到同一 `my-agent-flow` 工程，在项目根目录运行内嵌用例。它同时走会话层和 HTTP 路由，不会访问真实桌面。
+把以上三个文件保存到同一 `my-agent-flow` 工程，在 `my-agent-flow/backend` 运行内嵌用例。它同时走会话层和 HTTP 路由，不会访问真实桌面。
 
 ```bash
-# 本节命令：2.3 复现步骤。
-完成会话、路由与最小应用后，按 §3.2 运行四项正文测试。
+uv run pytest tests/chapters/test_ch03_05_cua.py -q
 ```
 
 ### 2.4 失败点
@@ -450,6 +449,7 @@ uv run pytest tests/chapters/test_ch03_05_cua.py -q
 from __future__ import annotations
 
 import pytest
+
 
 class FakeDriver:
     name = "fake"

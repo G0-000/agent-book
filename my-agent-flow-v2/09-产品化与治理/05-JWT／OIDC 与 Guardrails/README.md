@@ -58,6 +58,7 @@ import hmac
 import json
 import time
 
+
 def _b64d(part: str) -> bytes:
     padding = "=" * (-len(part) % 4)
     return base64.urlsafe_b64decode(part + padding)
@@ -160,6 +161,7 @@ uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 from __future__ import annotations
 
 import pytest
+
 
 def test_tamper_detected():
     """正常 token 通过；改签名与过期 token 都抛 ValueError。"""

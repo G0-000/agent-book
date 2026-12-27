@@ -53,7 +53,7 @@ AgentFlowBot/backend/
 
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
-| [02.1 Context Window 与预算](./01-Context Window 与预算/README.md) | 估 token、定压缩线、分层配额、截断与落盘工具输出 | 阈值 = min(窗口×0.9, 150k)；system 和 schema 不截，历史拿剩余 |
+| [02.1 Context Window 与预算](./01-Context%20Window%20与预算/README.md) | 估 token、定压缩线、分层配额、截断与落盘工具输出 | 阈值 = min(窗口×0.9, 150k)；system 和 schema 不截，历史拿剩余 |
 | [02.2 短期记忆：全量、滑窗、摘要](./02-短期记忆：全量、滑窗、摘要/README.md) | `prepare_context()` 按水位选 full / sliding_window / summary | 按轮切，不按条切；最新一轮必留；摘要失败退滑窗 |
 | [02.3 压缩、自动续写与再注入](./03-压缩、自动续写与再注入/README.md) | `ContextAwareModel` 接进图；截断续写；CLI 会话 | 只认 `finish_reason`；摘要不写回检查点 |
 | [02.4 上下文注入与提示注入防御](./04-上下文注入与提示注入防御/README.md) | `format_atoms_block()` → `build_system_prompt(memory_block=)` → 图 | 数据段带边界和声明；声明 ≠ 过滤 |

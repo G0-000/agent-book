@@ -418,6 +418,7 @@ uv run pytest tests/chapters/test_ch03_01_guard.py tests/chapters/test_ch03_03_h
 
 from __future__ import annotations
 
+
 def test_confine_policy(tmp_path):
     """confine 下区内文件 resolved，`..` 越界判 escaped。"""
     from myagentflow.tools.host_direct.workspace_path_guard import Policy, resolve
@@ -473,6 +474,7 @@ def test_disabled_path_policy(tmp_path):
 from __future__ import annotations
 
 import pytest
+
 
 @pytest.fixture(autouse=True)
 def _workspace(monkeypatch, tmp_path):

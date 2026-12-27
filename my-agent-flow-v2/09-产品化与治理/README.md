@@ -17,7 +17,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_rpc_dispatch_errors.py -q
 ```
 
 本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属、快照以及拒绝前后的下游调用。外部 OIDC、IM 服务和桌面连接仍须独立联调。

@@ -289,7 +289,6 @@ def render_json(thread_id: str, messages: list[dict[str, Any]]) -> str:
 """分享接口：创建只读链接、查看快照、导出、吊销。"""
 from __future__ import annotations
 
-
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel
 
@@ -303,7 +302,6 @@ def get_share_store():
     global _store
     if _store is None:
         from myagentflow.collab.shares import ShareStore
-
         from myagentflow.config.paths import Paths
         base = Paths().base_dir
         _store = ShareStore(base / "shares.sqlite")
@@ -405,9 +403,10 @@ def revoke_share(token: str) -> dict:
 ```python
 """课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
-from app.gateway.routers.cua import router as cua_router
+
 from app.gateway.routers.approvals import router as approvals_router
 from app.gateway.routers.chat import router as chat_router
+from app.gateway.routers.cua import router as cua_router
 from app.gateway.routers.sessions import router as sessions_router
 from app.gateway.routers.shares import router as shares_router
 
@@ -546,6 +545,7 @@ uv run pytest tests/chapters/test_ch02_04_shares.py -q
 
 from __future__ import annotations
 
+
 def test_share_ok_and_missing(tmp_path):
     """有效 token 解析到线程；乱码 token 归为 missing，不抛异常。"""
     """有效 token 能解析到线程；乱码 token 是 missing。"""
@@ -586,6 +586,7 @@ def test_share_expired(tmp_path):
 """04.4：分享 HTTP 路由、快照隔离、导出脱敏与批量吊销。"""
 
 from __future__ import annotations
+
 
 def _prepare(monkeypatch, tmp_path):
     """独立数据目录 + 独立分享库，并重置单例，保证用例之间互不影响。"""

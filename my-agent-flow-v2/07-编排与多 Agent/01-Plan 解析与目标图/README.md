@@ -183,6 +183,7 @@ from __future__ import annotations
 
 import pytest
 
+
 def test_parse_dep():
     """`depends:` 被解析成前置步骤 id。"""
     from myagentflow.plans.parser import parse

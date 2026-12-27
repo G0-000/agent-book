@@ -446,6 +446,7 @@ from myagentflow.config.paths import reset_paths_cache
 from myagentflow.memory import consolidate, store
 from myagentflow.memory.namespaces import user_ns
 
+
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """临时库，避免巩固用例相互影响。"""
@@ -556,12 +557,12 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 
 预期：`6 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否真的相同、相似度阈值是否被传成 0（会把无关条目合并）。
 
-### 4.2 空目录验收命令
+### 4.2 章末复验
+
+在 `my-agent-flow/backend` 运行。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

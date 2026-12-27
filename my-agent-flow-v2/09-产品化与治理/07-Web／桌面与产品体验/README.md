@@ -49,39 +49,71 @@ Rpc封装调用，settings与view构造可展示配置。可见字段采用白�
 
 在 `my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py` 创建或修改 `call`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认注册的方法能按请求 id 返回结果，未知方法返回错误码而不是成功。
 
+先核对命名参数是否符合已注册方法的签名，再实际调用一次。绑定失败返回 -32602；方法体内部抛出 TypeError 也属于执行故障，返回 -32603。两种响应都保留请求 id。内部异常消息可能带业务数据；响应使用固定文案，日志只记录方法名与异常类型。无法内省签名的可调用对象仍可执行，执行阶段的错误按内部故障报告。
+
 my-agent-flow/backend/packages/harness/myagentflow/webui/rpc.py
 
 ```python
-"""UI RPC：桌面端不需要 REST，一层方法表就够。"""
+"""一、文件说明
+    UI 通过方法表提交命名参数，响应沿用请求 id。
+
+二、目录结构
+    packages/harness/myagentflow/webui/
+    └── rpc.py  ← 本文件
+
+三、关键方法
+    Rpc.method 登记处理器；Rpc.call 区分查找、绑定及执行错误。
+"""
 from __future__ import annotations
 
+import inspect
+import logging
 from collections.abc import Callable
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class Rpc:
     """极简 RPC：按方法名注册并分发。"""
     def __init__(self) -> None:
+        """只登记当前实例显式注册的方法。"""
         self._methods: dict[str, Callable[..., Any]] = {}
 
     def method(self, name: str):
+        """返回按名称登记处理器的装饰器。"""
         def deco(fn: Callable[..., Any]):
+            """保留原处理器，使注册后仍能直接调用。"""
             self._methods[name] = fn
             return fn
         return deco
 
     def call(self, req: dict[str, Any]) -> dict[str, Any]:
+        """先检查方法名与参数，再调用；所有响应携带原请求 id。"""
         rid = req.get("id")
         name = req.get("method", "")
         fn = self._methods.get(name)
         if fn is None:
             return {"id": rid, "error": {"code": -32601, "message": f"方法不存在：{name}"}}
+        params = req.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return {"id": rid, "error": {"code": -32602, "message": "参数必须是对象"}}
         try:
-            return {"id": rid, "result": fn(**(req.get("params") or {}))}
-        except TypeError as exc:
-            return {"id": rid, "error": {"code": -32602, "message": str(exc)}}
+            signature = inspect.signature(fn)
+        except (ValueError, TypeError):
+            signature = None  # 部分原生可调用对象没有可读签名。
+        if signature is not None:
+            try:
+                signature.bind(**params)
+            except TypeError as exc:
+                return {"id": rid, "error": {"code": -32602, "message": str(exc)}}
+        try:
+            return {"id": rid, "result": fn(**params)}
         except Exception as exc:
-            return {"id": rid, "error": {"code": -32603, "message": str(exc)}}
+            logger.warning("RPC method %s failed: %s", name, type(exc).__name__)
+            return {"id": rid, "error": {"code": -32603, "message": "方法执行失败"}}
 ```
 
 读仿写的静态页面、settings 路由和 Rpc，取一项设置跟踪保存在何处。沿原仓看聊天、设置、任务、知识、资源管理和桌面权限入口。
@@ -98,7 +130,6 @@ class Rpc:
 """返回供学习面板显示的配置字段，模型凭证仅以是否已配置表示。"""
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
-
 from myagentflow.config.app_config import get_app_config
 
 router = APIRouter()
@@ -128,22 +159,36 @@ def view():
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -10,2 +10,3 @@
- from app.gateway.routers.channels import router as channels_router
+@@ -10,6 +10,7 @@
+ from app.gateway.routers.compat import router as compat_router
+ from app.gateway.routers.cua import router as cua_router
+ from app.gateway.routers.sessions import router as sessions_router
 +from app.gateway.routers.settings import router as settings_router
- from app.gateway.routers.chat import router as chat_router
-@@ -38,2 +39,3 @@
+ from app.gateway.routers.shares import router as shares_router
+
+
+@@ -43,6 +44,7 @@
+     app.include_router(approvals_router, prefix="/api")
+     app.include_router(compat_router)
      app.include_router(channels_router, prefix="/api")
 +    app.include_router(settings_router, prefix="/api")
      app.include_router(chat_router, prefix="/api")
+     app.include_router(sessions_router, prefix="/api")
+     app.include_router(shares_router, prefix="/api")
 ```
 
 `my-agent-flow/backend/tests/test_settings_view.py`
 
 ```python
 from fastapi.testclient import TestClient
+from myagentflow.config.app_config import (
+    AppConfig,
+    ModelEntry,
+    reset_app_config,
+    set_app_config,
+)
+
 from app.gateway.main import create_app
-from myagentflow.config.app_config import AppConfig, ModelEntry, set_app_config, reset_app_config
 
 
 def test_view_and_settings_hide_credentials():
@@ -210,12 +255,68 @@ PYTHON
 
 这里验证 RPC 结果、未知方法和缺参数。Web 与桌面的入口验收另检查设置刷新、权限拒绝、语音和打包启动。
 
+### 用一次参数绑定失败和一次方法体错误，核对实际调用次数和返回码
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_rpc_dispatch_errors.py`
+
+```python
+"""一、文件说明
+    区分 RPC 参数绑定与已进入方法后的业务异常。
+二、覆盖
+    test_binding_and_handler_type_errors  检查错误码、请求 ID 和实际调用次数。
+    test_internal_error_redacts_handler_data  内部错误对调用方和日志的可见性。
+三、运行
+    uv run pytest tests/chapters/test_rpc_dispatch_errors.py -q
+"""
+from myagentflow.webui.rpc import Rpc
+
+
+def test_binding_and_handler_type_errors():
+    """无效参数不得调用方法，方法内部的 TypeError 属于服务端故障。"""
+    calls = []
+    rpc = Rpc()
+
+    @rpc.method("lookup")
+    def lookup(key):
+        """记录已成功绑定的值，模拟方法执行中失败。"""
+        calls.append(key)
+        raise TypeError("internal fault")
+
+    missing = rpc.call({"id": 1, "method": "lookup"})
+    assert (missing["id"], missing["error"]["code"], calls) == (1, -32602, [])
+    internal = rpc.call({"id": 2, "method": "lookup", "params": {"key": "theme"}})
+    assert (internal["id"], internal["error"]["code"], calls) == (2, -32603, ["theme"])
+
+
+def test_internal_error_redacts_handler_data(caplog):
+    """处理器异常内容可能含请求数据，响应与日志均只给定位所需信息。"""
+    rpc = Rpc()
+
+    @rpc.method("lookup")
+    def lookup():
+        """抛出包含示例私有内容的内部错误。"""
+        raise RuntimeError("private sample")
+
+    response = rpc.call({"id": 3, "method": "lookup"})
+    assert response["id"] == 3 and response["error"]["code"] == -32603
+    assert "private sample" not in str(response) and "private sample" not in caplog.text
+    assert "lookup" in caplog.text and "RuntimeError" in caplog.text
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_rpc_dispatch_errors.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/test_settings_view.py tests/chapters/test_ch09_7_entry.py -q
+uv run pytest tests/test_settings_view.py tests/chapters/test_ch09_7_entry.py tests/chapters/test_rpc_dispatch_errors.py -q
 ```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。

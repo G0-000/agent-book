@@ -182,20 +182,20 @@ class RunRegistry:
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -3,7 +3,10 @@
+@@ -3,14 +3,19 @@
 
  import logging
 
 -from fastapi import APIRouter
 +from fastapi import APIRouter, HTTPException
-+from myagentflow.session_execution.lifecycle import RunRegistry
-+from myagentflow.runtime.background_run_links import BackgroundRunLinks
-+from myagentflow.tools.builtins.shell import stop_background_command
  from fastapi.responses import StreamingResponse
- from pydantic import BaseModel
  from myagentflow.agents.lead_agent.graph import build_graph
-@@ -11,6 +14,8 @@
+ from myagentflow.models import factory
++from myagentflow.runtime.background_run_links import BackgroundRunLinks
  from myagentflow.runtime.streaming import stream_graph
++from myagentflow.session_execution.lifecycle import RunRegistry
++from myagentflow.tools.builtins.shell import stop_background_command
+ from pydantic import BaseModel
 
  router = APIRouter()
 +_RUNS = RunRegistry()
@@ -294,6 +294,8 @@ uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
+本块完整创建本章测试模块。pytest、消息类型和线程测试依赖集中在模块顶部；按是否已经收到 ToolMessage 决定何时模拟模型中断。保留 RuntimeError 才能实测流式错误及后台清理。
+
 `my-agent-flow/backend/tests/chapters/test_ch02_02_lifecycle.py`
 
 ```python
@@ -312,7 +314,13 @@ uv run pytest tests/chapters/test_ch02_02_lifecycle.py -q
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, ToolMessage
+
 
 def test_one_active_run_per_thread():
     """同线程第二次 start 抛 RuntimeError，finish 后可再开。"""
@@ -359,20 +367,16 @@ def test_cancel_unknown_and_done():
     assert reg.cancel(r.run_id) is False
 
 
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
-import pytest
-from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, ToolMessage
 
 
 @pytest.fixture
 def offline_chat(tmp_path, monkeypatch):
-    from app.gateway.main import create_app
-    from app.gateway.routers import chat
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.persistence import db
+
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
 
     for name, path in (("MYAF_DB_PATH", "messages.sqlite"), ("MYAF_WORKSPACE", "workspace"),
                        ("MYAF_DATA_DIR", "data"), ("MYAF_MEMORY_DB", "memory.sqlite")):
@@ -431,18 +435,18 @@ def test_cancel_holds_thread_until_old_stream_exits(offline_chat):
 
 
 def test_model_error_reaps_its_background_process(offline_chat):
-    from myagentflow.tools.host_direct.background_bash import get_task
     from myagentflow.tools.builtins.shell import stop_background_command
+    from myagentflow.tools.host_direct.background_bash import get_task
 
     started = []
 
     def model(messages):
-        if isinstance(messages[-1], ToolMessage):
-            task_id = messages[-1].content.splitlines()[0].removeprefix("started: ")
-            started.append(get_task(task_id))
-            raise RuntimeError("模型暂时不可用")
-        return AIMessage(content="", tool_calls=[dict(name="start_background_command",
-                         args={"command": "exec sleep 20"}, id="local-wait")])
+        if not isinstance(messages[-1], ToolMessage):
+            return AIMessage(content="", tool_calls=[{"name": "start_background_command",
+                             "args": {"command": "exec sleep 20"}, "id": "local-wait"}])
+        task_id = messages[-1].content.splitlines()[0].removeprefix("started: ")
+        started.append(get_task(task_id))
+        raise RuntimeError("模型暂时不可用")
 
     try:
         with offline_chat(model) as client:
@@ -462,7 +466,7 @@ def test_model_error_reaps_its_background_process(offline_chat):
 def test_malformed_call_with_text_does_not_finish_chat(offline_chat):
     def model(messages):
         return AIMessage(content="暂不能交付", invalid_tool_calls=[
-            dict(name="echo", args="{", id="malformed", error="参数不完整")])
+            {"name": "echo", "args": "{", "id": "malformed", "error": "参数不完整"}])
 
     with offline_chat(model) as client:
         reply = client.post("/api/chat", json={"thread_id": "invalid", "text": "执行"})
@@ -480,8 +484,8 @@ def test_tool_failure_and_budget_allow_next_turn(offline_chat):
         if isinstance(messages[-1], ToolMessage):
             assert messages[-1].content.startswith("ERROR:")
             attempts.append(messages[-1].tool_call_id)
-        return AIMessage(content="仍需工具", tool_calls=[dict(name="unknown_local_tool",
-                         args={}, id=f"attempt-{len(attempts)}")])
+        return AIMessage(content="仍需工具", tool_calls=[{"name": "unknown_local_tool",
+                         "args": {}, "id": f"attempt-{len(attempts)}"}])
 
     with offline_chat(model) as client:
         def post(text):
@@ -494,15 +498,15 @@ def test_tool_failure_and_budget_allow_next_turn(offline_chat):
         assert [row["content"] for row in rows] == ["重试", "下一轮", "可以继续"]
 
 
-from langchain_core.messages import HumanMessage
 
 
 def test_model_protocol_after_exhausted_budget(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from app.gateway.main import create_app
-    from app.gateway.routers import chat
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.persistence import db
+
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
 
     class Model:
         def bind_tools(self, tools):
@@ -520,7 +524,7 @@ def test_model_protocol_after_exhausted_budget(tmp_path, monkeypatch):
             if messages[-1].content == "恢复":
                 return AIMessage(content="恢复成功")
             n = sum(isinstance(m, ToolMessage) for m in messages)
-            return AIMessage(content="", tool_calls=[dict(id=f"c{n}", name="echo", args={"text":"本地"})])
+            return AIMessage(content="", tool_calls=[{"id": f"c{n}", "name": "echo", "args": {"text":"本地"}}])
 
     for key, name in (("MYAF_DB_PATH","chat.db"), ("MYAF_MEMORY_DB","memory.db"),
                       ("MYAF_CHECKPOINT_SQLITE_PATH","checkpoint.db"), ("MYAF_DATA_DIR","data")):
@@ -547,10 +551,11 @@ def test_model_protocol_after_exhausted_budget(tmp_path, monkeypatch):
 def test_reopen_after_unparseable_call(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from langchain_core.messages import AIMessage
-    from app.gateway.main import create_app
-    from app.gateway.routers import chat
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.persistence import db
+
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
 
     class Model:
         def bind_tools(self, schemas):
@@ -560,7 +565,7 @@ def test_reopen_after_unparseable_call(tmp_path, monkeypatch):
             assert not any(getattr(m, "invalid_tool_calls", ()) for m in messages), "历史含坏参数"
             if messages[-1].content == "解析失败":
                 return AIMessage(content="暂存文字", invalid_tool_calls=[
-                    dict(name="echo", args="{", id="bad", error="参数不完整")])
+                    {"name": "echo", "args": "{", "id": "bad", "error": "参数不完整"}])
             return AIMessage(content="重新开始")
 
     for key, name in (("MYAF_DB_PATH","chat.db"), ("MYAF_MEMORY_DB","memory.db"),

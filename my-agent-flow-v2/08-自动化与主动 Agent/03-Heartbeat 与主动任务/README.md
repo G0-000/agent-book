@@ -115,6 +115,7 @@ uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q
 
 from __future__ import annotations
 
+
 def test_heartbeat():
     """状态没变不重复跑，总次数不超过每小时上限。"""
     from myagentflow.automation.heartbeat import Heartbeat

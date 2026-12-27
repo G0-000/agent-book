@@ -436,6 +436,8 @@ class MemoryUpdateQueue:
             conn.execute("DELETE FROM memory_update_batches")
 ```
 
+每个队列项独立推进。提取器或原子写入器出错，保留队列游标，登记失败并安排下次执行；只有完整处理后才 ack。日志记录异常类型，队列统计仍区分失败与跳过。
+
 `my-agent-flow/backend/packages/harness/myagentflow/memory/updater.py`
 
 ```python
@@ -458,13 +460,15 @@ class MemoryUpdateQueue:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-
 from myagentflow.memory import facade
 from myagentflow.memory.queue import MemoryUpdateQueue
+
+logger = logging.getLogger(__name__)
 
 _EXTRACT_PROMPT = (
     "你是记忆抽取器。从对话里抽“以后还用得上”的稳定事实，不要抽寒暄和临时状态。\n"
@@ -584,7 +588,8 @@ def flush_queue(
                 stats["skipped"] += 1
             while item.next_atom < len(item.atoms):
                 stats["written"] += len(queue.apply_next(item, apply_atoms))
-        except Exception:
+        except Exception as exc:
+            logger.warning("memory update deferred: %s", type(exc).__name__)
             queue.fail(item)
             queue.retry_later(item, delay=retry_delay, now=now)
             stats["failed"] += 1
@@ -851,10 +856,10 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
-from myagentflow.config.checkpointer_config import CheckpointerConfig
 from myagentflow.config.chat_config import ChatConfig
-from myagentflow.config.memory_config import MemoryConfig
+from myagentflow.config.checkpointer_config import CheckpointerConfig
 from myagentflow.config.mcp_config import McpConfig
+from myagentflow.config.memory_config import MemoryConfig
 from myagentflow.config.storage_config import StorageConfig
 
 
@@ -912,11 +917,16 @@ def reset_app_config() -> None:
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@
+@@ -161,7 +161,19 @@
+     _safe_append(body.thread_id, "user", body.text)
+
      def on_final(text: str) -> None:
 -        _safe_append(body.thread_id, "assistant", text)
 +        try:
-+            from myagentflow.memory.exchange_outbox import archive_exchange, relay_exchanges
++            from myagentflow.memory.exchange_outbox import (
++                archive_exchange,
++                relay_exchanges,
++            )
 +            from myagentflow.memory.namespaces import user_ns
 +            from myagentflow.memory.worker import get_queue
 +
@@ -926,6 +936,8 @@ def reset_app_config() -> None:
 +            # 回答仍可返回；归档已提交时，worker 会从源待办继续转交。
 +            logger.exception("archive or memory relay failed: thread=%s", body.thread_id)
          _RUNS.finish(run.run_id, "finished")
+
+     def abort_run(status: str) -> None:
 ```
 
 `my-agent-flow/backend/app/gateway/main.py`
@@ -936,9 +948,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from app.gateway.routers.cua import router as cua_router
+
 from app.gateway.routers.approvals import router as approvals_router
 from app.gateway.routers.chat import router as chat_router
+from app.gateway.routers.cua import router as cua_router
 from app.gateway.routers.sessions import router as sessions_router
 from app.gateway.routers.shares import router as shares_router
 
@@ -1000,6 +1013,8 @@ uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
+队列及断点测试共享文件顶部的一次 json 导入。测试中只比较真实读回的队列状态；此处给出完整测试文件。
+
 `my-agent-flow/backend/tests/chapters/test_ch05_04_updater.py`
 
 ```python
@@ -1015,8 +1030,16 @@ uv run pytest tests/chapters/test_ch05_04_updater.py tests/chapters/test_ch05_04
 from __future__ import annotations
 
 import json
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from langchain_core.messages import AIMessage
+from myagentflow.memory import store
+from myagentflow.memory.queue import MemoryUpdateQueue
+from myagentflow.memory.worker import MemoryWorker
+
 
 class FakeExtractModel:
     """按脚本返回 JSON；用来验证解析与写回，不验证模型质量。"""
@@ -1115,16 +1138,7 @@ def test_flush_failure_keeps_item():
     assert q.due(now=100)[0].attempts == 1
 
 
-import json
-import sqlite3
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
-import pytest
-from langchain_core.messages import AIMessage
-from myagentflow.memory import store
-from myagentflow.memory.queue import MemoryUpdateQueue
-from myagentflow.memory.worker import MemoryWorker
 
 
 def test_arrival_during_extraction_preserves_both_exchanges(monkeypatch, tmp_path):
@@ -1282,6 +1296,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
+
 class ExtractModel:
     """抽取用假模型：按给定 payload 返回 JSON，不关心真实推理。"""
     def __init__(self, payload: Any):
@@ -1411,7 +1426,6 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
 
     from myagentflow.config.app_config import (
         AppConfig,
-        get_app_config,
         reset_app_config,
         set_app_config,
     )
@@ -1432,6 +1446,7 @@ def test_worker_interval_defaults_to_config(monkeypatch, tmp_path):
 
 
 import threading
+
 import pytest
 from myagentflow.memory.queue import MemoryUpdateQueue
 from myagentflow.memory.worker import MemoryWorker

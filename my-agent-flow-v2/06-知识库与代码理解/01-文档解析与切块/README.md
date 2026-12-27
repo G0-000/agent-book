@@ -49,12 +49,10 @@ flowchart TD
 
 ### 2.1 从空目录建立切块模块
 
-在练习根目录创建包和测试目录。代码只依赖 Python 标准库，token 数按每 4 个字符约 1 个 token 估算。
+在 `my-agent-flow/backend` 创建包和测试目录。代码只依赖 Python 标准库，token 数按每 4 个字符约 1 个 token 估算。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-mkdir -p backend/packages/harness/myagentflow/knowledge backend/tests/knowledge
-touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/myagentflow/knowledge/__init__.py backend/tests/knowledge/__init__.py
+mkdir -p packages/harness/myagentflow/knowledge tests/knowledge
 ```
 
 在模块中按顺序写入 token 估算、段落解析、块结构、长段落切分和主入口。每个返回块的字符区间都对应原文坐标。
@@ -62,6 +60,7 @@ touch backend/packages/harness/myagentflow/__init__.py backend/packages/harness/
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/chunker.py
 ```python
 import re
+
 
 def _count_tokens(text: str) -> int:
     """轻量估算；空串为 0，非空文本按 4 字符约 1 token。"""
@@ -195,6 +194,7 @@ my-agent-flow/backend/tests/knowledge/test_ch06_01_chunker_minimal.py
 ```python
 # 测试目的：验证test_chunk_shape_and_offsets对应的行为；边界断言与本节最小验收一致。
 from myagentflow.knowledge.chunker import _count_tokens, _make_chunk, chunk_text
+
 
 def test_chunk_shape_and_offsets():
     text = "第一段。\n\n第二段。"

@@ -92,6 +92,7 @@ my-agent-flow/backend/packages/harness/myagentflow/artifacts/chat_artifact.py
 ```python
 """归一化聊天产物并生成稳定去重键。"""
 from __future__ import annotations
+
 import hashlib
 import mimetypes
 from pathlib import PurePosixPath
@@ -203,6 +204,7 @@ my-agent-flow/backend/packages/harness/myagentflow/items/store.py
 ```python
 """MYAF_DATA_DIR 下的 JSON 事项存储；临时文件替换避免半写文件。"""
 from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
@@ -240,19 +242,21 @@ my-agent-flow/backend/packages/harness/myagentflow/items/service.py
 ```python
 """事项 CRUD、过滤、分页和作用域 fail-closed。"""
 from __future__ import annotations
-from datetime import datetime, timezone
+
 import threading
 import uuid
+from datetime import UTC, datetime
 from typing import Any
+
 from myagentflow.admin.errors import NotFoundError, ValidationError
 from myagentflow.items import store
-from myagentflow.items.models import ItemStatus, STATUS_LABEL
+from myagentflow.items.models import STATUS_LABEL, ItemStatus
 
 _LOCK = threading.RLock()
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _state(value: Any) -> str:
@@ -353,7 +357,7 @@ import html
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -365,7 +369,7 @@ def _owner_path(entity_type: str, entity_id: str) -> Path:
     kind, owner = str(entity_type or "").strip(), str(entity_id or "").strip()
     if not kind or not owner:
         raise ValueError("entity_type 和 entity_id 均必填")
-    digest = hashlib.sha256(f"{kind}:{owner}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(f"{kind}:{owner}".encode()).hexdigest()[:24]
     root = Path(os.getenv("MYAF_DATA_DIR") or ".myagentflow").expanduser()
     return root / "memory" / "journal" / f"reflection-{digest}.json"
 
@@ -406,7 +410,7 @@ def record_reflection(
     path = _owner_path(owner["entity_type"], owner["entity_id"])
     pair = f"{owner['entity_type']}:{owner['entity_id']}:{owner['run_id']}:{owner['thread_id']}"
     stable_id = hashlib.sha256(pair.encode("utf-8")).hexdigest()[:24]
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with _LOCK:
         rows = _read(path)
         prior = next((row for row in rows if row.get("id") == stable_id), None)
@@ -482,10 +486,13 @@ def format_reflection_context(
 
 ### 2.4 程序反射不是 Agent 反思
 
+本章直接在测试中调用 `resolve_class`。它把导入失败、符号不是类、继承关系不符统一报告为 `ImportError`，调用方可以在同一处处理装配错误。教学工程尚未将它接入运行时插件装配。
+
 my-agent-flow/backend/packages/harness/myagentflow/reflection/resolvers.py
 ```python
 """按受信任配置动态导入符号；这不是 Agent 经验反思。"""
 from __future__ import annotations
+
 import importlib
 from typing import Any
 
@@ -630,14 +637,25 @@ def persist_wrap_up_result(
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -130,1 +130,2 @@
+@@ -122,6 +122,10 @@
+     from myagentflow.agents.middlewares.audit import AuditMiddleware
+     from myagentflow.agents.middlewares.policy import PolicyMiddleware
      from myagentflow.mcp.assembly import register_configured_mcp_tools
-+    from myagentflow.reflection.tool import persist_wrap_up_result, register_wrap_up_tool
-@@ -136,2 +137,3 @@
++    from myagentflow.reflection.tool import (
++        persist_wrap_up_result,
++        register_wrap_up_tool,
++    )
+     from myagentflow.sandbox.approvals import get_approval_store
+     from myagentflow.tools.builtins.echo import register_echo
+     from myagentflow.tools.builtins.shell import register_shell
+@@ -134,10 +138,20 @@
+     register_workspace_files(tools)
+     register_shell(tools)
      register_configured_mcp_tools(tools)
 +    register_wrap_up_tool(tools)
      executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
-@@ -139,1 +141,10 @@
+     from myagentflow.agents.checkpointer import get_checkpointer
+
 -    return build_graph(create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor, on_tool_result=_LINKS.remember_tool_result)
 +    def on_tool_result(name, args, output, config):
 +        _LINKS.remember_tool_result(name, args, output, config)
@@ -649,7 +667,12 @@ def persist_wrap_up_result(
 +        create_chat_model(), get_checkpointer(), tools=tools, tool_executor=executor,
 +        on_tool_result=on_tool_result,
 +    )
-@@ -155,2 +166,11 @@
+
+
+ @router.post("/chat")
+@@ -153,6 +167,15 @@
+     )
+     if background:
          config["configurable"]["turn_memory"] = background[0].content
 +    from myagentflow.reflection.tool import add_prior_reflections
 +    prior = add_prior_reflections(
@@ -661,6 +684,8 @@ def persist_wrap_up_result(
 +            part for part in (previous, prior[0].content) if part
 +        )
      try:
+         run = _RUNS.start(body.thread_id)
+     except RuntimeError as exc:
 ```
 
 wrap-up 工具 schema 不接收归属键；callback 只读宿主 `thread_id/run_id`。没有合法反思或归属信息时不写日志。下一轮只将同 entity/thread 的反思作为标有“不可信数据”的背景加入本次模型调用。
@@ -763,6 +788,8 @@ class AgentState(TypedDict):
     artifacts: Annotated[dict[str, dict[str, Any]], merge_artifact_maps]
 ```
 
+工具注册表和执行器都可调用用户提供的函数。一次调用失败仍要用原 call_id 生成 ToolMessage，供模型结束或纠正本轮；观察器只在工具成功后调用。错误已投递给调用方，另记同一堆栈会重复记录工具数据。
+
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 ```python
 """工具图；成功工具结果产生 artifact 增量并通过 reducer 合并入状态。"""
@@ -775,7 +802,6 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
-
 from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 from myagentflow.artifacts.collect import collect_artifacts, merge_into
@@ -933,6 +959,7 @@ from myagentflow.items import service, store
 from myagentflow.items.models import ItemStatus
 from myagentflow.reflection.resolvers import resolve_class, resolve_variable
 
+
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """事项 JSON 写临时目录，并清掉进程缓存。"""
@@ -1038,7 +1065,8 @@ def test_items_visibility_scope_filter(data_dir):
 
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
 
 class WriteFileModel:
     """假模型：第一次调用发 write_file 工具调用，看到工具结果后回一句「写好了」。
@@ -1115,9 +1143,11 @@ def test_wrap_up_reflection_is_scoped_and_readable(tmp_path, monkeypatch):
     """wrap-up 写入归属键；下一轮只读本 thread；同一 run 幂等更新。"""
     monkeypatch.setenv("MYAF_DATA_DIR", str(tmp_path))
     from myagentflow.reflection.journal import (
-        format_reflection_context, get_reflection, list_reflections, record_reflection,
+        format_reflection_context,
+        get_reflection,
+        list_reflections,
+        record_reflection,
     )
-    from myagentflow.reflection.tool import persist_wrap_up_result
 
     first = record_reflection(entity_type="agent", entity_id="a", run_id="same-run",
         thread_id="t-a", outcome="done", reflection="下次补边界测试。", next_action="先运行回归。")
@@ -1164,6 +1194,7 @@ def test_http_wrap_up_is_saved_and_recalled_by_thread(tmp_path, monkeypatch):
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.models import factory
     from myagentflow.reflection.journal import list_reflections
+
     from app.gateway.main import create_app
 
     monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
@@ -1209,12 +1240,12 @@ def test_http_wrap_up_is_saved_and_recalled_by_thread(tmp_path, monkeypatch):
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
-### 4.1 空目录验收命令
+### 4.1 章末复验
+
+在 `my-agent-flow/backend` 运行。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_03_assets.py backend/tests/chapters/test_ch05_05_artifacts.py -q
+uv run pytest tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py -q
 ```
 
 预期：11 passed。失败先看 §3 的断言对应 §2 哪一行。

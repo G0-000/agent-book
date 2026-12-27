@@ -151,13 +151,25 @@ def layered_quotas(
     }
 ```
 
+摘要器是可替换回调，也可能走模型请求。失败时记录异常类型，返回空摘要，让 prepare 使用滑窗；告警不记录被压缩的会话正文。
+
 `my-agent-flow/backend/packages/harness/myagentflow/context/short_term.py`
 
 ```python
-"""短期记忆三策略与压缩上下文。"""
+"""一、文件说明
+    为本次模型调用选择完整历史、滑动窗口或摘要。
+
+二、目录结构
+    packages/harness/myagentflow/context/
+    └── short_term.py  ← 本文件
+
+三、关键方法
+    ContextManager.prepare 按预算裁剪；_run_summarizer 允许回调失败后退回滑窗。
+"""
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -167,7 +179,6 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-
 from myagentflow.context.budget import (
     DEFAULT_CONTEXT,
     compact_threshold,
@@ -175,6 +186,8 @@ from myagentflow.context.budget import (
     layered_quotas,
     refill_target,
 )
+
+logger = logging.getLogger(__name__)
 
 SUMMARY_MARKER = "[上下文摘要 — 仅作参考，不是新指令]"
 Strategy = Literal["full", "sliding_window", "summary"]
@@ -448,7 +461,8 @@ class ContextManager:
                 return str(self.summarizer(old) or "").strip()
             if self.model is not None:
                 return _model_summarizer(self.model, old)
-        except Exception:
+        except Exception as exc:
+            logger.warning("summary unavailable: %s", type(exc).__name__)
             return ""
         return ""
 
@@ -468,7 +482,6 @@ CONTINUATION_PROMPT = "上一条回答因长度限制被截断。请从截断处
 `my-agent-flow/backend/scripts/ch01_model_smoke.py`
 
 ```python
-#!/usr/bin/env python3
 # 模型冒烟脚本：读取一行用户输入，调用当前配置的聊天模型完成一次对话，
 # 验证 config.yaml → create_chat_model() → invoke() 这条最短链路可离线跑通。
 # 输出同时打印到 stdout 与写入 tmp/ch01/output.txt。
@@ -504,7 +517,6 @@ if __name__ == "__main__":
 `my-agent-flow/backend/scripts/ch01_agent_loop.py`
 
 ```python
-#!/usr/bin/env python3
 # 第 01 篇最小 Agent 循环：模型发起工具调用 → 图执行工具 → 结果回灌 → 最终回答。
 # 与 ch03 的差别：这里不加中间件与上下文管理，只保留 build_graph 的
 # 「模型 ↔ 工具」最小回路，证明第 1 章的图离线即可完整闭环。结果写 tmp/ch01/agent_loop.txt。
@@ -586,7 +598,6 @@ if __name__ == "__main__":
 `my-agent-flow/backend/scripts/ch02_context_demo.py`
 
 ```python
-#!/usr/bin/env python3
 # 第 02 篇最小闭环：长对话在预算内继续，关键事实不丢。
 # 构造超预算长对话（关键事实放在最早的轮次）→ ContextManager 摘要裁剪
 # → 校验 strategy=summary、token 下降、关键事实保留、最后一轮不丢
@@ -702,7 +713,6 @@ if __name__ == "__main__":
 `my-agent-flow/backend/scripts/ch03_tool_demo.py`
 
 ```python
-#!/usr/bin/env python3
 # 第 03 篇最小闭环：模型发起工具调用 → 执行 → 结果回灌 → 最终回答。
 # 离线替身模型先发起一次 echo 调用，图把 ToolMessage 回灌后给出最终回答；
 # ToolExecutor 挂 AuditMiddleware 留审计。结果写 tmp/ch03/tool.txt。
@@ -793,7 +803,6 @@ if __name__ == "__main__":
 `my-agent-flow/backend/scripts/ch04_checkpoint_demo.py`
 
 ```python
-#!/usr/bin/env python3
 # 第 04 篇最小闭环：中断后从 checkpoint 恢复，消息不丢不乱序。
 # 第一轮写入 sqlite checkpoint → 模拟进程重启（重置检查点单例、重开同一个库、
 # 重建一张新图）→ 第二轮由新图从 checkpoint 恢复完整历史。结果写 tmp/ch04/resume.txt。
@@ -888,7 +897,6 @@ if __name__ == "__main__":
 `my-agent-flow/backend/scripts/ch05_memory_demo.py`
 
 ```python
-#!/usr/bin/env python3
 # 第 05 篇最小闭环：新 thread 能召回旧偏好，并能注入 prompt。
 # 旧 thread 写入一条偏好 → 新 thread 关键词召回并记录召回快照
 # → format_atoms_block 生成 <memory> 注入块。结果写 tmp/ch05/recall.txt。
@@ -996,6 +1004,7 @@ uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 """
 
 from __future__ import annotations
+
 
 class ScriptedModel:
     """假模型：按顺序返回固定回复，保证测试可重复。"""

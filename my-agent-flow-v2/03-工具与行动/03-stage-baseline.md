@@ -8,6 +8,8 @@
 
 `async def`调用产生协程，`await`等待它完成；同步阻塞操作不会自动变成异步。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。按[Python协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)阅读本页`stream_graph`，重点看`pending`、取消回调和关闭迭代器的顺序。资料查阅于2026-12-28。
 
+后续以块前路径为准。完整文件包含该阶段需要的全部导入，整文件替换时一起更新；diff 块只在已有文件的对应上下文增删行，不能把两个阶段的顶部导入拼在一起。注明追加的片段只接在指定文件末尾。六个篇级脚本均用 `uv run python scripts/…` 运行，按普通源码文件创建即可。
+
 ## 1. 从空目录初始化
 
 在任意新目录创建 `my-agent-flow/backend`，目录结构如下。每个代码块都是该路径的完整初始文件；章节明确说“替换”时才整文件替换，明确说“追加/插入”时才按标注改动。
@@ -353,6 +355,8 @@ def invoke_for_turn(model, messages, *, with_tools: bool):
     return reply
 ```
 
+工具注册表和执行器都可调用用户提供的函数。一次调用失败仍要用原 call_id 生成 ToolMessage，供模型结束或纠正本轮；观察器只在工具成功后调用。错误已投递给调用方，另记同一堆栈会重复记录工具数据。
+
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 
 ```python
@@ -366,7 +370,6 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
-
 from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 
@@ -501,6 +504,8 @@ class EventStream:
         return Event(self._seq, name, data)
 ```
 
+流开始后，响应头已经发送。图或回调抛出的普通异常在流内变成 error 事件；取消分支先检查运行状态，不能随后再发 done。进程中断与协程取消不属于普通 Exception。
+
 `my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py`
 
 ```python
@@ -512,6 +517,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from langchain_core.messages import AIMessage
+
 from myagentflow.runtime.events import EventStream
 
 logger = logging.getLogger(__name__)

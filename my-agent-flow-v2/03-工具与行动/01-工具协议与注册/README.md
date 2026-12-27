@@ -284,7 +284,6 @@ class ToolRegistry:
 ```bash
 # 创建或准备本节目录与文件，然后再写入实现。
 mkdir -p packages/harness/myagentflow/tools/builtins tests/tools tests/chapters
-touch packages/harness/myagentflow/tools/__init__.py packages/harness/myagentflow/tools/builtins/__init__.py tests/tools/__init__.py
 ```
 
 保存下面两段代码后，在 my-agent-flow/backend 运行正文测试。测试直接验证 schema、echo 调用、未知名称和重复注册，不依赖仓库内的测试文件。
@@ -299,6 +298,7 @@ my-agent-flow/backend/packages/harness/myagentflow/tools/builtins/echo.py
 # 作用：最小的内置工具——原样返回文本，用来验证「注册 → 模型调用 → 执行」整条链。
 # 真实工具（读文件、查库、调 HTTP）都放在这个 builtins 目录下，写法完全一样。
 from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
 
 def register_echo(registry: ToolRegistry) -> None:
     """把 echo 工具注册进给定注册表。
@@ -317,13 +317,16 @@ def register_echo(registry: ToolRegistry) -> None:
 
 把下方代码放入本章测试文件。除schema和调用边界外，再用03篇阶段基线的 `build_graph` 验证模型工具请求确实经过registry并回到模型：
 
+注册表的测试在需要时才用到 ToolSpec。让该符号只有一个导入来源，以便单独运行本文件时也能看出依赖。
+
 my-agent-flow/backend/tests/tools/test_ch03_01_registry_body.py
 ```python
 # 文件：backend/tests/tools/test_ch03_01_registry_body.py
 # 验证点：schema 形状与必填项；重名/未注册两条失败路径；echo 能真正走通 03 篇阶段基线的工具循环图。
 import pytest
-from myagentflow.tools.registry import ToolRegistry, ToolSpec
 from myagentflow.tools.builtins.echo import register_echo
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
 
 def test_echo_schema_and_call():
     registry = ToolRegistry()
@@ -370,7 +373,7 @@ def test_echo_runs_through_the_01_5_graph():
 
 def test_tool_schema_is_a_snapshot_in_both_directions():
     """注册方和模型适配器都可以调整自己的 schema，下一次调用仍应看到注册时的约定。"""
-    from myagentflow.tools.registry import ToolRegistry, ToolSpec
+    from myagentflow.tools.registry import ToolRegistry
 
     original = {"type": "object", "properties": {"text": {"type": "string"}}}
     registry = ToolRegistry()
@@ -415,8 +418,8 @@ def test_tool_schema_is_a_snapshot_in_both_directions():
 
 ```python
 import asyncio
-from langchain_core.messages import AIMessage, HumanMessage
 
+from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.runtime.streaming import stream_graph
 from myagentflow.tools.builtins.echo import register_echo

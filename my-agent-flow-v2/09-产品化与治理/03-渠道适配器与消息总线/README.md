@@ -462,7 +462,6 @@ from typing import Any
 from app.channels import delivery_store
 from app.channels.base import Channel
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -585,16 +584,16 @@ class MessageBus:
 ```python
 """把平台消息送入 03 篇同一张图，并将最终文本交给渠道总线。"""
 from langchain_core.messages import HumanMessage
-from myagentflow.runtime.streaming import final_text
-
-from app.channels.message_bus import MessageBus
 from myagentflow.agents.checkpointer import get_checkpointer
 from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.models import factory
 from myagentflow.persistence.chat_message_repositories import append_message
 from myagentflow.persistence.session_repositories import upsert_session_row
+from myagentflow.runtime.streaming import final_text
 from myagentflow.tools.builtins.echo import register_echo
 from myagentflow.tools.registry import ToolRegistry
+
+from app.channels.message_bus import MessageBus
 
 
 async def agent_reply(msg):
@@ -717,14 +716,22 @@ async def feishu_events(request: Request) -> dict[str, Any]:
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -9,2 +9,3 @@
- from app.gateway.routers.compat import router as compat_router
+@@ -5,6 +5,7 @@
+ from fastapi import FastAPI
+
+ from app.gateway.routers.approvals import router as approvals_router
 +from app.gateway.routers.channels import router as channels_router
  from app.gateway.routers.chat import router as chat_router
-@@ -36,2 +37,3 @@
+ from app.gateway.routers.compat import router as compat_router
+ from app.gateway.routers.cua import router as cua_router
+@@ -34,6 +35,7 @@
+     app.include_router(cua_router, prefix="/api")
+     app.include_router(approvals_router, prefix="/api")
      app.include_router(compat_router)
 +    app.include_router(channels_router, prefix="/api")
      app.include_router(chat_router, prefix="/api")
+     app.include_router(sessions_router, prefix="/api")
+     app.include_router(shares_router, prefix="/api")
 ```
 
 ### 按顺序保存本章文件
@@ -741,16 +748,17 @@ EvoFlow 的 `publish_outbound` 向订阅者投递并记录结果；特定树回�
 
 ```python
 import asyncio
+
 from fastapi.testclient import TestClient
+from myagentflow.agents.checkpointer import reset_checkpointer
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
 
 from app.channels.base import Channel
 from app.channels.message_bus import InboundMessage, MessageBus
 from app.channels.service import ChannelService, agent_reply
 from app.gateway.main import create_app
 from app.gateway.routers.channels import install_channel_service, reset_channel_service
-from myagentflow.agents.checkpointer import reset_checkpointer
-from myagentflow.persistence import db
-from myagentflow.persistence.chat_message_repositories import list_messages
 
 
 class LocalChannel(Channel):
@@ -815,21 +823,23 @@ def test_failed_dispatch_can_be_retried(monkeypatch, tmp_path):
 
 def test_malformed_channel_reply_is_neither_archived_nor_sent(tmp_path, monkeypatch):
     import asyncio
+
+    import pytest
     from langchain_core.messages import AIMessage
-    from myagentflow.models import factory
     from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.models import factory
     from myagentflow.persistence import db
     from myagentflow.persistence.chat_message_repositories import list_messages
-    from app.channels.message_bus import MessageBus, InboundMessage
+
+    from app.channels.message_bus import InboundMessage, MessageBus
     from app.channels.service import ChannelService, agent_reply
-    import pytest
 
     class Model:
         def bind_tools(self, tools):
             return self
         def invoke(self, messages):
             return AIMessage(content="未完成", invalid_tool_calls=[
-                dict(name="echo", args="{", id="bad", error="参数不完整")])
+                {"name": "echo", "args": "{", "id": "bad", "error": "参数不完整"}])
 
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
     monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
@@ -852,13 +862,17 @@ def test_malformed_channel_reply_is_neither_archived_nor_sent(tmp_path, monkeypa
 
 def test_delivery_retry_reuses_generated_reply(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from app.gateway.main import create_app
-    from app.gateway.routers.channels import install_channel_service, reset_channel_service
-    from app.channels.message_bus import MessageBus
-    from app.channels.service import ChannelService, agent_reply
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.persistence import db
     from myagentflow.persistence.chat_message_repositories import list_messages
+
+    from app.channels.message_bus import MessageBus
+    from app.channels.service import ChannelService, agent_reply
+    from app.gateway.main import create_app
+    from app.gateway.routers.channels import (
+        install_channel_service,
+        reset_channel_service,
+    )
     from tests.chapters.test_ch09_03_channels import _event
 
     class RetryChannel(LocalChannel):
@@ -951,9 +965,11 @@ def test_restart_reuses_pending_reply_and_remembers_receipt(tmp_path, monkeypatc
 def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
     """模拟接收方已收消息而发送方没收到确认，观察重复投递同一原文。"""
     import asyncio
+
     import pytest
-    from app.channels.message_bus import InboundMessage, MessageBus
     from myagentflow.persistence import db
+
+    from app.channels.message_bus import InboundMessage, MessageBus
 
     monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "lost-ack.sqlite"))
     db.reset_db()
@@ -1033,6 +1049,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.channels.base import Channel
+
 
 class FakeChannel(Channel):
     name = "feishu"
@@ -1153,9 +1170,10 @@ def test_feishu_api_token_cache_and_payload():
 
 def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypatch):
     """模拟上个进程留下已过期的发送租约；恢复者没有模型，也没有新的入站事件。"""
+    from myagentflow.persistence import db
+
     from app.channels import delivery_store
     from app.channels.message_bus import MessageBus
-    from myagentflow.persistence import db
 
     class Receiver:
         name = "local"

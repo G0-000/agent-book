@@ -152,6 +152,7 @@ uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
 
 from __future__ import annotations
 
+
 class ScriptedModel:
     """假模型：按顺序返回固定回复，保证测试可重复。"""
 

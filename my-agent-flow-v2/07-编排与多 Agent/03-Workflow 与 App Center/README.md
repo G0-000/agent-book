@@ -52,6 +52,8 @@
 
 新建下方模块，先读 from_plan 的定义检查，再看 run 和 resume_from 如何使用同一份产物缓存。保存 §3 的测试后，在 backend 运行 §4 命令。用 flow.failed_index 找到可恢复的位置。
 
+步骤动作由调用者注册，异常类型没有统一父类以外的约定。运行器把普通错误写入当前 StepResult，并锁定 failed_index；恢复从该步骤开始。已经成功的前置步骤不再执行。
+
 `my-agent-flow/backend/packages/harness/myagentflow/plans/workflow.py`
 
 ```python
@@ -210,6 +212,7 @@ class Workflow:
 """
 
 from __future__ import annotations
+
 
 def test_stop_and_resume():
     """中间步骤抛错即停；替换该步后可从失败处续跑到结束。"""

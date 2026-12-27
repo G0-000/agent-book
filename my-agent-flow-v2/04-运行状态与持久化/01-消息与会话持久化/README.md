@@ -400,20 +400,31 @@ def delete_sessions_by_thread_id(thread_id: str, *, conn: sqlite3.Connection | N
 
 #### 聊天入口、历史回读和双写
 
+历史回填发生在选定本轮初态时。没有状态读取接口、图显式关闭检查点、或成功读到空快照时，才使用消息表。存储读取报错应停止这一轮；把读错当空会把已归档的旧消息再次送入仍有状态的图。
+
 `my-agent-flow/backend/app/gateway/routers/chat.py`
 
 ```python
-"""聊天入口从消息表恢复用户可见的历史；回流结束后再归档助手回答。"""
+"""一、文件说明
+    从选定历史建立本轮初态，通过 SSE 交付回答。
+
+二、目录结构
+    app/gateway/routers/
+    └── chat.py  ← 本文件
+
+三、关键方法
+    _initial_state 判定回填；chat 组织图与回调；_safe_append 归档可见消息。
+"""
 from __future__ import annotations
 
 import logging
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 from myagentflow.agents.lead_agent.graph import build_graph
 from myagentflow.models import factory
 from myagentflow.runtime.streaming import stream_graph
+from pydantic import BaseModel
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -469,10 +480,10 @@ def _history_from_table(thread_id: str, limit: int | None = None):
 
 def _checkpoint_messages(graph, config) -> list:
     """读检查点里的消息；没有检查点或线程不存在时返回空列表。"""
-    try:
-        snapshot = graph.get_state(config)
-    except Exception:
+    read_state = getattr(graph, "get_state", None)
+    if read_state is None or not getattr(graph, "checkpointer", True):
         return []
+    snapshot = read_state(config)
     values = getattr(snapshot, "values", None) or {}
     return list(values.get("messages") or [])
 
@@ -521,13 +532,13 @@ def _initial_state(graph, config, thread_id: str, text: str, table_history: list
 def create_chat_graph():
     from myagentflow.agents.middlewares.audit import AuditMiddleware
     from myagentflow.agents.middlewares.policy import PolicyMiddleware
+    from myagentflow.mcp.assembly import register_configured_mcp_tools
     from myagentflow.sandbox.approvals import get_approval_store
     from myagentflow.tools.builtins.echo import register_echo
     from myagentflow.tools.builtins.shell import register_shell
     from myagentflow.tools.builtins.workspace_files import register_workspace_files
     from myagentflow.tools.executor import ToolExecutor
     from myagentflow.tools.registry import ToolRegistry
-    from myagentflow.mcp.assembly import register_configured_mcp_tools
 
     tools = ToolRegistry()
     register_echo(tools)
@@ -699,9 +710,10 @@ class StorageConfig(BaseModel):
 ```python
 """课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
-from app.gateway.routers.cua import router as cua_router
+
 from app.gateway.routers.approvals import router as approvals_router
 from app.gateway.routers.chat import router as chat_router
+from app.gateway.routers.cua import router as cua_router
 from app.gateway.routers.sessions import router as sessions_router
 
 
@@ -725,18 +737,21 @@ app = create_app()
 ```diff
 --- a/packages/harness/myagentflow/config/app_config.py
 +++ b/packages/harness/myagentflow/config/app_config.py
-@@ -8,8 +8,8 @@
+@@ -5,11 +5,9 @@
+ import yaml
+ from pydantic import BaseModel, Field
+
++from myagentflow.config.chat_config import ChatConfig
  from myagentflow.config.mcp_config import McpConfig
-
-
+-
+-
 -class ChatConfig(BaseModel):
 -    history_limit: int = 40
-+from myagentflow.config.chat_config import ChatConfig
 +from myagentflow.config.storage_config import StorageConfig
 
 
  class ModelEntry(BaseModel):
-@@ -22,6 +22,7 @@
+@@ -22,6 +20,7 @@
 
  class AppConfig(BaseModel):
      app: dict[str, Any] = Field(default_factory=dict)
@@ -793,6 +808,7 @@ uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_0
 """
 
 from __future__ import annotations
+
 
 def _fresh_db(monkeypatch, tmp_path):
     """换到临时库文件并丢掉旧连接，避免测试之间串数据。"""
@@ -873,6 +889,7 @@ from typing import Any, ClassVar
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
 
 class RecordingModel(BaseChatModel):
     """假模型：每次调用都记下收到的全部消息，并回「回答N」。
@@ -1035,7 +1052,6 @@ def test_history_limit_from_config(monkeypatch, tmp_path):
 
     from myagentflow.config.app_config import (
         AppConfig,
-        get_app_config,
         reset_app_config,
         set_app_config,
     )
@@ -1061,12 +1077,49 @@ def test_history_limit_from_config(monkeypatch, tmp_path):
     db.reset_db()
 ```
 
+### 让已启用的检查点读取失败，验证初态不会回填
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_checkpoint_read_error.py`
+
+```python
+"""一、文件说明
+    检查历史回填的判定：已启用的检查点读失败时，不能把消息表再注入旧图。
+二、覆盖
+    test_unreadable_checkpoint_does_not_seed_history  存储报错沿调用链传播。
+三、运行
+    uv run pytest tests/chapters/test_checkpoint_read_error.py -q
+"""
+import sqlite3
+from unittest.mock import Mock
+
+import pytest
+from langchain_core.messages import HumanMessage
+
+from app.gateway.routers.chat import _initial_state
+
+
+def test_unreadable_checkpoint_does_not_seed_history():
+    """模拟连接失败，此轮不能返回可交给图执行的初态。"""
+    graph = Mock()
+    graph.get_state.side_effect = sqlite3.OperationalError("read failed")
+    with pytest.raises(sqlite3.OperationalError, match="read failed"):
+        _initial_state(graph, {}, "one", "new", [HumanMessage(content="old")])
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_checkpoint_read_error.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py -q
+uv run pytest tests/chapters/test_ch01_03_messages.py tests/chapters/test_ch04_01_readback.py tests/chapters/test_checkpoint_read_error.py -q
 ```
 
 ### 4.1 验收

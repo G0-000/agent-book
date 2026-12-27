@@ -119,7 +119,9 @@ from __future__ import annotations
 
 import os
 from typing import Any
+
 from langgraph.checkpoint.base import BaseCheckpointSaver
+
 
 def has_unresolved_tool_calls(messages: list[Any] | None) -> bool:
     """是否存在「发了工具调用但没收到结果」的消息。有则返回 True。
@@ -259,6 +261,7 @@ from types import SimpleNamespace
 
 from myagentflow.agents.checkpointer.omit_transcript import omit_transcript_channels
 
+
 def test_safe_checkpoint_is_copied_and_cleared():
     """安全时返回新副本并清空对话，但其它通道（如 plan）原样保留，原对象不被改。"""
     original = {"channel_values": {"messages": [SimpleNamespace(tool_calls=[])], "ui_messages": ["shown"], "plan": {"step": 1}}}
@@ -355,10 +358,21 @@ def set_checkpointer_config(config: CheckpointerConfig | None) -> None:
     _checkpointer_config = config
 ```
 
+SELECT 1 探测实际持有的连接。SQLite 连接关闭会发出 sqlite3.Error，取单例时可据此重建；没有连接句柄的内存后端直接复用。教学工程在此阶段只实现内存和 SQLite。
+
 `my-agent-flow/backend/packages/harness/myagentflow/agents/checkpointer/provider.py`
 
 ```python
-"""检查点提供者：单例 + 一次性上下文（memory / sqlite / postgres）。"""
+"""一、文件说明
+    创建、探活和释放图检查点实例。
+
+二、目录结构
+    packages/harness/myagentflow/agents/checkpointer/
+    └── provider.py  ← 本文件
+
+三、关键方法
+    get_checkpointer 按配置复用；reset_checkpointer 释放单例；checkpointer_context 限定一次使用范围。
+"""
 from __future__ import annotations
 
 import contextlib
@@ -497,7 +511,7 @@ def _checkpointer_connection_alive(cp: Checkpointer) -> bool:
     try:
         conn.execute("SELECT 1")
         return True
-    except Exception:
+    except sqlite3.Error:
         return False
 
 
@@ -603,15 +617,15 @@ __all__ = ["checkpointer_context", "get_checkpointer", "reset_checkpointer"]
 ```diff
 --- a/packages/harness/myagentflow/config/app_config.py
 +++ b/packages/harness/myagentflow/config/app_config.py
-@@ -8,6 +8,7 @@
- from myagentflow.config.mcp_config import McpConfig
+@@ -6,6 +6,7 @@
+ from pydantic import BaseModel, Field
 
-
-+from myagentflow.config.checkpointer_config import CheckpointerConfig
  from myagentflow.config.chat_config import ChatConfig
++from myagentflow.config.checkpointer_config import CheckpointerConfig
+ from myagentflow.config.mcp_config import McpConfig
  from myagentflow.config.storage_config import StorageConfig
 
-@@ -22,6 +23,7 @@
+@@ -20,6 +21,7 @@
 
  class AppConfig(BaseModel):
      app: dict[str, Any] = Field(default_factory=dict)
@@ -649,10 +663,11 @@ __all__ = ["checkpointer_context", "get_checkpointer", "reset_checkpointer"]
 
 ```python
 from fastapi.testclient import TestClient
-from app.gateway.main import create_app
 from myagentflow.agents.checkpointer import get_checkpointer, reset_checkpointer
 from myagentflow.agents.checkpointer.thread_state_reader import read_thread_state
 from myagentflow.persistence import db
+
+from app.gateway.main import create_app
 
 
 def test_http_sqlite_survives_reopen(tmp_path, monkeypatch):
@@ -734,6 +749,7 @@ from typing import Any, ClassVar
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
 
 class StreamingE2EModel(BaseChatModel):
     """真实 LangChain ChatModel 替身：按字符流式输出，并记录每次看到的上下文。"""
@@ -846,6 +862,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 from __future__ import annotations
 
 import sqlite3
+
 
 def test_sqlite_setup_and_singleton(tmp_path, monkeypatch):
     """两次取检查点返回同一对象，且 setup() 建出了 checkpoints 表。"""

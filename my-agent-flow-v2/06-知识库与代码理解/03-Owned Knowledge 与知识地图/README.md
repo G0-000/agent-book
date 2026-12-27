@@ -45,10 +45,21 @@ Owned Knowledge管理知识归属，图节点和边表达实体及关系。查�
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py` 创建或修改 `add_triples`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch05_03_owned.py -q`，确认两个实体一条边；graph_payload 的 nodes/edges 与 stats 对得上。
 
+节点和边的 JSON 属性来自 SQLite 列。旧数据的解码错误只令该列取默认值；查询失败或程序自身异常仍向上返回，避免呈现一个看似成功的空图。
+
 my-agent-flow/backend/packages/harness/myagentflow/knowledge/owned/kg.py
 
 ```python
-"""Owned Knowledge 的实体图：节点是实体/主题，边是关系；落在 SQLite，不引 Neo4j。"""
+"""一、文件说明
+    使用 SQLite 保存知识实体及其关系；解析可选 JSON 属性时允许旧数据降级。
+
+二、目录结构
+    packages/harness/myagentflow/knowledge/owned/
+    └── kg.py  ← 本文件
+
+三、关键方法
+    _loads 只处理解码失败；实体和关系的读写仍由对应查询报告数据库错误。
+"""
 
 from __future__ import annotations
 
@@ -326,7 +337,7 @@ def _loads(raw: str | None, default: Any) -> Any:
     """安全解析 JSON 列；坏数据退回 default。"""
     try:
         return json.loads(raw or "") if raw else default
-    except Exception:
+    except (ValueError, TypeError, RecursionError):
         return default
 
 
@@ -1011,6 +1022,7 @@ import pytest
 from myagentflow.config.paths import reset_paths_cache
 from myagentflow.knowledge.owned import kg, service
 from myagentflow.knowledge.owned.db import reset_db_state_for_tests
+
 
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):

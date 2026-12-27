@@ -541,6 +541,7 @@ def create_protected_app() -> FastAPI:
 
 from __future__ import annotations
 
+
 def test_acl():
     """属主可删；viewer 不能写；member 能写；无角色连读都不行。"""
     from myagentflow.authz.acl import Resource, can

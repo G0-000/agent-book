@@ -48,14 +48,28 @@ Notifier将内容投给明确接收者，并避免同一通知重复生成。内
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py` 创建或修改 `send`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch08_04_notify.py -q`，确认单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。
 
+每个 sender 独立调用。只有确认已发送才登记去重键；异常记录渠道及类型，本次状态为 failed，下一渠道继续，失败渠道仍可重试。
+
 my-agent-flow/backend/packages/harness/myagentflow/automation/notify.py
 
 ```python
-"""通知投递：多渠道 + 去重 + 失败隔离。"""
+"""一、文件说明
+    按渠道发送，保留每个渠道的独立结果及去重记录。
+
+二、目录结构
+    packages/harness/myagentflow/automation/
+    └── notify.py  ← 本文件
+
+三、关键方法
+    Notifier.send 遍历启用的 sender，仅对成功投递登记去重键。
+"""
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -79,7 +93,8 @@ class Notifier:
                 results[name] = "sent" if ok else "failed"
                 if ok:
                     self._sent.add(f"{name}:{key}")
-            except Exception:
+            except Exception as exc:
+                logger.warning("notification failed: channel=%s kind=%s", name, type(exc).__name__)
                 results[name] = "failed"      # 单渠道异常不影响别的渠道
         return results
 ```
@@ -117,6 +132,7 @@ uv run pytest tests/chapters/test_ch08_04_notify.py -q
 """
 
 from __future__ import annotations
+
 
 def test_dedup_and_isolation():
     """单渠道异常不影响其他渠道；同 dedup_key 第二次跳过。"""

@@ -56,12 +56,12 @@ my-agent-flow/backend/packages/harness/myagentflow/automation/scheduler.py
 """调度器：最小 cron + 重启补偿。"""
 from __future__ import annotations
 
-import time
 import sqlite3
+import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from dataclasses import dataclass
 
 
 def _match(field: str, value: int) -> bool:
@@ -152,7 +152,7 @@ def claim_slot(database: Path, automation_id: str, when: datetime, cron: str,
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import Barrier
 from zoneinfo import ZoneInfo
 
@@ -161,7 +161,7 @@ from myagentflow.automation.scheduler import claim_slot
 
 def test_slot_survives_restart_and_concurrent_workers(tmp_path):
     db = tmp_path / "slots.sqlite"
-    utc = datetime(2026, 1, 5, 0, 0, tzinfo=timezone.utc)
+    utc = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
     tokyo = utc.astimezone(ZoneInfo("Asia/Tokyo"))
     barrier = Barrier(2)
 
@@ -206,6 +206,7 @@ uv run pytest tests/chapters/test_ch08_02_scheduler.py -q
 """
 
 from __future__ import annotations
+
 
 def test_cron_basics():
     """通配 cron 命中；*/5 补跑次数不超过 limit。"""

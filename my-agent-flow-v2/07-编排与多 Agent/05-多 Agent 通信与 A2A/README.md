@@ -49,9 +49,10 @@ my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py
 ```python
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from typing import Any
+
 
 @dataclass
 class ExternalAgent:

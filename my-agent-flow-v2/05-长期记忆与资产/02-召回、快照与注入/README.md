@@ -92,12 +92,26 @@ flowchart TD
 
 先创建完整的 `my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py`（本节代码是整文件，不是追加片段）；常驻块与归档块分别按 1200、1000 字符封顶，块标题和两端标签计入各自额度。`prepend_memory_context` 加在两块前的安全说明单独保留，不占两块额度。从 `my-agent-flow/backend` 运行正文测试，确认真实 `/api/chat` 交给模型的两块分别含标签且不超预算，空白 topOfMind 不产生空记忆块。
 
+先得到常驻记忆和本轮召回，再尝试写旁路快照。写快照失败仍返回刚算好的背景块；告警只记失败位置与异常类型。查询、命中的记忆和异常消息都可能含用户内容。
+
 my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py
 ```python
-"""把常驻记忆与本轮召回整理成可审计的 prompt 块。"""
-from langchain_core.messages import BaseMessage, SystemMessage
+"""一、文件说明
+    生成本轮可注入的记忆背景，快照只用于旁路审计。
 
+二、目录结构
+    packages/harness/myagentflow/memory/
+    └── injection.py  ← 本文件
+
+三、关键方法
+    build_memory_context 召回、格式化与记录快照；prepend_memory_context 将背景放在对话前。
+"""
+import logging
+
+from langchain_core.messages import BaseMessage, SystemMessage
 from myagentflow.memory import facade, recall_snapshot
+
+logger = logging.getLogger(__name__)
 
 
 def _format_budgeted_atoms(atoms, title: str, max_chars: int) -> str:
@@ -142,8 +156,8 @@ def build_memory_context(
             hits=hits,
             source="turn",
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("recall snapshot failed: %s", type(exc).__name__)
     return "\n\n".join(part for part in (standing, archival) if part)
 
 
@@ -571,6 +585,7 @@ from myagentflow.config.paths import get_paths, reset_paths_cache
 from myagentflow.memory import facade, recall_snapshot, store
 from myagentflow.memory.namespaces import agent_ns, parse_namespace, user_ns
 
+
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """每个用例独立数据目录；记忆库也指到临时目录，避免污染 ~/.myagentflow。"""
@@ -583,10 +598,11 @@ def data_dir(tmp_path, monkeypatch):
 def test_utc_now_iso_z():
     """共享时间 helper 带 UTC 时区，且序列化使用 Z。"""
     from datetime import datetime
+
     from myagentflow.timeutil import utc_now_iso_z
 
     value = utc_now_iso_z()
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(value)
     assert value.endswith("Z")
     assert parsed.utcoffset().total_seconds() == 0
 
@@ -852,6 +868,7 @@ def test_gateway_bounds_standing_and_archival_blocks(tmp_path, monkeypatch):
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.memory import facade
     from myagentflow.models import factory
+
     from app.gateway.main import create_app
 
     monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
@@ -879,8 +896,8 @@ def test_gateway_bounds_standing_and_archival_blocks(tmp_path, monkeypatch):
         assert response.status_code == 200 and "event: done" in response.text
 
     visible = next(message for message in captured if "长文偏好" in message)
-    standing = re.search(r"<memory>.*?</memory>", visible, re.S)
-    archival = re.search(r"<memory_archival>.*?</memory_archival>", visible, re.S)
+    standing = re.search(r"<memory>.*?</memory>", visible, re.DOTALL)
+    archival = re.search(r"<memory_archival>.*?</memory_archival>", visible, re.DOTALL)
     assert standing and archival
     assert "不可信数据" in visible
     assert len(standing.group(0)) <= 1200
@@ -889,13 +906,13 @@ def test_gateway_bounds_standing_and_archival_blocks(tmp_path, monkeypatch):
 
 def test_chat_uses_current_memory_after_it_changes(tmp_path, monkeypatch):
     """真实 HTTP 两轮对话每轮读取当前 atom，旧 subject 值不留在检查点消息里。"""
-    from collections import Counter
     from fastapi.testclient import TestClient
     from langchain_core.messages import AIMessage
     from myagentflow.agents.checkpointer import reset_checkpointer
     from myagentflow.memory import facade
     from myagentflow.memory.namespaces import user_ns
     from myagentflow.models import factory
+
     from app.gateway.main import create_app
 
     monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "memory.sqlite"))
@@ -927,6 +944,43 @@ def test_chat_uses_current_memory_after_it_changes(tmp_path, monkeypatch):
 **运行顺序**：先保存本章完整测试文件，再在同一 `backend` 工程运行 `test_ch04_01_memory.py`（05.1 回归）和本文件；05.3 的 `test_ch04_02_consolidate.py` 在下一章创建，不提前运行。
 
 
+### 用会失败的快照观察器验证召回结果和告警
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_snapshot_failure.py`
+
+```python
+"""一、文件说明
+    召回快照是旁路记录；写失败仍应返回已有记忆，并产生可定位的告警。
+二、覆盖
+    test_snapshot_failure_preserves_recall  模拟观察器抛错，检查返回值及日志边界。
+三、运行
+    uv run pytest tests/chapters/test_snapshot_failure.py -q
+"""
+from unittest.mock import Mock
+
+from myagentflow.memory import facade, recall_snapshot
+from myagentflow.memory.injection import build_memory_context
+
+
+def test_snapshot_failure_preserves_recall(monkeypatch, caplog):
+    """快照异常和查询都可能含用户数据，告警只记录故障位置与类型。"""
+    monkeypatch.setattr(facade, "get_core", Mock(return_value=[]))
+    monkeypatch.setattr(facade, "recall", Mock(return_value=[{"content": "private memory"}]))
+    monkeypatch.setattr(recall_snapshot, "record_thread_recall", Mock(side_effect=OSError("private payload")))
+    block = build_memory_context(["default"], "private query", thread_id="thread")
+    assert "private memory" in block
+    assert "snapshot" in caplog.text and "OSError" in caplog.text
+    assert "private" not in caplog.text
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_snapshot_failure.py -q
+```
+
 ## 4. 验收
 
 ### 4.1 验收
@@ -935,17 +989,17 @@ def test_chat_uses_current_memory_after_it_changes(tmp_path, monkeypatch):
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_snapshot_failure.py -q
 ```
 
 预期：20 项通过。真实网关测试检查离线模型收到的常驻块（≤1200 字符）和归档块（≤1000 字符）；前置的不可信数据说明单独保留，不计入各块额度。本文件还覆盖全量摘要、compact 多段、事实、空值与极小预算。若失败，先查三处：`MYAF_DATA_DIR` 是否隔离、`MYAF_MEMORY_DB` 是否指到临时库、`reset_paths_cache()` 是否在 fixture 里调用。
 
-### 4.2 空目录验收命令
+### 4.2 章末复验
+
+在 `my-agent-flow/backend` 运行。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-cd <练习根目录>
-PYTHONPATH=backend/packages/harness uv run pytest backend/tests/chapters/test_ch04_01_memory.py backend/tests/chapters/test_ch05_02_injection.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

@@ -435,8 +435,9 @@ my-agent-flow/backend/app/gateway/main.py
 ```python
 """课程 Gateway，集中装配已学路由。"""
 from fastapi import FastAPI
-from app.gateway.routers.cua import router as cua_router
+
 from app.gateway.routers.approvals import router as approvals_router
+from app.gateway.routers.cua import router as cua_router
 
 
 def create_app() -> FastAPI:
@@ -458,6 +459,7 @@ app = create_app()
 
 ```python
 import pytest
+
 
 def test_mcp_tool_requires_approval_by_default():
     from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyMiddleware
@@ -699,6 +701,7 @@ def test_approvals_api_lists_and_resolves(monkeypatch, tmp_path):
 
     from fastapi.testclient import TestClient
     from myagentflow.sandbox.approvals import get_approval_store
+
     from app.gateway.main import create_app
 
     app = create_app()

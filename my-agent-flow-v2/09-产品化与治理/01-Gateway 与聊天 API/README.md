@@ -106,6 +106,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
+
 class StreamingE2EModel(BaseChatModel):
     """真实 LangChain ChatModel 替身：按字符流式输出，并记录每次看到的上下文。"""
 

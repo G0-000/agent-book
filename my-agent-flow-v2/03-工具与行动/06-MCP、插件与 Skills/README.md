@@ -515,6 +515,8 @@ def _make_caller(client: McpToolClient, remote_name: str):
 
 把 `package.module:function` 拆开导入；导入失败记日志并返回 `None`，宿主继续启动。
 
+import 成功仅说明属性存在。load 还要检查 callable，再交给 load_all 注册；模块初始化失败与不可调用的属性都记下插件名并跳过，其他插件继续装配。用 math:pi 和 math:sqrt 可以区分这两条路。
+
 my-agent-flow/backend/packages/harness/myagentflow/skills/loader.py
 ```python
 """一、文件说明
@@ -557,8 +559,11 @@ def load(spec: PluginSpec) -> Callable[..., Any] | None:
     try:
         module = importlib.import_module(module_name)
         fn = getattr(module, attr)
-    except Exception as exc:
-        logger.error("插件加载失败 %s：%s", spec.name, exc)
+    except Exception:
+        logger.exception("插件加载失败 %s", spec.name)
+        return None
+    if not callable(fn):
+        logger.warning("插件入口不可调用：%s", spec.name)
         return None
     return fn
 
@@ -631,7 +636,6 @@ uv run pytest tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03
 
 from __future__ import annotations
 
-import pytest
 
 class FakeMcpClient:
     """假客户端：形状与 McpClient 一致，但不起子进程，测试可以秒跑。"""
@@ -913,12 +917,43 @@ def test_bad_catalog_releases_client_and_leaves_no_partial_tools():
     assert closed == ["bad", "good"]
 ```
 
+### 用两个来自标准库的入口验证批量注册
+
+创建独立回归测试。
+
+`my-agent-flow/backend/tests/chapters/test_plugin_entry.py`
+
+```python
+"""一、文件说明
+    验证插件清单中可以导入但不能调用的属性会在装配时被拒绝。
+二、覆盖
+    test_non_callable_entry_is_skipped  同批有效插件仍可调用。
+三、运行
+    uv run pytest tests/chapters/test_plugin_entry.py -q
+"""
+from myagentflow.skills.loader import PluginSpec, load_all
+
+
+def test_non_callable_entry_is_skipped(caplog):
+    """常量和函数都能导入，只有函数能注册成插件。"""
+    loaded = load_all([PluginSpec("constant", "math:pi"), PluginSpec("root", "math:sqrt")])
+    assert set(loaded) == {"root"}
+    assert loaded["root"](9) == 3
+    assert "constant" in caplog.text
+```
+
+在 `my-agent-flow/backend` 运行。
+
+```bash
+uv run pytest tests/chapters/test_plugin_entry.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_schema_batch.py -q
+uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_mcp_skills.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_plugin_entry.py -q
 ```
 
 §3.2 验证原有 9 项，§4 另外验证发现和调用的失败边界，共预期 10 项通过。

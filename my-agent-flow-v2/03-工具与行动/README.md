@@ -17,7 +17,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py -q
+uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_plugin_entry.py -q
 ```
 
 分别核对输入错误时函数调用次数、图回灌的 ID、MCP 假客户端的调用记录以及临时工作区的文件行为。真实 MCP、后台进程、浏览器操作和审批恢复各有原仓入口。

@@ -437,7 +437,8 @@ from __future__ import annotations
 import re
 import threading
 from collections import defaultdict
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 _STARTED = re.compile(r"(?m)^started:\s*([A-Za-z0-9_-]+)\s*$")
 
@@ -584,6 +585,8 @@ uv run pytest tests/chapters/test_ch03_02_host_direct.py -q
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
+这里用真实的 ToolMessage 作为时序信号：后台任务启动后替身才抛运行错误，以便验证本次 run 会回收它。
+
 `my-agent-flow/backend/tests/chapters/test_ch03_02_host_direct.py`
 
 ```python
@@ -607,9 +610,11 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from myagentflow.runtime.chat_run import ChatRun
+
 
 @pytest.fixture(autouse=True)
 def isolated_background_tasks(monkeypatch):
@@ -714,7 +719,11 @@ def test_bridge_token(monkeypatch):
 def test_background_lifecycle(monkeypatch, tmp_path):
     import json
     import time
-    from myagentflow.tools.builtins.shell import start_background_command, get_background_output
+
+    from myagentflow.tools.builtins.shell import (
+        get_background_output,
+        start_background_command,
+    )
 
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "workspace"))
     started = start_background_command("echo bg-done")
@@ -729,7 +738,10 @@ def test_background_lifecycle(monkeypatch, tmp_path):
     assert snap["status"] in {"completed", "failed"}
 
 def test_background_stop(monkeypatch, tmp_path):
-    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.builtins.shell import (
+        start_background_command,
+        stop_background_command,
+    )
     from myagentflow.tools.host_direct.background_bash import get_task
 
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path / "workspace"))
@@ -742,7 +754,9 @@ def test_background_stop(monkeypatch, tmp_path):
 def test_cancelled_graph_run_stops_only_its_tasks(tmp_path):
     """真实图回调把工具结果按 run_id 记录，取消一个 run 不误停另一个。"""
     from myagentflow.tools.host_direct.background_bash import (
-        BackgroundBashTask, get_task, register_task,
+        BackgroundBashTask,
+        get_task,
+        register_task,
     )
 
     class FakeProcess:
@@ -806,7 +820,10 @@ import pytest
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX 独立进程组")
 def test_stopping_shell_releases_child_connection(monkeypatch, tmp_path):
-    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.builtins.shell import (
+        start_background_command,
+        stop_background_command,
+    )
     from myagentflow.tools.host_direct.background_bash import get_task
 
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path))
@@ -835,7 +852,10 @@ def test_stopping_shell_releases_child_connection(monkeypatch, tmp_path):
 
 
 def test_stop_after_exit_preserves_real_status(monkeypatch, tmp_path):
-    from myagentflow.tools.builtins.shell import start_background_command, stop_background_command
+    from myagentflow.tools.builtins.shell import (
+        start_background_command,
+        stop_background_command,
+    )
     from myagentflow.tools.host_direct.background_bash import get_task
 
     monkeypatch.setenv("MYAF_WORKSPACE", str(tmp_path))
@@ -862,11 +882,11 @@ def test_chat_run_error_cleans_up_tool_process(monkeypatch, tmp_path):
 
         def invoke(self, messages):
             last = messages[-1]
-            if isinstance(last, ToolMessage):
-                started.append(get_task(last.content.splitlines()[0].removeprefix("started: ")))
-                raise RuntimeError("离线模型中断")
-            return AIMessage(content="", tool_calls=[dict(id="start", name="start_background_command",
-                             args={"command":"exec sleep 15"})])
+            if not isinstance(last, ToolMessage):
+                return AIMessage(content="", tool_calls=[{"id": "start", "name": "start_background_command",
+                                 "args": {"command":"exec sleep 15"}}])
+            started.append(get_task(last.content.splitlines()[0].removeprefix("started: ")))
+            raise RuntimeError("离线模型中断")
 
     tools = ToolRegistry()
     register_shell(tools)

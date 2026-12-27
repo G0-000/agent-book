@@ -50,6 +50,8 @@ Case与score提供低成本回归起点，Trace与Span提供阶段观测。关�
 
 按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py` 依次定义 `Case`、`score` 与 `run`；`run` 捕获单条用例异常并继续汇总。运行 `uv run pytest tests/chapters/test_ch11_05_eval.py -q`，检查必需片段全有才通过、缺一个就失败。
 
+answer_fn 是外部回调。单个用例抛错时记录该用例的名称、失败与 error，然后评下一条；失败用例仍计入 total，分母不会因异常变小。
+
 my-agent-flow/backend/packages/harness/myagentflow/eval/runner.py
 
 ```python
@@ -57,6 +59,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class Case:
@@ -171,6 +174,7 @@ uv run pytest tests/chapters/test_ch11_05_eval.py -q
 """
 
 from __future__ import annotations
+
 
 def test_eval():
     """通过率按用例算；模型异常记 error 而不是整体崩。"""

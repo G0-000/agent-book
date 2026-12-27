@@ -140,6 +140,7 @@ from __future__ import annotations
 
 import pytest
 
+
 def test_double_claim_and_reclaim():
     """旧版本号二次认领被拒；超时后回收成 open 且版本递增。"""
     from myagentflow.collab.ledger import Ledger, Task

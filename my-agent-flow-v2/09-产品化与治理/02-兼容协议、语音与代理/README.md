@@ -119,14 +119,22 @@ def completions(body: CompatIn) -> dict:
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -8,2 +8,3 @@
+@@ -6,6 +6,7 @@
+
  from app.gateway.routers.approvals import router as approvals_router
-+from app.gateway.routers.compat import router as compat_router
  from app.gateway.routers.chat import router as chat_router
-@@ -34,2 +35,3 @@
++from app.gateway.routers.compat import router as compat_router
+ from app.gateway.routers.cua import router as cua_router
+ from app.gateway.routers.sessions import router as sessions_router
+ from app.gateway.routers.shares import router as shares_router
+@@ -32,6 +33,7 @@
+     app.get("/health")(lambda: {"ok": True})
+     app.include_router(cua_router, prefix="/api")
      app.include_router(approvals_router, prefix="/api")
 +    app.include_router(compat_router)
      app.include_router(chat_router, prefix="/api")
+     app.include_router(sessions_router, prefix="/api")
+     app.include_router(shares_router, prefix="/api")
 ```
 
 ### 按顺序保存本章文件
@@ -146,8 +154,9 @@ def test_chapter_entry_point():
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app.gateway.routers.compat import router
     from myagentflow.models.providers.stub import StubChatModel
+
+    from app.gateway.routers.compat import router
 
     app = FastAPI()
     app.include_router(router)
@@ -161,6 +170,7 @@ def test_chapter_entry_point():
 
 def test_gateway_rejects_unsupported_completion_requests():
     from fastapi.testclient import TestClient
+
     from app.gateway.main import create_app
 
     client = TestClient(create_app())
@@ -172,8 +182,9 @@ def test_gateway_rejects_unsupported_completion_requests():
 
 def test_gateway_keeps_memory_worker_lifespan():
     from fastapi.testclient import TestClient
-    from app.gateway.main import create_app
     from myagentflow.memory import worker
+
+    from app.gateway.main import create_app
 
     worker.stop_worker()
     with TestClient(create_app()) as client:
@@ -191,8 +202,9 @@ def test_gateway_keeps_memory_worker_lifespan():
     AIMessage(content="正在查资料", invalid_tool_calls=[{"name": "lookup", "args": "{", "id": "c2"}]),
 ])
 def test_gateway_rejects_unfinished_model_reply(monkeypatch, reply):
-    from app.gateway.main import create_app
     from myagentflow.models import factory
+
+    from app.gateway.main import create_app
 
     class OfflineModel:
         def invoke(self, messages):
@@ -219,8 +231,9 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from app.gateway.routers.compat import router
 from myagentflow.models.providers.stub import StubChatModel
+
+from app.gateway.routers.compat import router
 
 app = FastAPI()
 app.include_router(router)
