@@ -58,6 +58,12 @@ uv run pytest tests/chapters/test_owned_transactions.py -q
 uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 ```
 
+8. 在第二工程 backend 验证同线程新问题、同批多项和审批恢复。
+
+```bash
+uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_turn_continuation.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -71,6 +77,7 @@ uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 | [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
 | [10.8 共享连接与嵌套事务](08-共享连接与嵌套事务/README.md#implementation) | 根提交、内层保存点、取消、实例复用与进程中断 |
 | [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
+| [10.10 每个用户请求的工具批次](10-每个用户请求的工具批次/README.md#implementation) | 单次请求额度、批内恢复与最终回执配对 |
 
 ## v1 参考
 
@@ -89,3 +96,4 @@ uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 - [10.7　数据集身份与旧库迁移](07-%E6%95%B0%E6%8D%AE%E9%9B%86%E8%BA%AB%E4%BB%BD%E4%B8%8E%E6%97%A7%E5%BA%93%E8%BF%81%E7%A7%BB/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.7.md)
 - [10.8　共享连接与嵌套事务](08-%E5%85%B1%E4%BA%AB%E8%BF%9E%E6%8E%A5%E4%B8%8E%E5%B5%8C%E5%A5%97%E4%BA%8B%E5%8A%A1/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.8.md)
 - [10.9　知识库删除与活动索引](09-%E7%9F%A5%E8%AF%86%E5%BA%93%E5%88%A0%E9%99%A4%E4%B8%8E%E6%B4%BB%E5%8A%A8%E7%B4%A2%E5%BC%95/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.9.md)
+- [10.10　每个用户请求的工具批次](10-每个用户请求的工具批次/学习卡-10.10.md)
