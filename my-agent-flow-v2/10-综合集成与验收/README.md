@@ -40,6 +40,12 @@ uv run pytest tests/chapters/test_ch11_05_eval.py tests/chapters/test_reservatio
 uv run pytest tests/chapters/test_persistent_vector_contract.py -q
 ```
 
+5. 在第二工程验证独立数据集的全部读写和旧库切换，共 19 项。
+
+```bash
+uv run pytest tests/chapters/test_vector_dataset_identity.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -50,6 +56,7 @@ uv run pytest tests/chapters/test_persistent_vector_contract.py -q
 | [10.4 SQLite 备份与恢复](./04-SQLite备份与恢复/README.md) | 活动 WAL、快照切点、失败中止、校验和新进程读回 |
 | [10.5 离线逐题回归](./05-离线逐题回归/README.md) | 固定题集、逐题对照和进程门槛 |
 | [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、维度登记、整批回滚与遗留数据诊断 |
+| [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
 
 ## v1 参考
 
