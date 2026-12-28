@@ -6,6 +6,16 @@
 
 **动手观察**　在 05 篇给另一个工作区保存同名 key，保持用户一致，核对两个查询得到各自的值。
 
+### 一条命中离开函数后归谁所有
+
+先看 EvoFlow 的透明度入口。提示组装函数收集 `snapshot_hits`，按 thread 写入，界面查询时取出最近一次记录。它使用一把锁和一个进程内字典。读函数里的 `dict(snap)` 创建了新外壳，其中的 `hits` 列表和每个命中字典仍指向缓存里的对象。[上游写入点](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/lead_agent/prompt.py#L1664) · [上游读写模块](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/memory/recall_snapshot.py) · [界面查询入口](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/routers/memory.py#L646)
+
+假设缓存有一条内容为“简短回答”的命中。读取者改自己的 `hit_count`，缓存仍显示 1；若它修改 `hits[0]["content"]` 并向列表追加一条，浅复制会让下一位读者看到改过的文字和两条命中，计数却仍是 1。只复制列表也会共享其中的字典。锁只能协调获取同一把锁的操作，管不到函数返回后外部对共享对象的修改。
+
+本章的教学改进分两步。写入时用新列表、新字典投影必要字段，让输入的 atom 可以独立变化。读回时在锁内选定当前条目并递归复制，只复制这个 thread 的有限摘要。退出锁后，读取者可以标注或清空自己的副本。其他读者和缓存各自保有原值。[Python 3.12 浅复制与深复制](https://docs.python.org/3.12/library/copy.html) · [线程锁](https://docs.python.org/3.12/library/threading.html#lock-objects)（2026-12-28 查阅）
+
+同一 thread 下次写入会覆盖上次记录。读者已取得的旧副本仍可用于比较；清理、容量淘汰和重启都会让这份缓存失去相应条目。若要回答“某次运行最终给模型发了什么”，需要能按运行查回的请求证据。本章公开接口只按 thread 读取最近成功写入的候选摘要。旧笔记的 `6. 快照冻结本轮召回` 可以配合阅读，其中“稳定副本”的说法应用本章的嵌套修改实验来检验。[旧笔记](../../../my-agent-flow/04-记忆与长期资产/01-短期记忆与长期记忆.md)
+
 ## 0. 前置与目录结构
 
 **前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
@@ -22,13 +32,15 @@
     │           └── memory/
     │               ├── facade.py ← 本章新建/修改
     │               ├── namespaces.py ← 本章新建/修改
-    │               └── store.py ← 本章新建/修改
+    │               ├── store.py ← 本章新建/修改
+    │               └── recall_snapshot.py ← 本章创建候选快照缓存
     └── tests/
         └── chapters/
-            └── test_ch04_01_memory.py ← 本章正文测试
+            ├── test_ch04_01_memory.py ← 本章正文测试
+            └── test_snapshot_ownership.py ← 写入者和读取者隔离
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+按上一章的工程继续。这里首次保存快照模块，到 05.2 才把它接进聊天请求。
 
 ## 1. 功能与知识点
 
@@ -1154,13 +1166,19 @@ def _budget(atoms: list[dict[str, Any]], max_chars: int) -> list[dict[str, Any]]
     return out
 ```
 
+现在把门面返回的一组 atom 交给快照模块。依次读下面的三个操作：
+
+1. `record_thread_recall` 跳过空命中，从输入中取字符串和布尔值。只保留最多 24 条，每条正文取前 240 个字符。
+2. 在 `with _lock` 内按 thread 替换整条记录，超过 500 个 thread 就按更新时间淘汰旧条目。互斥覆盖写入和清理，读取只能选到一份完整记录。
+3. `get_thread_recall` 在同一把锁内执行 `deepcopy`。试着把这行换回 `dict(snap)`，下节修改嵌套正文和列表的测试会失败。验完换回递归复制。
+
 `my-agent-flow/backend/packages/harness/myagentflow/memory/recall_snapshot.py`
 
 ```python
 # my-agent-flow/backend/packages/harness/myagentflow/memory/recall_snapshot.py
 """一、文件说明
-    每线程召回快照：记录「这一轮到底召回了哪些记忆」。
-    为什么要有：注入透明与排错；同一轮内 prompt 要稳定，不能边生成边改召回。
+    每个 thread 在进程中只保留最近一次写入的召回候选摘要。
+    排查模型实际看到的背景时，还要核对格式化、预算和最终请求。
 
 二、目录结构
     packages/harness/myagentflow/memory/
@@ -1180,6 +1198,7 @@ def _budget(atoms: list[dict[str, Any]], max_chars: int) -> list[dict[str, Any]]
 from __future__ import annotations
 
 import threading
+from copy import deepcopy
 from typing import Any
 
 from myagentflow.timeutil import utc_now_iso_z
@@ -1213,6 +1232,7 @@ def record_thread_recall(
     tid = (thread_id or "").strip()
     if not tid:
         return
+    # 逐条新建字典，只投影字符串和布尔值，调用者随后修改 hits 也不会改到缓存。
     compact: list[dict[str, Any]] = []
     for h in hits or []:
         if not isinstance(h, dict):
@@ -1234,6 +1254,7 @@ def record_thread_recall(
         if len(compact) >= 24:
             break
     with _lock:
+        # 一次替换整个条目，容量淘汰也在同一把锁内完成。
         _by_thread[tid] = {
             "thread_id": tid,
             "query": (query or "")[:500],
@@ -1253,7 +1274,8 @@ def get_thread_recall(thread_id: str) -> dict[str, Any] | None:
         return None
     with _lock:
         snap = _by_thread.get(tid)
-        return dict(snap) if snap else None
+        # 锁决定读到哪个版本；递归复制使返回的命中列表与每个命中字典归读取者所有。
+        return deepcopy(snap) if snap is not None else None
 
 
 def clear_thread_recall(thread_id: str) -> None:
@@ -1283,7 +1305,7 @@ def reset_for_tests() -> None:
 | 边界 | `test_namespaces_parse_and_prefix` | 非法前缀归一 |
 | 过滤 | `test_facade_noise_filter_and_recall` | 低置信度不写，关键词可召回 |
 | 正常 | `test_get_core_and_format_block` | 核心记忆选择与格式 |
-| 快照 | `test_recall_snapshot_trims_and_copies` | 快照限量、副本与线程隔离 |
+| 快照 | `test_recall_snapshot_trims_and_copies` | 24 条、240 字符及顶层计数 |
 
 ### 3.2 运行
 
@@ -1296,7 +1318,7 @@ def reset_for_tests() -> None:
 uv run pytest tests/chapters/test_ch04_01_memory.py -q
 ```
 
-历史测试结果（未由本轮复跑）：`9 passed`（包含 05.2 的召回用例）。
+预期 9 项通过。此时尚未接聊天入口。
 
 ### 3.3 完整测试文件（可直接保存后运行）
 
@@ -1466,9 +1488,78 @@ def test_recall_snapshot_trims_and_copies(data_dir):
     assert recall_snapshot.get_thread_recall("t1") is None
 ```
 
+### 3.4 让两个读取者各自修改副本
+
+新建下面的完整测试文件。第一个用例分别改写入参数、一个读者的列表与列表中的字典，再从另一位读者和新读取结果同时检查正文、条数与计数。第二个让后台写入按确定顺序完成，再验证覆盖与清理只影响指定会话。第三个用固定时钟越过容量边界。
+
+`my-agent-flow/backend/tests/chapters/test_snapshot_ownership.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_snapshot_ownership.py
+"""05.1 从写入者、两个读取者和两个会话观察同一份有限快照。"""
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from myagentflow.memory import recall_snapshot as cache
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    cache.reset_for_tests()
+    yield
+    cache.reset_for_tests()
+
+
+def test_writer_and_readers_own_separate_hits():
+    hits = [{"id": "1", "content": "原文"}]
+    cache.record_thread_recall("A", hits=hits)
+    hits[0]["content"] = "写入者的草稿"
+    hits.clear()
+
+    first = cache.get_thread_recall("A")
+    second = cache.get_thread_recall("A")
+    assert second["hits"][0]["content"] == "原文"
+    first["hits"][0]["content"] = "读取者的标注"
+    first["hits"].append({"id": "2"})
+    first["hit_count"] = 9
+    for snap in (second, cache.get_thread_recall("A")):
+        assert snap["hit_count"] == len(snap["hits"]) == 1
+        assert snap["hits"][0]["content"] == "原文"
+
+
+def test_overwrite_and_clear_are_scoped_to_one_thread():
+    # 后台写入完成后再继续读取，每一步由 future 决定先后。
+    cache.record_thread_recall("A", hits=[{"content": "旧值"}])
+    cache.record_thread_recall("B", hits=[{"content": "另一会话"}])
+    old = cache.get_thread_recall("A")
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        writer.submit(cache.record_thread_recall, "A", hits=[{"content": "新值"}]).result()
+        new = cache.get_thread_recall("A")
+        assert old["hits"][0]["content"] == "旧值"
+        old["hits"].clear()
+        assert new["hits"][0]["content"] == "新值"
+        writer.submit(cache.clear_thread_recall, "A").result()
+    assert cache.get_thread_recall("A") is None
+    assert new["hits"][0]["content"] == "新值"
+    assert cache.get_thread_recall("B")["hits"][0]["content"] == "另一会话"
+
+
+def test_capacity_evicts_oldest_without_altering_returned_copy(monkeypatch):
+    # 用可排序的固定时钟跨过第 500 个键，避免依赖墙钟精度。
+    ticks = iter(f"{i:04}" for i in range(501))
+    monkeypatch.setattr(cache, "utc_now_iso_z", lambda: next(ticks))
+    cache.record_thread_recall("0", hits=[{"content": "最早"}])
+    first = cache.get_thread_recall("0")
+    for i in range(1, 501):
+        cache.record_thread_recall(str(i))
+    assert cache.get_thread_recall("0") is None
+    assert all(cache.get_thread_recall(str(i)) is not None for i in range(1, 501))
+    assert first["hits"][0]["content"] == "最早"
+```
+
 ## 4. 验收
 
-### 4.1 验收
+### 4.1 同时验证原测试与所有权
 
 工作目录：现有仿写项目 `my-agent-flow/backend`。
 
@@ -1476,10 +1567,10 @@ def test_recall_snapshot_trims_and_copies(data_dir):
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch04_01_memory.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_snapshot_ownership.py -q
 ```
 
-预期：`9 passed`。失败时先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。
+预期：`12 passed`。出现“计数 1、实际 2”时检查读回是否只复制了外层；两个会话被同时清空时检查 `clear_thread_recall` 的键。其他失败先查：`MYAF_MEMORY_DB` 是否隔离、`subject_key` 是否为空（空键不替换）、confidence 是否低于 0.55 且无豁免。
 
 ### 4.2 章末复验
 

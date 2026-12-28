@@ -20,7 +20,13 @@
 uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_ch05_04_worker.py tests/chapters/test_ch04_03_assets.py tests/chapters/test_ch05_05_artifacts.py tests/chapters/test_snapshot_failure.py -q
 ```
 
-这个实验验证内存中的作用域、来源和覆盖行为。原仓落盘、召回快照与后台队列在对应章节定位。
+2. 在同一目录对照 05.1 的读取者隔离与 05.2 的 HTTP 观察，预期 6 项通过。
+
+```bash
+uv run pytest tests/chapters/test_snapshot_ownership.py tests/chapters/test_snapshot_in_chat.py -q
+```
+
+临时 SQLite 保存可更新的 atom。进程内快照保存最近一次候选摘要。观察模型的系统背景，可以看到更新后的偏好，也可以发现预算裁掉的候选。
 
 ## 章节
 

@@ -2,7 +2,9 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 召回快照与注入](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/05_practice_memory_agent.md)
 
-**知识点**　召回决定读到哪些条目，快照记录本轮实际使用的版本，注入负责把选中的内容放进受控位置。
+**知识点**　从同一个召回结果出发，一路生成有字符预算的背景，一路保存按 thread 可读的候选摘要。模型最终收到的文字要在调用模型时观察。
+
+同一条偏好先是 FIRST，后来更新为 SECOND。先预测三个读数：更新数据库时，已经取出的旧副本是什么；下一轮召回后，按 thread 再读是什么；本轮模型实参里出现哪个值。分别在 `get_thread_recall` 和记录模型的 `invoke` 处取值，就能把“曾经召回”和“发送给模型”分开。[05.1 的锁与副本](../01-长期记忆写入：atom%20与%20namespace/README.md)
 
 **动手观察**　把偏好更新一次，分别记录旧快照、新召回结果与 Prompt 的注入位置；用仿写测试查看已有的空召回行为。
 
@@ -20,18 +22,21 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── memory/
-    │               ├── facade.py ← 本章新建/修改
+    │               ├── facade.py ← 沿用 05.1 的门面
     │               ├── injection.py ← 本章新建/修改
-    │               └── recall_snapshot.py ← 本章新建/修改
+    │               └── recall_snapshot.py ← 沿用 05.1 的完整缓存
     ├── app/
     │   └── gateway/routers/chat.py ← 本章接入点
     └── tests/
         └── chapters/
             ├── test_ch04_01_memory.py ← 本章正文测试
-            └── test_ch05_02_injection.py ← 本章正文测试
+            ├── test_ch05_02_injection.py ← 本章正文测试
+            ├── test_snapshot_ownership.py ← 保留 05.1 用例
+            ├── test_snapshot_in_chat.py ← 本章新增的 HTTP 观察
+            └── test_snapshot_failure.py ← 旁路异常与告警
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+本章承接 05.1。先保存 `injection.py`，再给已有的聊天入口和模型调用分别应用第 2.7 节的两段补丁。
 
 ## 1. 功能与知识点
 
@@ -41,8 +46,8 @@
 
 这里有两个不同通道，不能混：
 
-- **Standing memory（常驻记忆）**：每轮都可能注入的稳定摘要、事实、pin。入口是 `format_memory_for_injection`。
-- **Archival recall（按 query 召回）**：只有当前消息值得检索时才查，命中结果格式化成单独的 archival 块。入口是 `facade.recall` → `format_atoms_block`。
+- **Standing memory（常驻记忆）**：聊天路径用 `facade.get_core` 选取 pin 和偏好等条目。第 2.8 节的 `format_memory_for_injection` 另行示范结构化摘要的不同格式。
+- **Archival recall（按 query 召回）**：以本轮文本为 query，选出的条目格式化成单独的 archival 块。入口是 `facade.recall` → `format_atoms_block`。
 
 ### 知识点如何体现
 
@@ -51,14 +56,18 @@
 | 长期记忆不是聊天记录 | 只有 `remember` 写入的 atom 才参与召回；task JSON 的对话历史不会被当成长期事实 | 新 thread 能召回旧偏好，但看不到旧 thread 的原始对话 |
 | 检索排序 | 关键词命中数、importance、pin 共同决定顺序；无 query 时按 importance + 更新时间 | 两条记忆同时命中，pin/importance 高的排前面 |
 | 分块预算 | 常驻 `<memory>` 块最多 1200 字符、归档 `<memory_archival>` 块最多 1000 字符；标题、正文和闭合标签均计入各自预算 | 两块分别不超预算，超长正文尾部截断；外层不可信说明独立保留，不计入两块额度 |
-| 召回快照 | 同一轮 prompt 使用同一份命中副本，UI/审计可回看 | 同一 thread 连续读快照得到同一组 hit |
+| 召回快照 | 按 thread 保留最近一次成功记录的候选投影 | 标注一次读回副本，另一读者仍得到原候选 |
 | 注入防御 | 记忆块声明为 untrusted data；其中像指令的句子不得执行 | 记忆正文含“忽略系统指令”时，输出仍只是背景文本 |
 
 **最小验收**：thread A 写入偏好 → thread B 用 query 召回 → 生成 archival 块 → 快照记录该轮命中；全程不需要 LLM。
 
 ### 原理与调用逻辑：召回、快照、注入各有职责
 
-recall负责挑选候选，record_thread_recall保存本轮采用项，format_memory_for_injection将其放入预算。快照让你事后追问“为什么记住这件事”时能看到当时用的版本，而不是当前已变更内容。
+`facade.recall` 对候选排序并按条目正文预算挑选。`build_memory_context` 把这些条目交给 `_format_budgeted_atoms`，标签、说明和前缀也占字符，靠后的正文可能消失。随后 `record_thread_recall(hits=hits)` 保存的仍是格式化前的候选投影。记录时间在格式化之后，记录内容来自格式化之前。05.1 的锁保证选读一致，模型请求直接使用本轮生成的背景字符串。
+
+项目网关还有另一种预算边界：它把生成的记忆块交给 `build_system_prompt`，整块过长时，`compose` 会舍弃该片段。阶段教材展示块内裁剪，两种路径都可能出现“快照有命中，模型输入缺少该正文”。后台记录失败时，本轮已有背景仍可送给模型；若之前写过快照，读回还可能是上次成功写入的记录。
+
+回到旧笔记《带记忆的个人助理 Agent》的“关键实现细节”，其中把背景加入模型请求的例子解释了为何要检查系统消息。这里沿用这个观察位置，用真实 SQLite 和 HTTP 路由形成可重复实验。[笔记原文](../../../agent-learning/chapter_memory/05_practice_memory_agent.md#关键实现细节)
 
 **带着问题实现：** 分别制造没有候选、候选超预算和来源含命令文字的情况。检查完整条目与出处是否保留；格式边界只能标记不可信数据，不能代替工具权限。
 
@@ -77,9 +86,10 @@ flowchart TD
     D --> F[store.search_keyword_ns]
     F --> G[排序、过滤与预算裁剪]
     G --> H[format_atoms_block + 块内裁剪]
-    H --> I[recall_snapshot.record_thread_recall]
+    G --> I[record_thread_recall 保存候选摘要]
     E --> J[prepend_memory_context]
-    I --> J
+    H --> J
+    I --> L[get_thread_recall 锁内复制给读取者]
     J --> K[外层不可信说明单独保留；两块额度不含说明]
 ```
 
@@ -97,7 +107,7 @@ flowchart TD
 my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py
 ```python
 """一、文件说明
-    生成本轮可注入的记忆背景，快照只用于旁路审计。
+    生成本轮可注入的记忆背景，快照供读取者查看最近一次候选摘要。
 
 二、目录结构
     packages/harness/myagentflow/memory/
@@ -147,7 +157,7 @@ def build_memory_context(
     # 归档召回：按本轮 query 关键词搜，条数与字数都受预算约束
     standing = _format_budgeted_atoms(standing_atoms, "memory", standing_max_chars)
     archival = _format_budgeted_atoms(hits, "memory_archival", max_chars)
-    # 快照是旁路审计：写入故障不能阻断主回答。
+    # hits 是待格式化候选。块内裁剪可能删掉末尾条目，记录故障也应允许返回已生成的背景。
     try:
         recall_snapshot.record_thread_recall(
             thread_id,
@@ -182,10 +192,10 @@ def prepend_memory_context(
 
 ### 2.3 失败点
 
-- namespace 为空：直接返回空列表，不抛异常。
-- memory 文件/SQLite 不可用：应降级为空召回，不阻断主回答。
+- namespace 为空：直接返回空字符串，不抛异常。
+- SQLite 查询失败与快照写入失败发生在不同位置。本章的 `try` 只包围写快照，查询故障需另查调用方。
 - 命中为空：archival 段为空，prompt 不出现空标签。
-- 快照写入失败：不能影响本轮回答；快照是旁路审计，不是主链路。
+- 快照写入失败：保留已生成的背景，用记录模型和流结束事件核对回答。
 
 按调用方向建，不按概念顺序建：
 
@@ -193,9 +203,9 @@ def prepend_memory_context(
 |---|---|---|---|
 | 1 | `memory/store.py` | 查活跃 atom、关键词命中、排序、更新访问时间 | `search_keyword_ns`、`touch_accessed` |
 | 2 | `memory/facade.py` | 召回门面、归档过滤、字符预算、atom 块格式化 | `recall`、`_filter_archived`、`_budget`、`format_atoms_block` |
-| 3 | `memory/recall_snapshot.py` | 冻结本轮命中，供 UI/审计读取 | `record_thread_recall`、`get_thread_recall` |
+| 3 | `memory/recall_snapshot.py` | 保存最近一次候选摘要供读回 | `record_thread_recall`、`get_thread_recall` |
 | 4 | `agents/memory/prompt.py` | 常驻记忆格式化与 untrusted 声明 | `format_memory_for_injection` |
-| 5 | 调用方 | 先手写 query 验证，再接 Agent 入口 | 当前未接 `build_graph` |
+| 5 | 调用方 | 把本轮背景放进 config，模型调用前取出 | `chat`、`call_model` |
 
 ### 2.4 召回门面
 
@@ -266,46 +276,20 @@ def format_atoms_block(atoms: list[dict[str, Any]], *, title: str = "Memory") ->
 
 注意：这里没有删除可疑文本，只是包边界；删除会破坏证据，边界声明和下游扫描才是防御。
 
-### 2.6 快照
+### 2.6 用同一结果生成两种输出
 
-**`recall_snapshot.py` 函数增量示意（不是完整文件；保留 05.1 的其余读写函数）**
+保留 05.1 的完整快照模块。回到第 2.2 节，在 `build_memory_context` 里沿着 `hits` 找到两个消费者。下面摘出它们的输入供对照，完整的异常处理继续使用第 2.2 节的版本。
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/injection.py`
+
 ```python
-def record_thread_recall(
-    thread_id: str,
-    *,
-    query: str = "",
-    standing_preview: str = "",
-    hits: list[dict[str, Any]] | None = None,
-    source: str = "turn",
-) -> None:
-    """写快照；空 thread_id 直接忽略。"""
-    tid = (thread_id or "").strip()
-    if not tid:
-    # 没有 thread_id 就不写：快照是按会话查询的，脱离会话没有意义
-        return
-    compact = []
-    for h in hits or []:
-        if not isinstance(h, dict):
-            continue
-        text = str(h.get("summary") or h.get("content") or "").strip()
-        if not text:
-            continue
-        compact.append({
-        # 只留 6 个字段并截断到 240 字：快照是给人看的摘要，不是完整记忆副本
-            "id": str(h.get("id") or ""),
-            "namespace_id": str(h.get("namespace_id") or ""),
-            "layer": str(h.get("layer") or ""),
-            "kind": str(h.get("kind") or ""),
-            "content": text[:240],
-            "pin": bool(h.get("pin")),
-        })
-        if len(compact) >= 24:
-            break
-    ...
+archival = _format_budgeted_atoms(hits, "memory_archival", max_chars)
+recall_snapshot.record_thread_recall(
+    thread_id, query=query, standing_preview=standing[:400], hits=hits, source="turn"
+)
 ```
 
-快照存的是副本，不是 atom 引用；单条正文截到 240 字符，最多 24 条，线程上限由模块常量控制。
-
+要排查“界面看得到，回答里好像没用到”，先检查候选 ID，再检查送入 `invoke` 的系统背景。快照中的 `content` 还会在 240 个字符处截断，`hit_count` 只计缓存保存的有效候选。即使文字确实发给模型，也不能从输入推断它在生成时采用了哪一条。
 
 ### 2.7 网关注入接点（接在 04.3 的真实 state 创建处）
 
@@ -994,6 +978,118 @@ def test_snapshot_failure_preserves_recall(monkeypatch, caplog):
 uv run pytest tests/chapters/test_snapshot_failure.py -q
 ```
 
+### 3.6 从真实聊天入口对照旧副本、新快照和模型输入
+
+新建下面的完整文件。使用临时 SQLite 和内存检查点，只替换模型工厂。记录器仅保存模型收到的系统背景，查询词固定为“偏好”，方便区分召回命中文字与历史用户消息。三个用例分别观察两轮更新、快照异常和两条候选共用 1000 字符预算。
+
+`my-agent-flow/backend/tests/chapters/test_snapshot_in_chat.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_snapshot_in_chat.py
+"""05.2 从真实 /api/chat 入口观察 SQLite 召回、旁路快照和模型实参。"""
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from myagentflow.agents.checkpointer import reset_checkpointer
+from myagentflow.config.app_config import reset_app_config
+from myagentflow.config.paths import reset_paths_cache
+from myagentflow.memory import facade
+from myagentflow.memory import recall_snapshot as cache
+from myagentflow.memory.namespaces import user_ns
+from myagentflow.models import factory
+from myagentflow.persistence import db
+
+from app.gateway.main import create_app
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch, request):
+    for key in ("MYAF_DB_PATH", "MYAF_MEMORY_DB", "MYAF_DATA_DIR"):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "models: [{name: stub, vendor: stub, use: 'myagentflow.models.providers.stub:StubChatModel', model: stub}]\n"
+        "primary_model: stub\n"
+    )
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    for reset in (reset_app_config, db.reset_db, reset_paths_cache, reset_checkpointer, cache.reset_for_tests):
+        reset()
+        request.addfinalizer(reset)
+    seen = []
+
+    class Recorder:
+        def bind_tools(self, schemas):
+            return self
+
+        def invoke(self, messages):
+            # 只取系统背景，避免把历史对话里的词误认成本轮注入。
+            seen.append("\n".join(m.content for m in messages if m.type == "system"))
+            return AIMessage(content="收到")
+
+    monkeypatch.setattr(factory, "create_chat_model", Recorder)
+    with TestClient(create_app()) as client:
+        def turn():
+            count = len(seen)
+            response = client.post("/api/chat", json={"thread_id": "review", "text": "偏好"})
+            assert response.status_code == 200 and "event: done" in response.text
+            assert len(seen) == count + 1
+            return seen[-1]
+
+        yield turn
+
+
+def save(value):
+    # 同一主键更新原 atom；使用相同查询词，让两轮都经过关键词召回。
+    return facade.remember(user_ns("default"), "偏好 " + value, subject_key="style",
+                           kind="preference", source="user")
+
+
+def test_returned_copy_and_updated_atom_in_chat(chat):
+    atom_id = save("FIRST")
+    assert atom_id and "偏好 FIRST" in chat()
+    old = cache.get_thread_recall("review")
+    marked = cache.get_thread_recall("review")
+    marked["hits"][0]["content"] = "READER_MARK"
+    marked["hits"].append({"id": "extra"})
+    fresh = cache.get_thread_recall("review")
+    assert fresh["hit_count"] == len(fresh["hits"]) == 1
+    assert fresh["hits"][0]["content"] == "偏好 FIRST"
+    assert save("SECOND") == atom_id
+    # 更新 SQLite 还没有开始下一轮，缓存仍是上一轮的投影。
+    assert cache.get_thread_recall("review") == fresh
+    visible = chat()
+    new = cache.get_thread_recall("review")
+    assert [(h["id"], h["content"]) for h in new["hits"]] == [(atom_id, "偏好 SECOND")]
+    assert old["hits"][0]["content"] == "偏好 FIRST"
+    assert "偏好 SECOND" in visible and "偏好 FIRST" not in visible and "READER_MARK" not in visible
+
+
+def test_snapshot_write_failure_still_answers(chat, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise OSError("PRIVATE_DETAIL")
+
+    assert save("THIRD")
+    monkeypatch.setattr(cache, "record_thread_recall", fail)
+    assert "偏好 THIRD" in chat()
+    assert cache.get_thread_recall("review") is None
+    assert "OSError" in caplog.text and "PRIVATE_DETAIL" not in caplog.text
+
+
+def test_candidate_can_be_absent_from_model_background(chat):
+    # 纯事实不进入 standing。两条正文都装得下，加入标签和前缀之后第二条装不下。
+    ns = user_ns("default")
+    first = facade.remember(ns, "偏好 " + "长" * 950, importance=1.0, source="user")
+    last = facade.remember(ns, "偏好 CANDIDATE_ONLY", importance=0.6, source="user")
+    visible = chat()
+    snapshot = cache.get_thread_recall("review")
+    assert snapshot["hit_count"] == 2
+    assert [h["id"] for h in snapshot["hits"]] == [first, last]
+    assert "CANDIDATE_ONLY" in snapshot["hits"][1]["content"]
+    assert "<memory_archival>" in visible and "长长长" in visible
+    assert "CANDIDATE_ONLY" not in visible
+```
+
 ## 4. 验收
 
 ### 4.1 验收
@@ -1002,10 +1098,10 @@ uv run pytest tests/chapters/test_snapshot_failure.py -q
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_snapshot_failure.py -q
+uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_injection.py tests/chapters/test_snapshot_failure.py tests/chapters/test_snapshot_ownership.py tests/chapters/test_snapshot_in_chat.py -q
 ```
 
-预期：20 项通过。真实网关测试检查离线模型收到的常驻块（≤1200 字符）和归档块（≤1000 字符）；前置的不可信数据说明单独保留，不计入各块额度。本文件还覆盖全量摘要、compact 多段、事实、空值与极小预算。若失败，先查三处：`MYAF_DATA_DIR` 是否隔离、`MYAF_MEMORY_DB` 是否指到临时库、`reset_paths_cache()` 是否在 fixture 里调用。
+预期：27 项通过。真实网关测试检查离线模型收到的常驻块（≤1200 字符）和归档块（≤1000 字符）；前置的不可信数据说明单独保留，不计入各块额度。本文件还覆盖全量摘要、compact 多段、事实、空值与极小预算。若失败，先查三处：`MYAF_DATA_DIR` 是否隔离、`MYAF_MEMORY_DB` 是否指到临时库、`reset_paths_cache()` 是否在 fixture 里调用。
 
 ### 4.2 章末复验
 
@@ -1033,13 +1129,13 @@ uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_
 ### 5.1 本章不做什么
 
 - 召回是关键词，不是向量；`query_embedding` 只是保留签名。
-- 快照是进程内、按 thread 的旁路副本，不跨进程持久化。
+- 快照保存每个 thread 最近一次写入的候选摘要。历史回放需要按运行保存多份事件，本章只在读者手中保留显式取出的旧副本。
 - 不自动从对话抽取事实；自动抽取属于 05.4。
 - 已接最小闭环：`/api/chat` 用本地单用户 `user:default` 做关键词召回 → 快照 → `prepend_memory_context`；但向量/混合/多用户权限未接，不能声称“完整长期记忆”。
 
 ### 5.2 下一章依赖
 
-05.3 会在本章的 atom/召回之上做巩固、冲突与治理；本章的 `format_atoms_block` 和快照字段是后续治理审计的输入。
+05.3 会在本章的 atom/召回之上做巩固、冲突与治理；治理测试会读取 atom 的当前状态。排查注入时，继续用本章的候选摘要配合模型实参。
 
 代码测试：`tests/chapters/test_ch05_02_injection.py` 10 个用例，覆盖不可信记忆边界、chat_compact 过滤、空白 topOfMind、真实 HTTP 两轮更新与双块预算；另有 `test_ch04_01_memory.py` 的 10 项前章及快照回归。
 
