@@ -1,12 +1,12 @@
 # 03 篇练习工程阶段基线
 
-> **2026-12-28 路线说明**：03–06 四篇已改为在 `AgentFlowBot/backend`（包 `agentflowbot`）继续手写完成，见 [03 篇目录](./README.md)。本页描述的「第二工程 `my-agent-flow/backend`」口径仅保留给 07–10 篇现有页面引用；进入 07 篇前再决定是否沿用。
+> **第二工程起点**　完成 AgentFlowBot 06.6 后，在另一个空目录开始本页，按 1–6 节保存配置、骨架和测试，然后进入 [07.1 计划解析](../07-编排与多%20Agent/01-Plan%20解析与目标图/README.md)。文件名保留历史编号。
 
-本页是 03–10 篇的独立起点，不是第 51 章。它给出空目录中必须先创建的共享运行骨架；代码来自课程在本地模型、工具图和 SSE 取消边界所需的最小契约，后续章节逐步扩展。不能把 `AgentFlowBot/backend` 改名来替代此工程，也不能从现成 `my-agent-flow` checkout 拷贝实现。
+本页提供 my-agent-flow 的独立运行骨架。从两个包的入口、状态和配置约定入手，每个文件都可按下文创建。保留原 AgentFlowBot 及其测试，分别在两个 backend 中运行。
 
 ## 进入第二个工程前
 
-01–02先学消息和工具循环；本基线把这些概念重新实现为后续章节需要的HTTP与异步骨架。对照关系是 `agentflowbot` → `myagentflow`、CLI → Gateway、同步跑图 → 流式运行。请逐文件创建，保留两个独立目录；基线自检通过后才进入03.1。
+01–06 在 AgentFlowBot 学过 CLI、消息、工具和知识检索。这里重建配置、应用工厂与异步图：导入根是 myagentflow，命令行换成 HTTP 工厂，图状态独立于第一工程的 CLI 历史。07.1 的计划解析只接收 Markdown 字符串；前一工程的 SQLite 或向量索引不需要迁移。
 
 `async def`调用产生协程，`await`等待它完成；同步阻塞操作不会自动变成异步。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。按[Python协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)阅读本页`stream_graph`，重点看`pending`、取消回调和关闭迭代器的顺序。资料查阅于2026-12-28。
 
@@ -34,7 +34,7 @@ my-agent-flow/
     └── tests/{__init__.py,test_stage_baseline.py,test_stage_admission.py,chapters/}
 ```
 
-03.1 用 jsonschema 校验工具声明与入参。把它列入 harness 的运行依赖，安装后各章复用同一环境；先保存本页所有文件，再从 `my-agent-flow/backend` 运行以下命令：
+历史工具实验使用 jsonschema。先保存下方全部文件和 §6 的两份自检，再在 my-agent-flow/backend 安装依赖、复制练习配置并验证基础模块：
 
 ```bash
 uv sync --group dev
@@ -621,7 +621,7 @@ def build_graph(
 
 预算用完时，对本轮未执行的每个调用写回明确的错误 ToolMessage，保留其调用 ID，再结束图。SSE 将这一轮报告为 error，下一轮从检查点读到完整配对的历史。
 
-上面是完整 `graph.py` 初版。03.4 的钩子参数与节点调用已经在基线中；03.1–03.3 的练习验证 `tools`/`tool_executor` 的装配和执行。`on_tool_result` 只在成功结果后运行，签名为 `(name, args, output, RunnableConfig)`，run/thread id 只从 config 取。
+上面是本基线完整的 graph.py。它保留历史工具图的回调契约，on_tool_result 只在成功结果后运行，run/thread id 从 config 取；07.1 的计划实验不调用该钩子。
 
 ## 4. SSE 事件和取消接口
 
@@ -783,7 +783,7 @@ def maybe_persist(text: str, tool_name: str, call_id: str, *, threshold: int = 1
 
 ## 6. 基线验收
 
-在这个全新目录中先执行初始化命令，然后保存 03.1 的 registry 文件与测试，运行该章测试。之后按 03.1→03.7、04.1→10.3 顺序累加；章节路径统一相对 `my-agent-flow/`，测试命令明确从 `my-agent-flow/backend` 执行。真实模型、渠道与桌面驱动不属于本地离线基线。
+在这个全新工程执行基础测试及发送前检查。两份测试合计 4 项。完成后进入 07.1 创建 parser.py、router.py 与计划测试；07–08 的累计回归只统计这里创建的文件。09.1 需要另补旧线聊天路由、消息仓储与检查点，当前阶段不能验证这些入口。
 
 ### 独立验收发送前检查
 

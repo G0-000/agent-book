@@ -1,6 +1,6 @@
 # 第 06.3 章　Owned Knowledge 与知识地图
 
-[篇章目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 06.3](./学习卡-06.3.md)** · 上一章：[06.2 Embedding 与向量检索](../02-Embedding 与向量检索/README.md) · 下一章：[06.4 Workspace 代码索引](../04-Workspace 代码索引/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.3](./学习卡-06.3.md)** · 上一章：[06.2 Embedding 与向量检索](../02-Embedding 与向量检索/README.md) · 下一章：[06.4 Workspace 代码索引](../04-Workspace 代码索引/README.md)
 
 **一句话**：事实存成（主语，谓语，宾语）：可精确查、可扩展邻居；向量与词项找不到的「精确关系」由它回答。
 

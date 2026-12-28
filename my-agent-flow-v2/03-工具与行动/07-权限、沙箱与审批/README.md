@@ -1,6 +1,6 @@
 # 第 03.7 章　权限、沙箱与审批
 
-[篇章目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 03.7](./学习卡-03.7.md)** · 上一章：[03.6 MCP、插件与 Skills](../06-MCP、插件与 Skills/README.md) · 下一章：[03.8 工具搜索与按轮绑定](../08-工具搜索与按轮绑定/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 03.7](./学习卡-03.7.md)** · 上一章：[03.6 MCP、插件与 Skills](../06-MCP、插件与 Skills/README.md) · 下一章：[03.8 工具搜索与按轮绑定](../08-工具搜索与按轮绑定/README.md)
 
 **一句话**：策略先判 ALLOW / ASK / DENY；ASK 生成审批单，批准后同 call_id 重放才真正执行，且批准单只能消费一次。
 
@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：03.2 `ToolMiddleware` / `ToolCall`；03.1 `invoke(name, args, call_id=)`。
+**前置**：03.2 `ToolMiddleware` / `ToolCall`；03.2 接线后的 `invoke(name, args, call_id=)`。
 
 **本章结束后你能**：
 

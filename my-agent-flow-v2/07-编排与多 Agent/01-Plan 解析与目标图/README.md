@@ -4,13 +4,13 @@
 
 **知识点**　计划表达任务步骤和依赖，执行层决定何时领取、重试或结束。结构化计划可以先校验再进入图。
 
-**动手观察**　在 07 篇给一个 step 引用未声明依赖，观察它在任何工作开始前失败；再追原仓计划如何进入目标图。
+**动手观察**　先观察正常标题如何映射到步骤 ID，再让两步互相依赖并观察拒绝。当前解析器保留未识别的依赖字符串；缺失依赖及重复标题的严格校验仍待扩展。
 
 [本篇导航](../README.md)
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
+**前置**　完成 06.6 的排序实验。第一次进入第二工程时，先按下节从空目录创建骨架并核对导入位置。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
@@ -19,7 +19,27 @@
 - `packages/harness/myagentflow/plans/` 中的 `parser.py`、`router.py`。
 - `tests/chapters/` 中的 `test_ch07_01_plan.py`。
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+> **复现起点**　第二工程 4 项基线测试通过后，分别创建本章的计划解析器、预算路由与测试。
+
+### 两个工程各从哪里开始 {#second-project}
+
+1. 在你从 01.1 累建的 AgentFlowBot/backend 运行末章实验。它只检查多路检索的排序；这一套测试留在当前目录。
+
+```bash
+uv run pytest tests/knowledge/test_ch06_06_fusion.py -q
+```
+
+2. 另建空目录 my-agent-flow/backend。按[第二工程基线](../../03-工具与行动/03-stage-baseline.md)的路径和顺序创建配置、包、HTTP 工厂、状态图及测试，然后执行基线的安装和配置步骤。两个包可以包含同名文件，导入时仍以包名和安装位置区分。在新 backend 核对 Python 真正载入的文件，其路径应位于当前目录内。
+
+```bash
+uv run python -c "from pathlib import Path; import myagentflow; p = Path(myagentflow.__file__).resolve(); print(p); assert p.is_relative_to(Path.cwd())"
+```
+
+3. 在同一目录回归基础契约，预期 4 项。随后按 §2、§3 填入三个新文件。定向 2 项验证依赖 ID 与环；再运行全量，预期 6 项。自己试把第二项的 depends 改成第一项标题，检查解析结果里的依赖是否为 s1。
+
+```bash
+uv run pytest tests/test_stage_baseline.py tests/test_stage_admission.py -q
+```
 
 ## 1. 功能与知识点
 
@@ -31,9 +51,9 @@
 
 ### 原理与调用逻辑：计划是有约束的数据
 
-parse得到Step后先检查唯一标识、依赖存在与环，再结合Budget判断可继续执行的工作。规划器文字可以描述目标，但执行器必须依据可校验结构，不能用自然语言“稍后完成”代替状态。
+parse 先生成 Step，再把可识别的标题换成 ID，用递归访问状态检查环。Budget 单独按剩余步数与时间选择策略。读旧笔记《Plan-and-Execute 架构》中的规划器与执行器，区分“得到步骤描述”和“已经产生副作用”；目标运行和停止条件可对照 EvoFlow 的 make_goal_graph 与 evaluate_goal。[架构笔记](../../../agent-learning/chapter_planning/07_plan_and_execute.md) · [EvoFlow Goal 控制器](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/goal/goal_controller.py#L36)（2026-12-28 核对）
 
-**带着问题实现：** 给计划输入重复任务、缺失依赖、循环依赖和空计划，确认在副作用前拒绝。预算用完应进入明确停止状态，而不是继续让模型重写计划逃过限制。
+**带着问题实现**　互相依赖的两步如何被拒绝？空计划返回什么？标题缺失或重名时哪些输入还需要执行器单独校验？
 
 跨章节原理见[《规划协作与副作用控制》](../../知识进阶/07-规划协作与副作用控制.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
@@ -43,7 +63,7 @@ parse得到Step后先检查唯一标识、依赖存在与环，再结合Budget�
 
 ### 2.1 本章实现步骤
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py` 新建模块，粘贴下方完整实现：先定义步骤数据类型与 Markdown 解析规则，再把标题依赖转换成步骤 ID 并检查环。之后从仓库根目录运行章节测试，确认依赖解析与环拒绝。
+在 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py` 新建模块，粘贴下方完整实现：先定义步骤数据类型与 Markdown 解析规则，再把标题依赖转换成步骤 ID 并检查环。之后从新工程的 backend 运行章节测试，确认依赖解析与环拒绝。
 
 my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
 

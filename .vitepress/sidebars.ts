@@ -246,6 +246,7 @@ export const myAgentFlowV2Sidebar: DefaultTheme.SidebarItem[] = [
       { text: '学习版首页', link: '/my-agent-flow-v2/README' },
       { text: '从闭环到可靠运行', link: '/my-agent-flow-v2/00-总览/从闭环到可靠运行' },
       { text: '本轮验收（2026-12-28）', link: '/my-agent-flow-v2/00-总览/过程记录/本轮验收-20261228' },
+      { text: '工程路线与知识依赖', link: '/my-agent-flow-v2/00-总览/过程记录/工程路线与知识依赖' },
       { text: '正文目录与覆盖矩阵', link: '/my-agent-flow-v2/00-总览/过程记录/重编排框架与覆盖矩阵' },
       { text: '过程记录（逐章审计台账）', link: '/my-agent-flow-v2/00-总览/过程记录/逐章复现缺口审计-20261225' },
     ],

@@ -1,14 +1,14 @@
 # 第 03.2 章　工具分发与中间件
 
-[篇章目录](../README.md#1-功能与知识点) · **开始学习从这里进 → [学习卡 03.2](./学习卡-03.2.md)** · 上一章：[03.1 工具协议与注册](../01-工具协议与注册/README.md) · 下一章：[03.3 宿主边界与直接执行](../03-宿主边界与直接执行/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 03.2](./学习卡-03.2.md)** · 上一章：[03.1 工具协议与注册](../01-工具协议与注册/README.md) · 下一章：[03.3 宿主边界与直接执行](../03-宿主边界与直接执行/README.md)
 
 **一句话**：所有工具调用都穿过同一条中间件链：外层先进入、最后退出；任何一层都可以短路，核心函数就不执行。
 
-本章**新建 1 个模块**，收口线从 108 涨到 **111 passed**。
+本章**新建中间件模块，并更新上章的注册表**，新增 3 项定向测试。
 
 ## 0. 前置与目录结构
 
-**前置**：03.1 的 `ToolRegistry.invoke` 管线。
+**前置**：03.1 已完成参数校验的 `ToolRegistry.invoke` 入口。
 
 **本章结束后你能**：
 
@@ -20,6 +20,7 @@
 
 ```text
 packages/harness/agentflowbot/tools/
+├── ✏️ registry.py                 在校验成功后调用本章实现的链
 └── ⏩ middleware.py               ToolCall / invoke_chain / AuditLog / deny_list_middleware
 tests/tools/
 └── ⏩ test_ch03_02_middleware.py  3 个用例
@@ -28,7 +29,10 @@ tests/tools/
 | # | 文件 | 干什么 | 对应 EvoFlow |
 |---|---|---|---|
 | 01 | `middleware.py` | 工具调用的横切层：顺序、短路、审计、黑名单 | `agents/middlewares/tool_approval_middleware.py`（审批中间件的接口形状） |
-| 2 | `test_ch03_02_middleware.py` | 3 个用例 | 无 |
+| 01（接线） | `registry.py` | 把合法调用交给中间件与最终函数 | 见文件页的注册表补丁 |
+| 02 | `test_ch03_02_middleware.py` | 3 个用例 | 无 |
+
+先在 [01 中间件链](./01-中间件链.md#registry-wiring) 完成两步：创建 middleware.py，按差异更新 03.1 的 registry.py。随后保存 02 测试页的完整文件。
 
 ## 1. 功能与知识点
 
@@ -57,7 +61,8 @@ tests/tools/
 | 2 | `invoke_chain` 递归包装 | 记录顺序为 `[m1 入, m2 入, core, m2 出, m1 出]` | 同上 |
 | 3 | `AuditLog.middleware` | 成功和失败各一条记录，无参数值 | — |
 | 4 | `deny_list_middleware` | 黑名单工具返回拒绝文本，核心 0 次 | — |
-| 5 | 3 个用例 | 111 passed | — |
+| 5 | 把注册表中通过校验的调用交给链 | 中间件可以先于工具函数返回 | 见文件页第二步 |
+| 6 | 3 个用例 | 定向 3 passed | — |
 
 ### 2.2 文件页
 
@@ -76,13 +81,19 @@ tests/tools/
 | 2 | `test_short_circuit_skips_tool` | 短路后仍执行了核心函数 | 核心执行 0 次 |
 | 3 | `test_audit_records_success_and_failure_without_values` | 审计把参数值写进去了 | 记录里没有参数值；失败也有记录 |
 
-**108 + 3 = 111 passed**。
+本章定向应为 3 passed。再回归上章 7 项，确认校验顺序保持。
+
+先在本章的 AgentFlowBot/backend 运行定向命令，再运行 §4 的累计测试。
+
+```bash
+uv run pytest tests/tools/test_ch03_02_middleware.py -q
+```
 
 ## 4. 验收
 
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（03.2 收口时 111）
+# 工作目录：自己逐章创建的 AgentFlowBot/backend
+make test
 make lint
 ```
 
@@ -94,7 +105,7 @@ make lint
 | 2 `invoke_chain` 递归包装 | ✅ | 记录顺序为 `[m1 入, m2 入, core, m2 出, m1 出]` |
 | 3 `AuditLog.middleware` | ✅ | 成功和失败各一条记录，无参数值 |
 | 4 `deny_list_middleware` | ✅ | 黑名单工具返回拒绝文本，核心 0 次 |
-| 5 3 个用例 | ✅ | 111 passed |
+| 5 3 个用例 | ✅ | 定向 3 passed |
 
 ## 5. 完整化与边界
 

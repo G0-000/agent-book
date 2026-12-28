@@ -26,7 +26,7 @@ AgentFlowBot/backend/
 ├── packages/harness/agentflowbot/
 │   ├── ⏩ tools/
 │   │   ├── schema.py                      03.1 参数校验
-│   │   ├── registry.py（重写）            03.1 校验 + 可见性 + 中间件管线
+│   │   ├── registry.py（重写）            03.1 先校验与检查可见性，03.2 接入中间件
 │   │   ├── middleware.py                   03.2 中间件链 / 审计 / 黑名单
 │   │   ├── host.py                         03.3 工作区与文件工具
 │   │   ├── background.py                   03.4 后台任务与快照
@@ -42,7 +42,7 @@ AgentFlowBot/backend/
 
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
-| [03.1 工具协议与注册](./01-工具协议与注册/README.md) | `validate_args` 在函数执行前拦住不合规参数；`ToolRegistry.invoke` 成唯一入口 | 错误带路径；`validate=False` 时嵌套不合规也进不了函数 |
+| [03.1 工具协议与注册](./01-工具协议与注册/README.md) | `validate_args` 在函数执行前拦住不合规参数；`ToolRegistry.invoke` 成唯一入口 | 错误带路径；默认校验在嵌套参数不合规时阻止执行；显式关闭后由调用方承担校验 |
 | [03.2 工具分发与中间件](./02-工具分发与中间件/README.md) | `invoke_chain` 包住核心函数；审计只记元数据 | 外层先入后出；短路时核心函数执行 0 次 |
 | [03.3 宿主边界与直接执行](./03-宿主边界与直接执行/README.md) | `Workspace` 限死根目录，文件工具只返回错误文本 | `../` 与符号链接越界都被拒 |
 | [03.4 后台任务与输出快照](./04-后台任务与输出快照/README.md) | `BackgroundTasks.submit` 返回 task_id，输出按行收集可快照 | 失败是状态不是崩溃；快照是尾部切片 |
