@@ -14,12 +14,14 @@
 
 ## 运行与验收
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试，覆盖未知和歧义引用、工作流实际入参及失败恢复（使用替身与测试数据）：
+以下为篇末分组练习。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-07-1)。
+
+1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试，覆盖未知和歧义引用、工作流实际入参、子任务作用域和对端回执（使用替身与测试数据）：
 
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py tests/chapters/test_workflow_plan_entry.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
+uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py tests/chapters/test_workflow_plan_entry.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_4_entry.py tests/chapters/test_scoped_delegation.py tests/chapters/test_ch07_5_entry.py tests/chapters/test_peer_receipt.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 07.3 通过 `input_steps` 显式选择接收直接依赖产物的节点；未选中的动作按零参数调用。自动推断哪些函数应接收哪些产物仍属扩展。

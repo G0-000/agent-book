@@ -2,7 +2,7 @@
 
 [上一篇](../09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86/README.md) · [学习路线](../README.md#学习路线)
 
-学习阶段为「接成产品」。以固定的发布时间运行同一个助手，用用户偏好生成带出处的摘要，保存结果并从断点回读。
+学习阶段为「接成产品」。先从本地图、HTTP 和渠道恢复入口查实际交付，再按同一份会话或业务登记验证备份、事务、批次额度及崩溃重放。
 
 **本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
@@ -12,15 +12,17 @@
 
 ## 运行与验收
 
+以下为篇末分组练习。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-10-1)。
+
 1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
 
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_release_artifact.py -q
 ```
 
-这个实验验证教学闭环的五种路径；真实服务、故障补偿、桌面构建与渠道投递不在本课程的本地验收范围内。
+这组用例核对 HTTP 聊天、图的本地集成、六个离线演示与本地候选制品的摘要。后续章节另验事务回滚、进程中断和本地补发；真实渠道、桌面安装与线上发布仍需联调。
 
 2. 在同一个 `my-agent-flow/backend` 目录验收临时 WAL 会话库的快照与新路径恢复，预期 18 项通过。
 
