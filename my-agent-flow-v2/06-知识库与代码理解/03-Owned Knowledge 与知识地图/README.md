@@ -1,10 +1,10 @@
 # 第 06.3 章　Owned Knowledge 与知识地图
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.3](./学习卡-06.3.md)** · 上一章：[06.2 Embedding 与向量检索](../02-Embedding 与向量检索/README.md) · 下一章：[06.4 Workspace 代码索引](../04-Workspace 代码索引/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.3](./学习卡-06.3.md)** · 上一章：[06.2 Embedding 与向量检索](../02-Embedding%20与向量检索/README.md) · 下一章：[06.4 Workspace 代码索引](../04-Workspace%20代码索引/README.md)
 
 **一句话**：事实存成（主语，谓语，宾语）：可精确查、可扩展邻居；向量与词项找不到的「精确关系」由它回答。
 
-本章**新建 1 个模块**，收口线从 166 涨到 **170 passed**。
+本章**新建 1 个模块**，收口线从 211 涨到 **215 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/knowledge/
 | 2 | `upsert` | `INSERT OR IGNORE` | `kg_pipeline.py` |
 | 3 | `query` | 任意组合 | `retrieve.py` |
 | 4 | `neighbors` | 双向 | `vector_index.py` |
-| 5 | 4 个用例 | 170 passed | — |
+| 5 | 4 个用例 | 215 passed | — |
 
 ### 2.2 文件页
 
@@ -77,13 +77,19 @@ tests/knowledge/
 | 3 | `test_neighbors_expand_both_directions` | 只查了一个方向 | 两个对端都到 |
 | 4 | `test_init_table_idempotent` | 重复建表报错 | 不报错 |
 
-**166 + 4 = 170 passed**。
+**211 + 4 = 215 passed**。
 
 ## 4. 验收
 
+**步骤 1 · 回归当前工程的所有用例**
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（06.3 收口时 170）
+make test
+```
+
+**步骤 2 · 检查代码风格**
+
+```bash
 make lint
 ```
 
@@ -95,7 +101,7 @@ make lint
 | 2 `upsert` | ✅ | `INSERT OR IGNORE` |
 | 3 `query` | ✅ | 任意组合 |
 | 4 `neighbors` | ✅ | 双向 |
-| 5 4 个用例 | ✅ | 170 passed |
+| 5 4 个用例 | ✅ | 215 passed |
 
 ## 5. 完整化与边界
 

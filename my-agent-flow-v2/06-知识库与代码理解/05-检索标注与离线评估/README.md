@@ -1,10 +1,10 @@
 # 第 06.5 章　检索标注与离线评估
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.5](./学习卡-06.5.md)** · 上一章：[06.4 Workspace 代码索引](../04-Workspace 代码索引/README.md) · 下一章：[06.6 双路召回与名次融合](../06-双路召回与名次融合/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.5](./学习卡-06.5.md)** · 上一章：[06.4 Workspace 代码索引](../04-Workspace%20代码索引/README.md) · 下一章：[06.6 双路召回与名次融合](../06-双路召回与名次融合/README.md)
 
 **一句话**：先写标准答案（哪条文档相关），再给检索结果打分：Hit@k 看找没找到，MRR 看排得多靠前。
 
-本章**新建 1 个包 `eval/`、1 个模块**，收口线从 172 涨到 **175 passed**。
+本章**新建 1 个包 `eval/`、1 个模块**，收口线从 217 涨到 **220 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/eval/
 | 2 | `mrr` | 第一条命中的倒数 | — |
 | 3 | `precision_at_k` | 相关比例 | — |
 | 4 | `evaluate` 明细 | 每题 rank | — |
-| 5 | 3 个用例 | 175 passed | — |
+| 5 | 3 个用例 | 220 passed | — |
 
 ### 2.2 文件页
 
@@ -76,13 +76,19 @@ tests/eval/
 | 2 | `test_mrr_and_precision` | MRR 算错 | (0.5+1+0)/3 |
 | 3 | `test_evaluate_gives_per_query_detail` | 无明细 | q1 rank=2；q3 rank=None |
 
-**172 + 3 = 175 passed**。
+**217 + 3 = 220 passed**。
 
 ## 4. 验收
 
+**步骤 1 · 回归当前工程的所有用例**
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（06.5 收口时 175）
+make test
+```
+
+**步骤 2 · 检查代码风格**
+
+```bash
 make lint
 ```
 
@@ -94,7 +100,7 @@ make lint
 | 2 `mrr` | ✅ | 第一条命中的倒数 |
 | 3 `precision_at_k` | ✅ | 相关比例 |
 | 4 `evaluate` 明细 | ✅ | 每题 rank |
-| 5 3 个用例 | ✅ | 175 passed |
+| 5 3 个用例 | ✅ | 220 passed |
 
 ## 5. 完整化与边界
 

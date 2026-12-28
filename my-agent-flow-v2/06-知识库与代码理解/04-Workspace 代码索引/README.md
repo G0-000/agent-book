@@ -1,10 +1,10 @@
 # 第 06.4 章　Workspace 代码索引
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.4](./学习卡-06.4.md)** · 上一章：[06.3 Owned Knowledge 与知识地图](../03-Owned Knowledge 与知识地图/README.md) · 下一章：[06.5 检索标注与离线评估](../05-检索标注与离线评估/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.4](./学习卡-06.4.md)** · 上一章：[06.3 Owned Knowledge 与知识地图](../03-Owned%20Knowledge%20与知识地图/README.md) · 下一章：[06.5 检索标注与离线评估](../05-检索标注与离线评估/README.md)
 
 **一句话**：不读全文，用 ast 把「符号名 → 文件 + 行号」建成索引；函数、类、方法、常量各带种类，方法带所属类。
 
-本章**新建 1 个包 `code_index/`、1 个模块**，收口线从 170 涨到 **172 passed**。
+本章**新建 1 个包 `code_index/`、1 个模块**，收口线从 215 涨到 **217 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/code_index/
 | 1 | `parse_symbols` | 函数/类/方法/常量种类正确 | `code_index/symbols.py:62` |
 | 2 | `CodeIndex.build` | 跳过依赖与坏文件 | `code_index/store.py:244` |
 | 3 | `lookup/search` | 同名全返回、前缀查 | — |
-| 4 | 2 个用例 | 172 passed | — |
+| 4 | 2 个用例 | 217 passed | — |
 
 ### 2.2 文件页
 
@@ -75,13 +75,19 @@ tests/code_index/
 | 1 | `test_parse_symbols_kinds_lines_and_parents` | 种类/行号/所属类错 | 5 个符号；invoke 是 method 且 parent=Registry |
 | 2 | `test_code_index_scans_directory_and_skips_deps` | 扫进 .venv 或被坏文件炸 | 6 个符号；build 同名两条 |
 
-**170 + 2 = 172 passed**。
+**215 + 2 = 217 passed**。
 
 ## 4. 验收
 
+**步骤 1 · 回归当前工程的所有用例**
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（06.4 收口时 172）
+make test
+```
+
+**步骤 2 · 检查代码风格**
+
+```bash
 make lint
 ```
 
@@ -92,7 +98,7 @@ make lint
 | 1 `parse_symbols` | ✅ | 函数/类/方法/常量种类正确 |
 | 2 `CodeIndex.build` | ✅ | 跳过依赖与坏文件 |
 | 3 `lookup/search` | ✅ | 同名全返回、前缀查 |
-| 4 2 个用例 | ✅ | 172 passed |
+| 4 2 个用例 | ✅ | 217 passed |
 
 ## 5. 完整化与边界
 
