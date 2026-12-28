@@ -28,10 +28,10 @@ uv run pytest tests/chapters/test_snapshot_ownership.py tests/chapters/test_snap
 
 临时 SQLite 保存可更新的 atom。进程内快照保存最近一次候选摘要。观察模型的系统背景，可以看到更新后的偏好，也可以发现预算裁掉的候选。
 
-3. 在同一目录运行归档边界与时间实验，预期 6 项通过。从 05.1 的三个分数，走到 05.2 的可见性，再到 05.3 的幂等结算。
+3. 在同一目录运行归档、时间与分页实验，预期 14 项通过。观察 2000 条 pin 之后的老行在第一次结算降为 0.4，同一时刻重跑保持 0.4。从 05.1 的三个分数，走到 05.2 的可见性，再到 05.3 的幂等结算。
 
 ```bash
-uv run pytest tests/chapters/test_memory_archive.py tests/chapters/test_memory_decay.py -q
+uv run pytest tests/chapters/test_memory_archive.py tests/chapters/test_memory_decay.py tests/chapters/test_decay_pagination.py -q
 ```
 
 ## 章节

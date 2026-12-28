@@ -403,6 +403,8 @@ def parse_namespace(ns_id: str) -> tuple[str, str]:
     return kind.strip(), owner.strip()
 ```
 
+创建仓储时先区分“怎么展示”和“怎么走遍”。列表按 pin、重要性和更新时间展示；多个条目可以同时更新，这些字段以后也能修改。写入时给每条 atom 一个唯一文本 id，同主题替换沿用原 id。05.3 会用这份稳定身份按页结算。下面在建表语句后同时创建活跃行索引：先按 namespace_id 定位，再按 id 排序；软删行留在表中，自动退出这棵索引。旧库下次打开同样执行建索引语句。
+
 数据库中的 JSON 列可能为空、损坏或来自旧数据。解析器仅在数据形状、编码或嵌套深度无法解码时返回调用方给的默认值；与解码无关的实现异常继续向上传播。
 
 `my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
@@ -497,6 +499,8 @@ CREATE TABLE IF NOT EXISTS mem_atoms (
     deleted_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_mem_atoms_ns ON mem_atoms(namespace_id, deleted_at, updated_at);
+CREATE INDEX IF NOT EXISTS idx_mem_atoms_live_ns_id
+    ON mem_atoms(namespace_id, id) WHERE deleted_at IS NULL;
 """
 
 

@@ -24,11 +24,12 @@
     │               └── consolidate.py ← 本章新建/修改
     └── tests/
         └── chapters/
+            ├── test_decay_pagination.py ← 本章游标、回滚和并发实验
             ├── test_memory_decay.py ← 本章生命周期实验
             └── test_ch04_02_consolidate.py ← 本章正文测试
 ```
 
-本章从 05.2 累建。先升级 store.py，再创建 consolidate.py，最后保留合并测试并新建 test_memory_decay.py。
+本章从 05.2 累建。先升级 store.py，再创建 consolidate.py，最后保存合并、生命周期和分页三个实验文件。
 
 ## 1. 功能与知识点
 
@@ -51,7 +52,7 @@
 | 双通道 | subject 优先，相似度只处理无 subject | `_MERGE_LAYERS` + 空 subject 过滤 |
 | pin 是硬保护 | `drop.pin and not keep.pin → skip` | `test_consolidate_keeps_pinned...` |
 | 阈值与执行分离 | `should_enqueue_threshold` 只返回 bool | 不偷偷派任务 |
-| 上限扫描 | `limit=2000` | 防止一次全表拉爆内存 |
+| 扫描范围 | 同主题与相似合并各取至多 2000 个候选；显式衰减逐页取合并后全部存活行 | 2001 条的实验中，前两项各为 2000，衰减扫描为 2001 |
 
 **最小验收**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 优先于普通合并候选，而且免于活力衰减。
 
@@ -77,6 +78,16 @@ consolidate_namespace先找相似候选再按规则合并，文本重合度不�
 
 未来起点或时钟回拨先跳过，到超出起点时再结算。无法解析或无时区的历史值保留待修；调用方传无时区 now 或非法比例则报错。pin、零活力和软删行不扣。decayed 只计本次实际降低的行数。归档是每次关键词召回时做的判断，不修改 deleted_at。
 
+### 固定窗口为什么会漏一条
+
+在同一空间写一条活力 0.8 的旧事件，再写 2000 条较新的固定事件。合并列表按 pin、重要性、更新时间降序，第一页全是 pin。即使多次从头取 2000 条，老行仍排在窗口外。EvoFlow 的 B 段也读取这个固定窗口；下面的全空间分页是教学扩展。衰减少读到一条就少结算一条，而相似合并需要两两比较，因此两者各用自己的读取方式。
+
+1. **先定集合。** 同主题合并和相似合并各自读取至多 2000 行，第二轮在第一轮软删之后重取。随后固定目标命名空间，只遍历仍存活的 atom，包含 pin 和零活力。短页结束；满页继续，恰好整页时会多做一次空查询。
+2. **再定边界。** 第一次按唯一 id 升序读至多 256 行；记住末行 k，下次从 `id > k` 继续。把页大小缩成 2 来推演：a、b 都是 pin，跳过它们，仍以 b 开始下一次查询，读到 c。边界取最后**读取**的行。若取最后**扣减**的行，这一页永远走不出去。
+3. **证明覆盖。** 每页都是当前边界右侧最小的一段，没有比页末更小的存活 id 留给后页。严格大于排除了已经读过的行；结算写活力和时钟，id 保持原值。集合有限，边界单调前进，读到短页或空页即遍历完成。即使整批的更新时间、重要性完全相同，独立的唯一 id 仍给出全序。OFFSET 越深，需要跳过的前缀越长；这里用 05.1 的部分索引 `(namespace_id, id) WHERE deleted_at IS NULL` 直接从边界查起。每页只取结算用的六列，无需加载内容和标签。[SQLite 分页示例](https://www.sqlite.org/rowvalue.html#scrolling_window_queries)
+4. **决定何时提交。** `BEGIN IMMEDIATE` 在合并前取得写锁，页间沿用同一事务。另一个写者等本次提交后才能读到新结算点；后页失败时前页与合并一起撤销。分页限制了内存中的候选行数，事务仍覆盖整个命名空间。空间越大，持锁可能越久，其他写者可能等待或超时；这里没有逐页提交或持久化游标。[SQLite 事务](https://www.sqlite.org/lang_transaction.html)（2026-12-28 核对）
+5. **读懂结果。** `merge_subject_scanned` 和 `merge_similarity_scanned` 分别是两轮实际读入的候选数，可以不同；旧 `scanned` 等于第一项。启用衰减时，`decay_scanned` 是合并后读到的存活行数，`decayed` 是确实降低活力的行数。缺省或比例为 1 时，两项都为 0。2001 条反例应先返回 2001 / 1，同一时刻重跑返回 2001 / 0。
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid
@@ -89,9 +100,14 @@ flowchart TD
     F --> G{similarity >= 阈值?}
     G -- 是 --> H[keep 合并 + drop supersede]
     G -- 否 --> I[跳过]
-    H --> J[扫描存活行并按新增区间结算]
+    H --> J{启用衰减}
     I --> J
-    J --> K[返回合并数与 decayed]
+    J -- 是 --> L[按 id 读取下一页至多 256 行]
+    L --> M[计入扫描数并结算新增闲置区间]
+    M --> N{本页已满}
+    N -- 是 --> L
+    N -- 否 --> K[返回两轮合并候选数和衰减统计]
+    J -- 否 --> K
 ```
 
 ### 2.1 选 keep
@@ -164,7 +180,7 @@ def _similarity(a, b) -> float:
 
 - 同 subject 但层不同：当前仍合并，可能把「事件」并进「事实」。
 - 合并后内容变长：`_merge_content` 没有长度上限，可能超过单条 600 字限制。
-- 只扫 2000 条：超过部分不会巩固，也不报「还有剩余」。
+- 相似候选落在本轮 2000 条窗口外时仍会留下；其活力照常参与显式分页结算。
 
 | 顺序 | 文件 | 本章职责 | 关键符号 |
 |---|---|---|---|
@@ -184,14 +200,22 @@ def _similarity(a, b) -> float:
 
 ### 2.7 可直接保存的巩固模块
 
-先在 05.1 的 store.py 应用以下差异。首次打开旧库时，在写锁内复查列、加列、回填并提交；以后每次巩固在同一写事务完成合并、软删和结算，异常时一并回滚。显式设置新活力或解除 pin 时要更新结算起点。
+先在 05.1 的 store.py 应用以下差异。保留活跃行索引，再添加分页迭代器。先取第一页，只有读满时再发严格大于页末 id 的查询。首次打开旧库时，在写锁内复查列、加列、回填并提交；以后每次巩固在同一写事务完成合并、软删和结算，异常时一并回滚。显式设置新活力或解除 pin 时要更新结算起点。
 
 `my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
 
 ```diff
 --- a/packages/harness/myagentflow/memory/store.py
 +++ b/packages/harness/myagentflow/memory/store.py
-@@ -33,6 +33,7 @@
+@@ -19,6 +19,7 @@
+     soft_delete_atom()     软删：保留行，置 deleted_at。
+     get_atom()             按 id 取活跃 atom。
+     list_namespace_atoms() 按命名空间/layer/pin 列。
++    iter_decay_pages()     在巩固事务中按不可变 id 分页读取结算字段。
+     search_keyword_ns()    关键词召回：词命中数 + 重要性排序。
+     supersede_atom()       软删被取代 atom，并记录保留方。
+     touch_accessed()       更新 atom 最近访问时间。
+@@ -33,6 +34,7 @@
  import os
  import re
  import sqlite3
@@ -199,7 +223,16 @@ def _similarity(a, b) -> float:
  import uuid
  from collections.abc import Iterator
  from contextlib import contextmanager
-@@ -84,6 +85,7 @@
+@@ -54,6 +56,8 @@
+
+ _LATIN_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{2,}")
+ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
++
++_DECAY_PAGE_SIZE = 256
+
+ _SCHEMA = """
+ CREATE TABLE IF NOT EXISTS mem_namespaces (
+@@ -84,6 +88,7 @@
      created_at    TEXT NOT NULL,
      updated_at    TEXT NOT NULL,
      last_accessed_at TEXT,
@@ -207,7 +240,7 @@ def _similarity(a, b) -> float:
      deleted_at    TEXT
  );
  CREATE INDEX IF NOT EXISTS idx_mem_atoms_ns ON mem_atoms(namespace_id, deleted_at, updated_at);
-@@ -101,17 +103,63 @@
+@@ -103,17 +108,84 @@
      return p
 
 
@@ -261,6 +294,27 @@ def _similarity(a, b) -> float:
 +    )
 +
 +
++def iter_decay_pages(namespace_id: str) -> Iterator[list[sqlite3.Row]]:
++    """在调用方的巩固事务中遍历合并后仍存活的行，每页只读取结算字段。"""
++    query = """
++        SELECT id, pin, vitality, created_at, last_accessed_at, decay_as_of
++        FROM mem_atoms WHERE namespace_id=? AND deleted_at IS NULL
++    """
++    order = " ORDER BY id LIMIT ?"
++    with _db() as conn:
++        page = conn.execute(query + order, (namespace_id, _DECAY_PAGE_SIZE)).fetchall()
++        while page:
++            yield page
++            if len(page) < _DECAY_PAGE_SIZE:
++                return
++            # 边界取最后读到的 id，即使整页都是 pin 或零活力也要前进。
++            # 结算只写值和时钟，不移动这个索引键；严格大于排除上一页末行。
++            page = conn.execute(
++                query + " AND id > ?" + order,
++                (namespace_id, page[-1]["id"], _DECAY_PAGE_SIZE),
++            ).fetchall()
++
++
 +def save_decay(atom_id: str, vitality: float, as_of: str) -> None:
 +    """与巩固共用事务；活力和结算时刻一起落库，保持内容及访问时间。"""
 +    with _db() as conn:
@@ -271,7 +325,7 @@ def _similarity(a, b) -> float:
 
 
  def _dumps(obj: Any) -> str:
-@@ -260,7 +308,7 @@
+@@ -262,7 +334,7 @@
                      UPDATE mem_atoms SET
                        layer=?, kind=?, content=?, summary=?, importance=?, confidence=?,
                        vitality=?, evidence_json=?, tags_json=?, source=?, revision=?,
@@ -280,7 +334,7 @@ def _similarity(a, b) -> float:
                      WHERE id=?
                      """,
                      (
-@@ -276,6 +324,7 @@
+@@ -278,6 +350,7 @@
                          source or "",
                          rev,
                          1 if pin else 0,
@@ -288,7 +342,7 @@ def _similarity(a, b) -> float:
                          now,
                          aid,
                      ),
-@@ -433,8 +482,9 @@
+@@ -435,8 +508,9 @@
      now = utc_now_iso_z()
      with _db() as conn:
          cur = conn.execute(
@@ -300,7 +354,7 @@ def _similarity(a, b) -> float:
          )
          return cur.rowcount > 0
 
-@@ -481,8 +531,8 @@
+@@ -483,8 +557,8 @@
          sets.append("confidence=?")
          args.append(clamp01(confidence, 0.7))
      if vitality is not None:
@@ -353,6 +407,7 @@ _TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff]+", re.UNICODE)
 _MERGE_LAYERS = frozenset({"semantic", "procedural"})
 _DEFAULT_SIMILARITY = 0.72
 _THRESHOLD_ATOMS = 10
+_MERGE_SCAN_LIMIT = 2000
 
 
 def _tokens(text: str) -> set[str]:
@@ -415,32 +470,34 @@ def _merge_content(keep: dict[str, Any], drop: dict[str, Any]) -> str:
     return f"{k}\n{d}" if k else d
 
 
-def _decay_live_atoms(ns: str, factor: float, now: datetime) -> int:
-    """在调用方的写事务中，只结算当前活跃页上尚未结算的闲置区间。"""
-    count = 0
-    for atom in mem_store.list_namespace_atoms(ns, limit=2000):
-        if atom["pin"] or atom["vitality"] == 0:
-            continue
-        # 重写活力或解除 pin 会建立新起点；读操作只推进访问时钟。
-        clocks = [atom["decay_as_of"] or atom["created_at"]]
-        if atom["last_accessed_at"] is not None:
-            clocks.append(atom["last_accessed_at"])
-        try:
-            stamps = [datetime.fromisoformat(value) for value in clocks]
-            if any(stamp.tzinfo is None for stamp in stamps):
+def _decay_live_atoms(ns: str, factor: float, now: datetime) -> tuple[int, int]:
+    """返回合并后实际读到的活跃行数，以及其中本次扣减的行数。"""
+    scanned = count = 0
+    for page in mem_store.iter_decay_pages(ns):
+        scanned += len(page)
+        for atom in page:
+            if atom["pin"] or atom["vitality"] == 0:
                 continue
-            start = max(stamp.astimezone(UTC) for stamp in stamps)
-        except (ValueError, TypeError, OverflowError):
-            continue  # 历史时钟无法解释，保留该行等待修正。
-        if start >= now:
-            continue
-        weeks = (now - start) / timedelta(weeks=1)
-        old = atom["vitality"]
-        new = old * factor**weeks
-        if new < old:
-            mem_store.save_decay(atom["id"], new, now.isoformat())
-            count += 1
-    return count
+            # 重写活力或解除 pin 会建立新起点；读操作只推进访问时钟。
+            clocks = [atom["decay_as_of"] or atom["created_at"]]
+            if atom["last_accessed_at"] is not None:
+                clocks.append(atom["last_accessed_at"])
+            try:
+                stamps = [datetime.fromisoformat(value) for value in clocks]
+                if any(stamp.tzinfo is None for stamp in stamps):
+                    continue
+                start = max(stamp.astimezone(UTC) for stamp in stamps)
+            except (ValueError, TypeError, OverflowError):
+                continue  # 历史时钟无法解释，保留该行等待修正。
+            if start >= now:
+                continue
+            weeks = (now - start) / timedelta(weeks=1)
+            old = atom["vitality"]
+            new = old * factor**weeks
+            if new < old:
+                mem_store.save_decay(atom["id"], new, now.isoformat())
+                count += 1
+    return scanned, count
 
 
 @mem_store.memory_transaction()
@@ -471,11 +528,13 @@ def consolidate_namespace(
         float(similarity_merge) if similarity_merge is not None else _DEFAULT_SIMILARITY
     )
     ns = mem_store.ensure_namespace(namespace_id)
-    atoms = mem_store.list_namespace_atoms(ns, limit=2000)
+    atoms = mem_store.list_namespace_atoms(ns, limit=_MERGE_SCAN_LIMIT)
     stats: dict[str, Any] = {
         "namespace": ns,
         "trigger": trigger,
-        "scanned": len(atoms),
+        "scanned": len(atoms),  # 兼容旧调用：第一轮同主题合并读取的候选数。
+        "merge_subject_scanned": len(atoms),
+        "decay_scanned": 0,
         "subject_merged": 0,
         "similarity_merged": 0,
         "decayed": 0,
@@ -526,7 +585,8 @@ def consolidate_namespace(
             stats["subject_merged"] += 1
 
     # A2. 相似合并：只在 semantic/procedural，且没有 subject_key 的条目
-    atoms = mem_store.list_namespace_atoms(ns, limit=2000)
+    atoms = mem_store.list_namespace_atoms(ns, limit=_MERGE_SCAN_LIMIT)
+    stats["merge_similarity_scanned"] = len(atoms)
     active_ids = {a["id"] for a in atoms}
     merge_pool = [
         a
@@ -574,7 +634,9 @@ def consolidate_namespace(
             stats["similarity_merged"] += 1
 
     if decay_factor is not None and decay_factor < 1:
-        stats["decayed"] = _decay_live_atoms(ns, decay_factor, instant.astimezone(UTC))
+        stats["decay_scanned"], stats["decayed"] = _decay_live_atoms(
+            ns, decay_factor, instant.astimezone(UTC)
+        )
     return {"ok": True, **stats}
 
 
@@ -848,6 +910,199 @@ def test_consolidation_rolls_back_merge_and_clock(db):
     assert store.get_atom(keep)["vitality"] == 0.5
 ```
 
+### 3.5 用真实行证明覆盖
+
+新建下面的测试文件。先用逆序写入、时间相同的事件观察 SQLite 返回的每页 id；再加 2000 条 pin，检查老行的活力与结算点。最后在末页拒绝更新和用两条独立连接竞争写锁。只看汇总数字无法识别“少一行，同时另一行出现两次”，所以同时核对页序列和写后行值。
+
+`my-agent-flow/backend/tests/chapters/test_decay_pagination.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_decay_pagination.py
+"""一、文件说明
+    05.3：用公开巩固入口、真实 SQLite 和固定时钟检验分页覆盖。
+
+二、覆盖
+    test_page_boundaries：空库、满页、短尾、同时间多页，核对实际读取顺序。
+    test_pins_do_not_hide_old_row：连续跳过整页 pin 后仍能结算第 2001 条。
+    test_late_failure_rolls_back_every_page：后页失败撤销前页和同次合并。
+    test_concurrent_settlements：两个独立写事务只扣一次。
+    test_legacy_index_and_merge_scopes：旧库建索引，报告区分合并前后的范围。
+
+三、运行
+    uv run pytest tests/chapters/test_decay_pagination.py -q
+"""
+
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from threading import Barrier
+
+import pytest
+from myagentflow.memory import facade, store
+
+NS = "user:page"
+START = datetime(2026, 1, 1, tzinfo=UTC)
+DUE = START + timedelta(weeks=1)
+PAGE = 256
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    """设置专用临时库，所有新行具有相同的创建与更新时间。"""
+    path = tmp_path / "memory.sqlite"
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(path))
+    monkeypatch.setattr(store, "utc_now_iso_z", lambda: START.isoformat())
+    return path
+
+
+def seed(count, *, pin=False):
+    """按逆序写入显式 id，避免插入顺序恰好等于预期读取顺序。"""
+    ids = [f"e-{i:04d}" for i in range(count)]
+    with store.memory_transaction():
+        for key in reversed(ids):
+            facade.remember(
+                NS, key, atom_id=key, layer="episodic", vitality=0.8, pin=pin
+            )
+    return ids
+
+
+def settle():
+    """两个写者都以同一时刻、同一比例通过门面结算。"""
+    return facade.consolidate(NS, now=DUE, decay_factor=0.5)
+
+
+def observe_pages(monkeypatch):
+    """旁听真实 SELECT 返回的每页主键，原样交给巩固流程。"""
+    read = store.iter_decay_pages
+    observed = []
+
+    def record(ns):
+        for page in read(ns):
+            observed.append([row["id"] for row in page])
+            yield page
+
+    monkeypatch.setattr(store, "iter_decay_pages", record)
+    return observed
+
+
+@pytest.mark.parametrize("size", [0, PAGE, PAGE + 1, 2 * PAGE + 3])
+def test_page_boundaries(db, monkeypatch, size):
+    """平分、同时间的行可跨任意页边界，软删和其他空间均不入页。"""
+    ids = seed(size)
+    away = facade.remember("user:away", "外部事件", atom_id="e-0001a")
+    gone = facade.remember(NS, "已忘事件", atom_id="e-0002a")
+    facade.forget(gone)
+    pages = observe_pages(monkeypatch)
+    for factor in (None, 1):
+        assert (
+            facade.consolidate(NS, now=DUE, decay_factor=factor)["decay_scanned"] == 0
+        )
+    assert pages == []
+    report = settle()
+    assert pages == [ids[i : i + PAGE] for i in range(0, size, PAGE)]
+    assert report["decay_scanned"] == report["decayed"] == size
+    with sqlite3.connect(db) as conn:
+        # 逐行查库，比对活力、结算点与两个未被结算修改的业务时钟。
+        rows = conn.execute(
+            "SELECT id,vitality,decay_as_of,updated_at,last_accessed_at FROM mem_atoms "
+            "WHERE namespace_id=? AND deleted_at IS NULL ORDER BY id",
+            (NS,),
+        ).fetchall()
+        assert rows == [
+            (key, 0.4, DUE.isoformat(), START.isoformat(), None) for key in ids
+        ]
+        excluded = conn.execute(
+            "SELECT vitality,decay_as_of FROM mem_atoms WHERE id IN (?,?)", (away, gone)
+        ).fetchall()
+        assert excluded == [(1, None), (1, None)]
+
+
+def test_pins_do_not_hide_old_row(db, monkeypatch):
+    """2000 条较新 pin 占满合并窗口，老行在两个结算调用中都能被访问。"""
+    old = facade.remember(NS, "旧事件", atom_id="z-old", layer="episodic", vitality=0.8)
+    monkeypatch.setattr(
+        store, "utc_now_iso_z", lambda: (START + timedelta(days=1)).isoformat()
+    )
+    ids = seed(2000, pin=True) + [old]
+    pages = observe_pages(monkeypatch)
+    for expected in (1, 0):
+        pages.clear()
+        report = settle()
+        assert report["scanned"] == report["merge_subject_scanned"] == 2000
+        assert report["merge_similarity_scanned"] == 2000
+        assert report["decay_scanned"] == 2001 and report["decayed"] == expected
+        assert pages == [ids[i : i + PAGE] for i in range(0, len(ids), PAGE)]
+        row = store.get_atom(old)
+        assert (row["vitality"], row["decay_as_of"]) == (0.4, DUE.isoformat())
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM mem_atoms WHERE pin=1 AND vitality=0.8 AND decay_as_of IS NULL"
+        ).fetchone() == (2000,)
+
+
+def test_late_failure_rolls_back_every_page(db):
+    """让末页更新失败，从独立连接读回合并行和所有结算时钟，再重试。"""
+    ids = seed(PAGE + 1)
+    keep = facade.remember(NS, "重复文本", atom_id="a-keep", importance=1)
+    drop = facade.remember(NS, "重复文本", atom_id="a-drop", importance=0.1)
+    with sqlite3.connect(db) as conn:
+        conn.execute(f"""CREATE TRIGGER stop_late BEFORE UPDATE OF decay_as_of ON mem_atoms
+                         WHEN OLD.id='{ids[-1]}' BEGIN SELECT RAISE(ABORT,'late page'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="late page"):
+        settle()
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM mem_atoms WHERE decay_as_of IS NULL AND deleted_at IS NULL"
+        ).fetchone() == (len(ids) + 2,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM mem_atoms WHERE vitality=0.8"
+        ).fetchone() == (len(ids),)
+        conn.execute("DROP TRIGGER stop_late")
+    report = settle()
+    assert report["similarity_merged"] == 1 and store.get_atom(drop) is None
+    assert report["decay_scanned"] == report["decayed"] == len(ids) + 1
+    assert store.get_atom(keep)["vitality"] == 0.5
+
+
+def test_concurrent_settlements(db):
+    """两线程在屏障一起发起分页结算，逐行核对一次扣减后的值。"""
+    ids = seed(PAGE + 1)
+    gate = Barrier(2)
+
+    def compete():
+        gate.wait(timeout=5)
+        return settle()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(compete) for _ in range(2)]
+        reports = [f.result(timeout=10) for f in futures]
+    assert [r["decay_scanned"] for r in reports] == [len(ids)] * 2
+    assert sorted(r["decayed"] for r in reports) == [0, len(ids)]
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT id,vitality,decay_as_of FROM mem_atoms ORDER BY id"
+        ).fetchall()
+    assert rows == [(key, 0.4, DUE.isoformat()) for key in ids]
+
+
+def test_legacy_index_and_merge_scopes(db):
+    """打开没有分页索引的旧库，分清合并前后各阶段的实际候选数。"""
+    first = facade.remember(NS, "原事实", subject_key="city")
+    second = facade.remember(NS, "新事实", importance=1)
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE mem_atoms SET subject_key='city' WHERE id=?", (second,))
+        conn.execute("DROP INDEX idx_mem_atoms_live_ns_id")
+        conn.execute("ALTER TABLE mem_atoms DROP COLUMN decay_as_of")
+    report = settle()
+    assert report["scanned"] == report["merge_subject_scanned"] == 2
+    assert report["merge_similarity_scanned"] == report["decay_scanned"] == 1
+    assert report["subject_merged"] == report["decayed"] == 1
+    assert store.get_atom(first) is None and store.get_atom(second)["vitality"] == 0.5
+    with sqlite3.connect(db) as conn:
+        columns = conn.execute("PRAGMA index_info(idx_mem_atoms_live_ns_id)").fetchall()
+        assert [r[2] for r in columns] == ["namespace_id", "id"]
+```
+
 ## 4. 验收
 
 ### 4.1 验收
@@ -866,10 +1121,10 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 在 `my-agent-flow/backend` 运行。
 
 ```bash
-uv run pytest tests/chapters/test_ch04_02_consolidate.py tests/chapters/test_memory_archive.py tests/chapters/test_memory_decay.py -q
+uv run pytest tests/chapters/test_ch04_02_consolidate.py tests/chapters/test_memory_archive.py tests/chapters/test_memory_decay.py tests/chapters/test_decay_pagination.py -q
 ```
 
-预期 12 项通过。重复扣减先查 decay_as_of 是否随活力提交；归档行总显得刚使用过，检查 touch_accessed 是否仍在过滤前；旧表缺列则检查首次打开时的事务。
+预期 20 项通过。老行仍为 0.8 时，检查衰减是否仍取合并窗口；边界行重复时查严格大于；跳过整页后卡住时查游标是否误用了最后一次写入的 id。末页报错后先从另一连接读取前页，所有结算点与同次软删都应回退。重复扣减先查 decay_as_of 是否随活力提交；归档行总显得刚使用过，检查 touch_accessed 是否仍在过滤前；旧表缺列则检查首次打开时的事务。
 
 ## 5. 完整化与边界
 
@@ -877,7 +1132,7 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py tests/chapters/test_mem
 2. **GC**：删除 `deleted_at` 超过 N 天的行，控制表大小。
 3. **冲突策略可配**：同 subject 冲突时「保留新值/保留 pin/人工裁决」应可配置。
 4. **审计**：每次合并记「谁被谁取代、为什么」，支持撤回。
-5. **分页扫描**：2000 条上限改成游标循环，并报告剩余。
+5. **分段提交**：如需释放长事务写锁，应先设计持久进度、失败重试和并发写入的可见边界。
 6. **异步化**：`should_enqueue_threshold` 命中后入队（05.4 的队列），不阻塞请求。
 7. **合并长度控制**：合并后超长时截断或分条。
 
