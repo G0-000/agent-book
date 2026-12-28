@@ -18,7 +18,7 @@
 
 **前置**：保留第二工程 `my-agent-flow/backend` 在 10.1 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　模型冒烟首行以 echo: 开头，其余演示以 OK: 开头，且每个子进程都正常退出。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -1204,7 +1204,7 @@ def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None
 uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 10.2](./学习卡-10.2.md) 的单章实验对照实际回执，再运行累计测试。
 
 ### 4.1 空目录验收命令
 

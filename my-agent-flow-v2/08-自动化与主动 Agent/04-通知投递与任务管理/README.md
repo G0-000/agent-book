@@ -18,7 +18,7 @@
 
 **前置**：沿用 [07.1 第二工程起点](../../07-编排与多%20Agent/01-Plan%20解析与目标图/README.md#second-project)和此后已完成的章节，在同一 my-agent-flow/backend 中按下方顺序创建或修改文件。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　成功渠道先 sent 再 skipped；另一渠道的失败独立返回，本进程内仍可再次尝试。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -159,7 +159,7 @@ def test_dedup_and_isolation():
 uv run pytest tests/chapters/test_ch08_04_notify.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 08.4](./学习卡-08.4.md) 的单章实验对照实际回执，再运行累计测试。
 
 ### 4.1 空目录验收命令
 

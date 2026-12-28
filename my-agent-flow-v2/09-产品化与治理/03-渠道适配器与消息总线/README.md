@@ -1027,7 +1027,7 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channels.py -q
-# 8 passed
+# 确认事件校验、路由和实际发送断言均通过。
 ```
 
 累计回归在 backend 执行 `uv run pytest -q`；定向渠道测试与累计回归分别记录。

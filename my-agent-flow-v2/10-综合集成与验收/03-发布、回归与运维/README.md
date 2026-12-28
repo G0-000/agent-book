@@ -18,7 +18,7 @@
 
 **前置**：保留第二工程 `my-agent-flow/backend` 在 10.2 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　核对原件、替换件、缺失文件分别退出 0、1、2。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -367,16 +367,16 @@ def test_release_candidate_changes_after_build(tmp_path):
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_release_artifact.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 10.3](./学习卡-10.3.md) 的单章实验对照实际回执，再运行累计测试。
 
 ### 4.1 空目录验收命令
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_release_artifact.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。

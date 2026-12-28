@@ -18,12 +18,12 @@
 
 **前置**：沿用 [07.1 第二工程起点](../../07-编排与多%20Agent/01-Plan%20解析与目标图/README.md#second-project)和此后已完成的章节，在同一 my-agent-flow/backend 中按下方顺序创建或修改文件。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　字段和工具各有独立白名单；缺字段时工作未开始；已开始的子工作先清理，再向父任务传播取消。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `packages/harness/myagentflow/subagents/` 中的 `registry.py`、`summarize.py`。
-- `tests/chapters/` 中的 `test_ch07_4_entry.py`。
+- `packages/harness/myagentflow/subagents/` 中的 `registry.py`、`summarize.py`、`delegation.py`。
+- `tests/chapters/` 中的 `test_ch07_4_entry.py`、`test_scoped_delegation.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -49,7 +49,7 @@ SubagentSpec 描述名字、标签和执行函数，SubagentRegistry管理角色
 
 ### 2.1 本章实现步骤
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py` 创建或修改 `pick`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
+在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py` 创建或修改 `pick`，按紧接着的代码块完成实现；运行下方“验收”中的离线断言，确认标签 read 命中 reader；unknown 没有匹配，不应默认挑第一个。
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/registry.py
 
@@ -247,7 +247,7 @@ PYTHON
 uv run pytest tests/chapters/test_ch07_4_entry.py tests/chapters/test_scoped_delegation.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 07.4](./学习卡-07.4.md) 的单章实验对照实际回执，再运行累计测试。
 
 ## 5. 完整化与边界
 

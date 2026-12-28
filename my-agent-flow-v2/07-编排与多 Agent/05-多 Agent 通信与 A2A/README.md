@@ -18,12 +18,12 @@
 
 **前置**：沿用 [07.1 第二工程起点](../../07-编排与多%20Agent/01-Plan%20解析与目标图/README.md#second-project)和此后已完成的章节，在同一 my-agent-flow/backend 中按下方顺序创建或修改文件。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　同 ID 的成功与错误生成不同摘要；错 ID、空结果、缺正文抛出 ValueError。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
 - `packages/harness/myagentflow/subagents/` 中的 `adapter.py`。
-- `tests/chapters/` 中的 `test_ch07_5_entry.py`。
+- `tests/chapters/` 中的 `test_ch07_5_entry.py`、`test_peer_receipt.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -48,7 +48,7 @@ to_request将任务映射成外部消息，to_summary把响应转回本地摘要
 
 ### 2.1 本章实现步骤
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py` 创建或修改 `to_summary`，按紧接着的代码块完成实现；运行本章“4. 测试”中的离线断言，确认成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
+在 `my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py` 创建或修改 `to_summary`，按紧接着的代码块完成实现；运行下方“验收”中的离线断言，确认成功正文含「完成」，错误分支含「失败」，不会把错误当作回答。
 
 my-agent-flow/backend/packages/harness/myagentflow/subagents/adapter.py
 
@@ -166,7 +166,7 @@ PYTHON
 uv run pytest tests/chapters/test_ch07_5_entry.py tests/chapters/test_peer_receipt.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 07.5](./学习卡-07.5.md) 的单章实验对照实际回执，再运行累计测试。
 
 ## 5. 完整化与边界
 

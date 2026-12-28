@@ -18,7 +18,7 @@
 
 **前置**：保留第二工程 `my-agent-flow/backend` 在 09.7 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　恢复入口发送已归档的回答，不再调用 Agent；另有独立 HTTP 流和图到会话的用例。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -389,7 +389,7 @@ def test_full_chain(monkeypatch, tmp_path):
 uv run pytest tests/chapters/test_ch10_01_handoff.py tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 10.1](./学习卡-10.1.md) 的单章实验对照实际回执，再运行累计测试。
 
 ### 4.1 空目录验收命令
 

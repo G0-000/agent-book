@@ -18,7 +18,7 @@
 
 **前置**：沿用 [07.1 第二工程起点](../../07-编排与多%20Agent/01-Plan%20解析与目标图/README.md#second-project)和此后已完成的章节，在同一 my-agent-flow/backend 中按下方顺序创建或修改文件。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
+**本章要观察的结果**　运行记录写入 ok，停用后 enabled 返回空列表，执行和停用是两次操作。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -162,7 +162,7 @@ def test_history_and_disable(tmp_path):
 uv run pytest tests/chapters/test_ch08_01_automation.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+用 [学习卡 08.1](./学习卡-08.1.md) 的单章实验对照实际回执，再运行累计测试。
 
 ### 4.1 空目录验收命令
 
