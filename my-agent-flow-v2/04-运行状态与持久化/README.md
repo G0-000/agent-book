@@ -25,7 +25,7 @@ uv run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_0
 2. 在同一个 `my-agent-flow/backend` 目录运行 HTTP 审批回归。先到的继续请求执行一次，后到者收到冲突，取消的请求只留下用户消息。
 
 ```bash
-uv run pytest tests/chapters/test_http_approval_continue.py -q
+uv run pytest tests/chapters/test_http_approval_continue.py tests/chapters/test_approval_backpressure.py -q
 ```
 
 ## 章节

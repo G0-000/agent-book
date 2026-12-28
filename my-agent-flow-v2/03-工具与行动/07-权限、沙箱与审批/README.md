@@ -16,7 +16,8 @@
 
 - `packages/harness/myagentflow/sandbox/` 中的 `policy.py`、`approvals.py`。
 - `packages/harness/myagentflow/agents/middlewares/` 中的 `policy.py`。
-- `app/gateway/approval_turns.py` 保存图任务与当前输出队列。
+- `app/gateway/approval_turns.py` 保存图任务、同一运行的有界输出队列和当前响应的读取权。
+- `tests/chapters/test_approval_backpressure.py` 使用可控的慢读者验收帧顺序与清理。
 - `app/gateway/routers/` 中的 `approvals.py`。
 - `app/gateway/` 中的 `main.py`。
 - `tests/chapters/` 中的 `test_ch03_07_mcp_policy.py`、`test_ch03_07_policy.py`、`test_ch06_03_approvals.py`。
@@ -66,7 +67,7 @@
 
 对照源码（核于 2026-12-28）：从 EvoFlow 的 `_register_pending_approval` 跟到审批存储，再读 `list_approved_for_replay`、`mark_replay_consumed` 和 `cancel_pending_and_approved_for_thread`。这里的内存队列只复刻执行前检查，未实现上游的持久化回放。[中间件](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/middlewares/tool_approval_middleware.py#L413) · [审批仓储](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/tool_approval_repositories.py#L295)
 
-旧笔记「核心思路」用 checkpoint 保住待恢复的图状态；本章图测试显式传入同一个 run，普通 HTTP 重发会获得新 run。参数快照复用 03.1 的 JSON 校验后再序列化，防止非字符串键被编码器转为字符串。[审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [Python JSON 编码](https://docs.python.org/3/library/json.html#json.dumps)
+旧笔记「核心思路」用 checkpoint 保住待恢复的图状态；本章图测试显式传入同一个 run，活跃线程重发聊天得到 409；运行结束后重发会领取新 run。参数快照复用 03.1 的 JSON 校验后再序列化，防止非字符串键被编码器转为字符串。[审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) · [Python JSON 编码](https://docs.python.org/3/library/json.html#json.dumps)
 
 ## 2. 最小实现 {#implementation}
 
@@ -488,13 +489,17 @@ class PolicyMiddleware(Middleware):
 - 异常：实现简单，模型会看到 `ERROR: 审批未完成`，可以继续对话；但本轮无法「批准后自动续跑」。
 - 挂起：LangGraph `interrupt` 能暂停并恢复，但要处理 checkpoint 恢复、前端状态、超时。
 
-当前选异常，把恢复列进完整化；**不能声称「审批流已端到端闭环」**。
+工具策略用异常报告需要审批的动作。网关的等待器捕获异常，保留当前调用。04.1 接入聊天入口，04.3 再验证响应分段、取消和归档。
 
 ### 2.7 安装服务器保存的暂停点
 
 先读 EvoFlow 的 `tool_approval_pause_registry.py` 中按线程标记暂停的函数，再读 `tool_approval_resume.py` 如何构造恢复指令。旧笔记《审批与恢复》的“核心思路”解释了为什么决定与恢复要分两步。本课扩展选择保留活图协程。它在同一进程内保存原 run、工具调用和已完成的批次位置，等待期间不占用工具工作线程。源码核对版本为 400459d13（2026-12-28）。[暂停登记](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/tool_approval_pause_registry.py) · [恢复请求](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/tool_approval_resume.py)
 
-1. 在 `app/gateway/` 创建下列模块。先定义只接受线程和单号的请求体；多出的工具、参数或运行号会得到 422。
+**先用三个帧推演背压。** 假设客户端还在收第一段文本，第二段文本已经占用发送名额，第三段正在排队。此时工具建了审批单。如果审批事件能绕过第三段，旧响应会提前结束；写者随后把第三段留在无人读取的队列里，最终回答也可能等不到名额。本课让同一 run 的多个响应依次读取同一个有界队列。背压发生在等待发送名额的写者，模型图和 HTTP 请求有各自的生命周期。
+
+上游 `StreamMiddleLayer` 汇集上游事件，`_signal_queue_end` 处理队列已满时的结束信号。本课采用保序交付的扩展：预留终态位置，正常结束前保留已入队内容。阅读旧笔记《审批与恢复》的“核心思路”时，把“恢复哪个动作”和“哪个 HTTP 响应还能取下一帧”分别沿代码追一次。[上游结束信号](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/streaming/stream_middle_layer.py#L178)
+
+1. 在 `app/gateway/` 下创建输出模块。输入只允许线程和审批单号。帧用字段标识普通内容、审批边界或运行终态。Starlette 把帧交给 ASGI 的 `send` 后，连接仍可能断开；专用响应负责在响应头发送失败、发送期间断开时收回当前段。
 
 `my-agent-flow/backend/app/gateway/approval_turns.py`
 
@@ -509,7 +514,9 @@ class PolicyMiddleware(Middleware):
 """
 import asyncio
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 
+from anyio import CancelScope
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyDenied
@@ -526,9 +533,33 @@ class ContinueIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     thread_id: str
     approval_id: str
+
+
+@dataclass(frozen=True)
+class _Frame:
+    """普通帧和审批边界占一个发送名额；生产者的终态使用独立保留位。"""
+    text: str = ""
+    approval_id: str = ""
+    terminal: bool = False
+
+
+class _SegmentResponse(StreamingResponse):
+    """即使 ASGI send 在迭代器外报错、或响应头尚未发出，也执行本段清理。"""
+    def __init__(self, frames, abandon):
+        super().__init__(frames, media_type="text/event-stream")
+        self.abandon = abandon
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # ASGI 2.3 断开会取消任务组；在清理窗口内等生产者完成 finally。
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
+                await self.abandon()
 ```
 
-2. 在同一文件末尾追加运行对象。生产者持有图，HTTP 每次只读取自己领到的队列。等待器捕获需要审批的异常，把单号发到首段 SSE 并结束该响应；继续时唤醒同一个调用闭包。等待到点、人工拒绝和断开活动流进入清理分支。
+2. 在同一文件末尾追加运行对象及工具等待器。为本轮建立一个具有两个物理位置的队列。普通帧和审批帧共用一个发送名额，另一个位置只留给终态。先记下原单号，再把审批边界送进正常发送顺序；建单时限也覆盖这段排队时间。
 
 `my-agent-flow/backend/app/gateway/approval_turns.py`
 
@@ -543,9 +574,15 @@ class _Turn:
         self.run_id = run_id
         self.on_abort = on_abort
         self.should_cancel = should_cancel
-        self.output = asyncio.Queue()
+        # 运行始终只有这个信箱。第二个物理槽专留给终态，普通帧和审批边界共用一个名额。
+        self.output = asyncio.Queue(maxsize=2)
+        self.credit = asyncio.Lock()
+        self.started = asyncio.Event()
+        self.closed = False
+        self.owner = None
+        self.delivered = None
+        self.producer_blocked = False
         self.events = EventStream()
-        self.credit = asyncio.Semaphore(1)
         self.waiting = None
         self.signal = None
 
@@ -578,14 +615,14 @@ class _Turn:
             self.abort_graph()
         self.waiting = approval_id
         self.signal = asyncio.get_running_loop().create_future()
-        # 先登记再发布。None 结束本段 HTTP 响应；生产图事件的任务继续存活。
-        self.output.put_nowait(self.events.emit(
-            "approval_pending", thread_id=self.thread_id, run_id=self.run_id,
-            approval_id=approval_id,
-        ).to_sse())
-        self.output.put_nowait(None)
+        boundary = self.events.emit(
+            "approval_pending", thread_id=self.thread_id, run_id=self.run_id, approval_id=approval_id,
+        ).to_sse()
         try:
-            await asyncio.wait_for(self.signal, timeout=store.remaining(approval_id))
+            # 时限覆盖等待写入和等待人工决定。已在排队的普通帧先写入。
+            async with asyncio.timeout(store.remaining(approval_id)):
+                await self.publish(_Frame(boundary, approval_id))
+                await self.signal
         except TimeoutError:
             self.abort_graph()
         if self.should_cancel():
@@ -595,53 +632,110 @@ class _Turn:
             return await asyncio.to_thread(call, approval_id, resumed=True)
         except (ApprovalRequired, PolicyDenied):
             self.abort_graph()
+```
+
+3. 继续在 `_Turn` 类内追加以下方法，保留四格缩进。写者按等待顺序领取名额；取得名额到入队之间没有等待点。读者取走帧时归还一次。根任务可直接写保留的终态位置。正常的读者从队头读到边界便停下，新的读者接着读。若旧响应在交接后才退出，所有者标记会保护新的读者。已经断开且生产者已停止时，清理路径逐帧归还剩余名额。
+
+`my-agent-flow/backend/app/gateway/approval_turns.py`
+
+```python
+
+    async def publish(self, frame):
+        """Lock 按等待顺序授予一个名额。入队后，只有取走该帧的一方能释放它。"""
+        await self.credit.acquire()
+        if self.closed:
+            # 根任务已收尾。迟到的写者归还刚获得的名额，不越过终态写入。
+            self.credit.release()
+            raise asyncio.CancelledError
+        self.output.put_nowait(frame)
+
+    def retire(self, frame):
+        """正常读取与断连清理共用同一条归还路径；终态从不占用名额。"""
+        if not frame.terminal:
+            self.credit.release()
+
+    def discard_unread(self):
+        """读者离开且生产者已经停止，此时才可清理无人再能领取的帧。"""
+        while not self.output.empty():
+            self.retire(self.output.get_nowait())
 
     async def produce(self, stream):
-        """生产者拥有图的生命周期；终态或取消后移除引用并结束最后一个响应。"""
+        """根任务收尾不等待慢客户端：终态专用槽始终可写。"""
+        self.started.set()
         event_token = turn_events.set(self.events)
         token = approval_waiter.set(self.execute)
+        terminal = _Frame(terminal=True)
         try:
             async for chunk in stream:
-                # 一个普通帧在途即可；人审信号和结束标记不受慢客户端阻塞。
-                await self.credit.acquire()
-                self.output.put_nowait((chunk, self.credit))
+                if self.should_cancel() and self.credit.locked():
+                    # 停止请求早于这个写者到达时，仍能从专用槽投递取消终态。
+                    raise asyncio.CancelledError
+                self.producer_blocked = self.credit.locked()
+                try:
+                    await self.publish(_Frame(chunk))
+                finally:
+                    self.producer_blocked = False
         except asyncio.CancelledError:
             self.on_abort()
-            self.output.put_nowait(self.events.emit("cancelled").to_sse())
+            terminal = _Frame(self.events.emit("cancelled").to_sse(), terminal=True)
         finally:
             try:
                 await stream.aclose()
             finally:
                 turn_events.reset(event_token)
                 approval_waiter.reset(token)
+                self.closed = True
+                if self.signal is not None and not self.signal.done():
+                    self.signal.cancel()
                 _active.pop(self.thread_id, None)
-                self.output.put_nowait(None)
+                self.output.put_nowait(terminal)
+                if self.owner is None or self.delivered:
+                    # 已断连，或旧读者已取走边界且审批在继续前失效。
+                    self.discard_unread()
 
     def response(self):
-        """绑定此时的队列，旧响应结束后不能取消已交给下一请求的运行。"""
-        output = self.output
+        """每段只读到自己的边界。新段可以在旧响应发送最后几个字节时领取读取权。"""
+        owner = self.owner = object()
+        complete = False
+
+        async def abandon():
+            if not complete and self.owner is owner:
+                self.owner = None
+                self.delivered = None
+                await self.stop()
+                self.discard_unread()
 
         async def frames():
+            nonlocal complete
             try:
-                while (frame := await output.get()) is not None:
-                    if isinstance(frame, tuple):
-                        frame, credit = frame
-                        credit.release()
-                    yield frame
+                while True:
+                    frame = await self.output.get()
+                    self.retire(frame)
+                    if frame.approval_id:
+                        # 从此旧段只会 yield 这一帧后返回，不再读取共享信箱。
+                        self.delivered = frame.approval_id
+                        if self.task.done():
+                            self.discard_unread()
+                    if frame.text:
+                        yield frame.text
+                    if frame.approval_id or frame.terminal:
+                        complete = True
+                        return
             finally:
-                if output is self.output and self.waiting is None and not self.task.done():
-                    await self.stop()
+                with CancelScope(shield=True):
+                    await abandon()
 
-        return StreamingResponse(frames(), media_type="text/event-stream")
+        return _SegmentResponse(frames(), abandon)
 
     async def stop(self):
         """等待图的 finally 完成后，才允许同一线程再启动。"""
-        if not self.task.cancelling():
+        await self.started.wait()
+        if not self.task.done() and not self.task.cancelling():
             self.task.cancel()
         await self.task
 ```
 
-3. 最后追加进程内登记和继续路由。领取前同时检查线程、单号、原 run 和决定；摘下待领取单号到唤醒之间没有 await，两个请求只能一个成功。工具入口还会重新读钟并校验动作快照。
+4. 回到模块顶层，追加运行登记和 HTTP 继续入口。客户端先读到 `approval_pending`，再携原单号和线程提交继续。人工决定可以先保存；已批准但旧响应还没读到边界时返回 409。读取权与唤醒信号在同一次事件循环调度内交接，两个并发请求只能有一个领取成功。
 
 `my-agent-flow/backend/app/gateway/approval_turns.py`
 
@@ -668,9 +762,9 @@ def start_turn(thread_id: str, run_id: str, stream: AsyncIterator, on_abort: Cal
 
 
 async def stop_waiting(thread_id: str, run_id: str):
-    """活动流沿用原取消信号；暂停流没有新图事件，必须主动唤醒并释放。"""
+    """等待审批或发送名额时不会读取下一个图事件，取消入口需要主动停止根任务。"""
     turn = _active.get(thread_id)
-    if turn and turn.run_id == run_id and turn.waiting:
+    if turn and turn.run_id == run_id and (turn.waiting or turn.producer_blocked):
         await turn.stop()
 
 
@@ -696,7 +790,9 @@ async def continue_chat(body: ContinueIn):
         raise HTTPException(409, "等待审批决定")
     if turn.signal.done():
         raise HTTPException(409, "暂停点已到期")
-    turn.output = asyncio.Queue()
+    if turn.owner is None or turn.delivered != body.approval_id:
+        raise HTTPException(409, "请先读取当前响应的审批边界")
+    turn.delivered = None
     turn.waiting = None
     turn.signal.set_result(None)
     return turn.response()
@@ -1304,6 +1400,203 @@ def test_terminal_and_cancel():
     b = s.create("r2", "bash", {})
     assert s.cancel_run("r2") == 1
     assert b.status == "cancelled"
+```
+
+### 在慢读者下验收帧顺序
+
+在测试目录创建下面的文件。首例先让第二个 token 进入发送路径，再允许工具提出审批。旧实现会漏掉这个 token 或在继续时超时；修正后第一段依次交付两个 token 和审批边界，第二段交付 done。接下来的用例在响应头、响应体和运行取消三个位置检查队列是否排空，名额是否归还。
+
+`my-agent-flow/backend/tests/chapters/test_approval_backpressure.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_approval_backpressure.py
+"""一、文件说明
+    精确交错工具建单、普通帧写入与 HTTP 段读取；全部处理函数只记录内存。
+二、覆盖
+    慢读保序及有界信用、取消/断连清理、真实 ASGI 发送阻塞时连续两次审批与终态归档。
+三、运行
+    uv run pytest tests/chapters/test_approval_backpressure.py -q
+"""
+import asyncio
+import json
+from threading import Event
+
+import httpx
+import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessageChunk, ToolMessage
+from langchain_core.outputs import ChatGenerationChunk
+from myagentflow.agents.middlewares.policy import ApprovalRequired
+from myagentflow.sandbox import approvals
+from starlette.requests import ClientDisconnect
+
+from app.gateway import approval_turns as gateway
+
+
+@pytest.mark.asyncio
+async def test_slow_reader_keeps_frame_preceding_approval(monkeypatch):
+    """第二帧已经进入发送路径时才允许建单，直到该时刻响应完全无人读取。"""
+    store = approvals.ApprovalStore()
+    monkeypatch.setattr(approvals, "_STORE", store)
+    loop = asyncio.get_running_loop()
+    planning = asyncio.Event()
+    waiting = asyncio.Event()
+    second_written = asyncio.Event()
+    calls = []
+    original_remaining = store.remaining
+
+    def remaining(ticket):
+        """发信号表示输送层已接到审批；不靠轮询推测任务先后。"""
+        waiting.set()
+        return original_remaining(ticket)
+
+    monkeypatch.setattr(store, "remaining", remaining)
+
+    def preview(ticket="", *, resumed=False):
+        """首调只建单；继续必须使用同一 run 的已批准快照。"""
+        if not resumed:
+            ap = store.create("run", "preview", {})
+            raise ApprovalRequired(ap.id, "离线预览")
+        assert store.approved_call(ticket, "run", "preview", {}) is not None
+        calls.append("preview")
+
+    async def tool():
+        await planning.wait()
+        await gateway._active["thread"].execute(preview)
+
+    async def stream():
+        yield "token-one"
+        loop.call_soon(planning.set)
+        yield "token-two"
+        second_written.set()
+        await node
+        yield "done"
+
+    node = asyncio.create_task(tool())
+    first = gateway.start_turn("thread", "run", stream(), lambda: calls.append("cancel"))
+    turn = gateway._active["thread"]
+    try:
+        async with asyncio.timeout(3):
+            await waiting.wait()
+            initial = [frame async for frame in first.body_iterator]
+            await second_written.wait()
+            ticket = turn.waiting
+            store.resolve(ticket, "approved")
+            second = await gateway.continue_chat(gateway.ContinueIn(thread_id="thread", approval_id=ticket))
+            final = [frame async for frame in second.body_iterator]
+        assert initial[:2] == ["token-one", "token-two"] and len(initial) == 3
+        assert "event: approval_pending" in initial[-1]
+        assert final == ["done"] and calls == ["preview"]
+        assert "thread" not in gateway._active
+    finally:
+        if not turn.task.done():
+            await turn.stop()
+        node.cancel()
+        await asyncio.gather(node, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["cancel", "disconnect"])
+async def test_blocked_writer_releases_slot_on_shutdown(ending):
+    """刻意不读第一帧；取消仍可写终态，发送端断连则清空无人领取的帧。"""
+    blocked = asyncio.Event()
+    cleanup = []
+
+    async def stream():
+        try:
+            yield "one"
+            blocked.set()
+            yield "two"
+            pytest.fail("背压期间上游不能越过第二次发送")
+        finally:
+            cleanup.append("closed")
+
+    response = gateway.start_turn("blocked", "r", stream(), lambda: cleanup.append("cancel"))
+    turn = gateway._active["blocked"]
+    async with asyncio.timeout(3):
+        await blocked.wait()
+        assert turn.output.qsize() == 1 and turn.credit.locked() and turn.producer_blocked
+        if ending == "cancel":
+            await gateway.stop_waiting("blocked", "r")
+            # 普通名额已用尽；关闭记录仍可入队，等待原读者按顺序排空。
+            assert turn.output.qsize() == 2
+            frames = [s async for s in response.body_iterator]
+            assert frames[0] == "one" and len(frames) == 2 and "event: cancelled" in frames[1]
+        else:
+            async def send(message):
+                # 响应头都没有送出，生成器可能还没开始迭代。
+                raise OSError("本地模拟客户端断开")
+
+            with pytest.raises(ClientDisconnect):
+                await response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send)
+    assert sorted(cleanup) == ["cancel", "closed"]
+    assert turn.output.empty() and not turn.credit.locked() and "blocked" not in gateway._active
+
+
+@pytest.mark.asyncio
+async def test_disconnect_during_body_send_cleans_current_leg():
+    """ASGI 2.3 接收 http.disconnect 时，正发送首帧、第二帧占位、第三帧等待。"""
+    stalled = asyncio.Event()
+    sent = []
+    closed = []
+
+    async def stream():
+        try:
+            yield "one"
+            yield "two"
+            stalled.set()
+            yield "three"
+        finally:
+            closed.append("stream")
+
+    result = gateway.start_turn("gone", "r", stream(), lambda: closed.append("cancel"))
+    turn = gateway._active["gone"]
+
+    async def receive():
+        await stalled.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(msg):
+        if msg["type"] == "http.response.body":
+            sent.append(msg["body"])
+            await asyncio.Event().wait()
+
+    async with asyncio.timeout(3):
+        await result({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+    assert sent == [b"one"] and sorted(closed) == ["cancel", "stream"]
+    assert turn.closed and turn.output.empty() and not turn.credit.locked()
+    assert "gone" not in gateway._active
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_next_writer_uses_terminal_slot():
+    """取消发生在上游生成下一帧之前；无人读取时也要释放 run，并可按序读取终态。"""
+    pause, proceed = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def stream():
+        yield "one"
+        pause.set()
+        await proceed.wait()
+        yield "never admitted"
+
+    result = gateway.start_turn("early", "r", stream(), lambda: calls.append("cancel"), proceed.is_set)
+    turn = gateway._active["early"]
+    async with asyncio.timeout(3):
+        await pause.wait()
+        assert turn.credit.locked() and not turn.producer_blocked
+        proceed.set()
+        await turn.task
+        assert "early" not in gateway._active and calls == ["cancel"]
+        frames = [frame async for frame in result.body_iterator]
+    assert frames[0] == "one" and len(frames) == 2 and "event: cancelled" in frames[1]
+    assert turn.output.empty() and not turn.credit.locked()
+```
+
+在 `my-agent-flow/backend` 运行。此时本文件包含 5 项参数展开后的用例。若第一段少一个 token，先查控制帧是否绕过了排队中的写者；若取消时卡住，检查终态专用位置和 ASGI 断开清理。
+
+```bash
+uv run pytest tests/chapters/test_approval_backpressure.py -q
 ```
 
 ## 4. 验收

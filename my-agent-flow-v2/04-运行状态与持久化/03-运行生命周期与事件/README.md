@@ -16,7 +16,7 @@
 
 - `packages/harness/myagentflow/session_execution/` 中的 `lifecycle.py`。
 - `app/gateway/routers/` 中的 `chat.py`。
-- `tests/chapters/` 中的 `test_ch02_02_lifecycle.py` 和 `test_http_approval_continue.py`。
+- `tests/chapters/` 中的 `test_ch02_02_lifecycle.py` 、`test_http_approval_continue.py` 和从 03.7 继续追加的 `test_approval_backpressure.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -871,6 +871,207 @@ def test_cancel_during_registration_revokes_late_ticket(lab, monkeypatch):
 
 ```bash
 uv run pytest tests/chapters/test_http_approval_continue.py -q
+```
+
+### 让旧响应的发送与两次审批真正交错
+
+在 03.7 的测试文件末尾追加两部分。先构造真实 ASGI HTTP 请求，把响应体的每次发送交给可暂停的回调。这一步可以准确区分“迭代器已经取帧”和“传输层已完成发送”。
+
+`my-agent-flow/backend/tests/chapters/test_approval_backpressure.py`
+
+```python
+
+
+async def streaming_post(app, path, body, on_frame):
+    """真实 ASGI 2.4 请求，直接控制传输层 send 何时接受每个响应体。"""
+    raw = json.dumps(body).encode()
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1", "method": "POST", "scheme": "http", "path": path,
+        "raw_path": path.encode(), "query_string": b"", "root_path": "",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 0), "server": ("lesson", 80),
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            assert message["status"] == 200
+        elif message.get("body"):
+            await on_frame(message["body"].decode())
+
+    await app(scope, receive, send)
+```
+
+再追加流式模型和断言。模型先产生三个 token，只有第三个已被背压挡住才提出两个工具调用。第一个响应的审批帧仍在发送时，第二个响应开始；分别让旧响应正常结束和断开。三段的最后事件应为 approval_pending、approval_pending、done，两个工具参数各记录一次，消息库仅有原问题和最终回答。若结束旧段意外取消后段，核对发送失败时清理的是哪一段的所有者。
+
+`my-agent-flow/backend/tests/chapters/test_approval_backpressure.py`
+
+```python
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_disconnect", [False, True])
+async def test_asgi_slow_send_two_approvals_and_archive(monkeypatch, tmp_path, old_disconnect):
+    """阻塞旧响应的首 token 和审批帧；真实图在两次续办后只归档一问一答。"""
+    from myagentflow.agents.checkpointer import reset_checkpointer
+    from myagentflow.config.app_config import reset_app_config
+    from myagentflow.mcp import assembly
+    from myagentflow.models import factory
+    from myagentflow.persistence import db
+    from myagentflow.persistence.chat_message_repositories import list_messages
+    from myagentflow.tools.registry import ToolSpec
+
+    from app.gateway.main import create_app
+    from app.gateway.routers import chat
+
+    for name in ("MYAF_DB_PATH", "MYAF_MEMORY_DB", "MYAF_DATA_DIR", "MYAF_WORKSPACE"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    config = tmp_path / "offline.yaml"
+    config.write_text("models: [{name: stub, vendor: stub, use: 'myagentflow.models.providers.stub:StubChatModel', model: stub}]\nprimary_model: stub\n")
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "")
+    reset_app_config()
+    reset_checkpointer()
+    db.reset_db()
+    plan_ready = Event()
+    release_send, old_can_finish = asyncio.Event(), asyncio.Event()
+    second_can_finish = asyncio.Event()
+    boundaries = asyncio.Queue(maxsize=1)
+    issued = asyncio.Event()
+    calls = []
+    by_segment = [[], [], []]
+    tasks = []
+    tool = "mcp__lesson__record"
+
+    class Model(BaseChatModel):
+        """只输出三段文本、两个工具请求与一个最终回答，不连接模型服务。"""
+        @property
+        def _llm_type(self):
+            return "offline-stream"
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, **kwargs):
+            raise AssertionError("验收必须经过流式模型回调")
+
+        def _stream(self, messages, **kwargs):
+            if isinstance(messages[-1], ToolMessage):
+                assert [m.tool_call_id for m in messages[-2:]] == ["c1", "c2"]
+                calls.append("answer")
+                yield ChatGenerationChunk(message=AIMessageChunk(content="已记录"))
+                return
+            calls.append("plan")
+            for word in ["甲", "乙", "丙"]:
+                yield ChatGenerationChunk(message=AIMessageChunk(content=word))
+            assert plan_ready.wait(5)
+            chunks = [{"name": tool, "args": json.dumps({"n": n}), "id": f"c{n}", "index": n - 1}
+                      for n in (1, 2)]
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=chunks))
+
+    def register(registry):
+        """注册两个调用共同使用的无副作用处理函数，参数标记原来的批次位置。"""
+        registry.register(ToolSpec(tool, "本地记录", {}, lambda n: calls.append(n) or n))
+
+    async def observe_publish(self, frame):
+        """只在第三个 token 确实等待普通名额时放行模型，后续审批不能抢先写。"""
+        if '丙' in frame.text:
+            assert self.credit.locked() and self.output.qsize() == 1
+            plan_ready.set()
+        if frame.approval_id:
+            issued.set()
+        await original_publish(self, frame)
+
+    original_publish = gateway._Turn.publish
+    monkeypatch.setattr(gateway._Turn, "publish", observe_publish)
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    monkeypatch.setattr(assembly, "register_configured_mcp_tools", register)
+    monkeypatch.setattr(approvals, "_STORE", approvals.ApprovalStore())
+    app = create_app()
+
+    async def record(segment, frame):
+        event = next(s[7:] for s in frame.splitlines() if s.startswith("event: "))
+        data = json.loads(next(s[6:] for s in frame.splitlines() if s.startswith("data: ")))
+        by_segment[segment].append((event, data))
+        if data.get("text") == "甲":
+            await release_send.wait()
+        if event == "approval_pending":
+            boundaries.put_nowait(data)
+            if segment == 0:
+                await old_can_finish.wait()
+                if old_disconnect:
+                    raise OSError("旧响应在交接后断开")
+            else:
+                await second_can_finish.wait()
+
+    def start(segment, path, body):
+        """每段发送独立阻塞；同一应用实例的其他请求仍然能进入。"""
+        task = asyncio.create_task(streaming_post(app, path, body, lambda s: record(segment, s)))
+        tasks.append(task)
+        return task
+
+    try:
+        async with asyncio.timeout(10), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://lesson"
+        ) as client:
+            first = start(0, "/api/chat", {"thread_id": "asgi", "text": "记录"})
+            await issued.wait()
+            turn = gateway._active["asgi"]
+            run = chat._RUNS.active_for_thread("asgi")
+            assert calls == ["plan"] and turn.producer_blocked
+            ticket = {"thread_id": "asgi", "approval_id": turn.waiting}
+            decision = "/api/approvals/" + turn.waiting
+            assert (await client.post(decision, json={"decision": "approved"})).status_code == 200
+            assert (await client.post("/api/chat/continue", json=ticket)).status_code == 409
+            release_send.set()
+            assert (await boundaries.get())["approval_id"] == ticket["approval_id"]
+            middle = start(1, "/api/chat/continue", ticket)
+            second = await boundaries.get()
+            assert calls == ["plan", 1] and second["approval_id"] != ticket["approval_id"]
+            assert second["run_id"] == run.run_id
+            old_can_finish.set()
+            if old_disconnect:
+                with pytest.raises(ClientDisconnect):
+                    await first
+            else:
+                await first
+            assert "asgi" in gateway._active
+            assert (await client.post("/api/approvals/" + second["approval_id"], json={"decision": "approved"})).status_code == 200
+            await start(2, "/api/chat/continue", {"thread_id": "asgi", "approval_id": second["approval_id"]})
+            second_can_finish.set()
+            await middle
+        ordered = [data["seq"] for segment in by_segment for _, data in segment]
+        assert ordered == list(range(1, len(ordered) + 1))
+        assert [data["text"] for ev, data in by_segment[0] if ev == "token"] == ["甲", "乙", "丙"]
+        assert [s[-1][0] for s in by_segment] == ["approval_pending", "approval_pending", "done"]
+        assert calls == ["plan", 1, 2, "answer"] and run.status == "finished"
+        assert [row["content"] for row in list_messages("asgi")] == ["记录", "已记录"]
+        assert "asgi" not in gateway._active and turn.output.empty() and not turn.credit.locked()
+        print(json.dumps({"旧段断连": old_disconnect, "各段事件": by_segment, "调用": calls,
+                          "终态": run.status, "归档": [r["content"] for r in list_messages("asgi")]},
+                         ensure_ascii=False))
+    finally:
+        plan_ready.set()
+        release_send.set()
+        old_can_finish.set()
+        second_can_finish.set()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        reset_app_config()
+        reset_checkpointer()
+        db.reset_db()
+```
+
+在 `my-agent-flow/backend` 运行，预期该文件共 7 项通过。这里通过实际聊天、审批、继续路由和 LangGraph 验证 ASGI 背压，模型和工具均使用本地替身。
+
+```bash
+uv run pytest tests/chapters/test_approval_backpressure.py -q
 ```
 
 ## 4. 验收
