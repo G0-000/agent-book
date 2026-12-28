@@ -6,7 +6,7 @@
 
 **知识点**　JWT/OIDC 建立可验证的身份，运行时防护判断内容或动作是否合规。两处失败的回执需要区分。
 
-**动手观察**　读 JWT 用例对失效凭证的断言，再追踪实际图的工具前策略，记录各自拒绝时用户看到什么。
+**动手观察**　读 JWT 用例对失效凭证的断言，再追踪图中工具前的两条路径。让策略停在等待点，取消图任务，核对回执和实际写入次数。
 
 [本篇导航](../README.md)
 
@@ -20,12 +20,14 @@
 
 **前置**：保留第二工程 `my-agent-flow/backend` 在 09.4 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
-**本章要观察的结果**　有效凭证得到 u1；签名失配和过期分别走拒绝分支。此练习使用本地签发和校验。
+**本章要观察的结果**　有效凭证得到 u1；签名失配和过期分别走拒绝分支。再观察同一条工具请求。允许时写一次，拒绝或策略故障时写零次，等待策略时取消也写零次。所有策略和凭证都在本地构造。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
 - `packages/harness/myagentflow/authz/` 中的 `jwt.py`。
 - `tests/chapters/` 中的 `helpers_jwt.py`、`test_ch11_02_jwt.py`。
+- [同步决策](./01-工具调用前的策略.md) 先建护栏包和图测试，在渠道显式装配名单。
+- [原生异步决策](./02-等待异步策略与取消.md) 从同步边界实验出发，再扩展同一中间件模块、执行器与图节点，最后增加异步测试。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -39,7 +41,7 @@
 
 ### 原理与调用逻辑：令牌字段与运行时权限
 
-签发者和受众界定令牌用途，有效期界定时间范围，验证后仍需映射主体并检查资源权限。教学verify用于理解验证职责，不代表完整OIDC提供方、会话管理或密钥轮换。
+签发者和受众界定令牌用途，有效期界定时间范围，验证后仍需映射主体并检查资源权限。教学函数 `verify` 用于理解验证职责，不代表完整OIDC提供方、会话管理或密钥轮换。
 
 **带着问题实现：** 入口只使用经过验证的身份；工具名单决定该渠道可用的动作，会话访问先由资源授权层判断。生产接入采用成熟库并验证功能与互通，避免把教学令牌函数作为完整身份基础设施。
 
@@ -51,7 +53,7 @@
 
 ### 2.1 JWT 验签实作
 
-在 `authz/jwt.py` 中先添加下方 imports 与 `_b64d`，再实现 `verify`。运行本章 JWT 用例；正常签名应返回 claims，篡改签名、过期、audience 或 issuer 不匹配都应以 `ValueError` 拒绝。
+在 `authz/jwt.py` 中先添加下方 imports 与 `_b64d`，再实现 `verify`。正常签名应返回 claims。函数还检查 audience 和 issuer，本节测试实际断言的是主体、签名篡改和过期。
 
 my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py
 
@@ -95,7 +97,7 @@ def verify(token: str, secret: str, audience: str, issuer: str,
 
 签发夹具输出无填充的 Base64URL；验签时也把期望签名编码成相同格式，再用标准库做常量时间比较。
 
-复跑仿写 verify 的篡改用例，再用本地签发的固定时间样本设定过期与受众不符的期望。完成下方 JWT 测试文件后，继续完成[工具调用前的策略](./01-工具调用前的策略.md)的实现和图测试。
+复跑仿写 verify 的篡改用例，比对本地签发夹具的有效和过期样本。完成下方 JWT 测试文件后，继续完成[工具调用前的策略](./01-工具调用前的策略.md)的实现和图测试。
 
 仿写代码对照见 [`h:authz/jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/authz/jwt.py)、[`t:test_ch11_02_jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_02_jwt.py)。
 
@@ -138,16 +140,7 @@ def make_token(sub: str = "u1", exp_offset: float = 60,
 
 ## 3. 内嵌测试
 
-本节测试命令均在 `my-agent-flow/backend` 执行。
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_02_jwt.py -q
-```
-
-篡改 token 拒绝。本章定向结果以 §3 原测试的断言为准；生产发行方、远端发现需另验。
+先保存完整测试文件，再在 `my-agent-flow/backend` 执行下方命令。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -187,31 +180,35 @@ def test_tamper_detected():
         verify(make_token(sub="u1", exp_offset=-10), "k", "myaf", "myaf")
 ```
 
-## 3.2 工具前决策实作
-
-按[工具调用前的策略](./01-工具调用前的策略.md)依次新建策略、修改图节点、装配渠道执行器，并保存可计数工具的图测试。先预测哪些分支产生回执，哪些会把控制权交回运行器。
-
-## 4. 验收
-
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+### 3.2 验证凭证
 
 ```bash
-uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py -v
+uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 ```
 
-用 [学习卡 09.5](./学习卡-09.5.md) 的单章实验对照实际回执，再运行累计测试。
+先确认有效凭证得到 `u1`、篡改与过期抛出 `ValueError`。远端发行方发现与登录仍需独立验证。
 
-### 4.1 空目录验收命令
+### 3.3 工具前决策实作
+
+1. 按[工具调用前的策略](./01-工具调用前的策略.md)新建同步策略、修改图节点、装配渠道执行器并跑通同步图和异步图调用同步策略的实验。
+2. 继续[等待异步策略与取消](./02-等待异步策略与取消.md)。先在同步入口观察协程为何没有运行，再实现异步策略与执行器，最后从真实图里取消等待。保留第一步所有断言。
+
+## 4. 验收 {#acceptance}
+
+1. 在 `my-agent-flow/backend` 定向检查两个入口。对照[学习卡](./学习卡-09.5.md)核对分支与副作用。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py -v
+uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py -v -W error::RuntimeWarning
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+2. 保留已有文件和测试做累计回归。
+
+```bash
+uv run pytest -q
+```
+
+应看到所有用例通过。重点核对等待中取消时调用方收到取消、策略任务已退出、工具零次，以及混合批每条回执仍能对上自己的调用号。
 
 ## 5. 完整化与边界
 
-本地已覆盖 JWT 夹具和渠道工具名前置策略；外部 OIDC 登录、发行方密钥轮换及远端策略服务仍需独立联调。
-
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+本地已覆盖 JWT 夹具、渠道的同步名单，以及由 `build_graph` 显式装配的异步工具名策略。只有显式传入新执行器的异步图使用新路径。外部 OIDC 登录、发行方密钥轮换、远端策略和真实人审仍需独立联调。已提交的外部动作需要下游提供幂等或补偿机制。
