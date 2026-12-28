@@ -10,7 +10,7 @@
 
 **前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
 
-**本章结束后你能**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 条目不会被删。
+**本章结束后你能**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 优先于普通合并候选，而且免于活力衰减。
 
 **本章目录结构**（相对练习根目录；“本章新建/修改”为本页步骤，“本章正文测试”为可保存测试，其余为前文依赖）：
 
@@ -20,13 +20,15 @@
     │   └── harness/
     │       └── myagentflow/
     │           └── memory/
+    │               ├── store.py ← 本章升级旧表和事务
     │               └── consolidate.py ← 本章新建/修改
     └── tests/
         └── chapters/
+            ├── test_memory_decay.py ← 本章生命周期实验
             └── test_ch04_02_consolidate.py ← 本章正文测试
 ```
 
-> **复现状态**：本章尚未完成逐章空目录复现；具体缺口见逐章审计。
+本章从 05.2 累建。先升级 store.py，再创建 consolidate.py，最后保留合并测试并新建 test_memory_decay.py。
 
 ## 1. 功能与知识点
 
@@ -36,7 +38,7 @@
 
 1. **同 subject 合并**：同 `subject_key` 的多条，选一条 keep，其余 `supersede`（软删 + 记 keeper id）。
 2. **相似合并**：只在 `semantic/procedural` 层、且**没有 subject_key**的条目里，按文本相似度阈值合并。
-3. **pin 保护**：被 pin 的条目不会被合并掉；如果 keep 不是 pin 而 candidates 是，跳过并计数 `skipped_pin`。
+3. **pin 保护**：pin 优先于普通候选；两条均 pin 时仍按其余规则选择保留项。
 4. **内容合并**：`_merge_content` 不简单覆盖，保留两边信息；`importance/confidence` 取最大值。
 5. **阈值判断**：`should_enqueue_threshold()` 只回答「够不够格巩固」，不入队。
 
@@ -51,7 +53,7 @@
 | 阈值与执行分离 | `should_enqueue_threshold` 只返回 bool | 不偷偷派任务 |
 | 上限扫描 | `limit=2000` | 防止一次全表拉爆内存 |
 
-**最小验收**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 条目不会被删。
+**最小验收**：同 subject 两条 → 合并成一条，另一条 `deleted_at` 非空；无 subject 的两条相似文本 → 合并；pin 优先于普通合并候选，而且免于活力衰减。
 
 ### 原理与调用逻辑：相似文本未必是同一事实
 
@@ -60,6 +62,20 @@ consolidate_namespace先找相似候选再按规则合并，文本重合度不�
 **带着问题实现：** 用“偏好详细”和“现在偏好简短”观察合并取舍，解释本实现的规则和限制。更完善的替代关系与审核流程要单独实现，不能用高相似分数掩盖冲突。
 
 跨章节原理见[《记忆的生命周期与知识治理》](../../知识进阶/05-记忆的生命周期与知识治理.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+
+### 一周之后，这条记忆还能否被找到
+
+从 EvoFlow 的 consolidate_namespace 读到 B 段。它取访问或更新时间，按闲置天数乘上周保留比例的幂；配置默认比例 0.92、归档门限 0.15。若访问日期固定，又把从该日期起的全部时长乘到已衰减的值上，同一时刻重跑就会多扣一次。读本地旧笔记《长期记忆》的“时近性、重要性、相关性”，辨认哪一项会随时间变化。这里把时近性用于过滤；刚读取只会推迟下一次扣减，分数不会自动上涨。[上游巩固 B 段](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/memory/consolidate.py#L233) · [上游默认配置](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/config/memory_config.py#L13) · [本地长期记忆笔记](../../../agent-learning/chapter_memory/03_long_term_memory.md)（2026-12-28 核对）
+
+教学实现保留原有默认合并行为。通过 facade.consolidate(namespace, decay_factor=0.5, now=带时区的时刻) 显式启用衰减。比例取 (0, 1]，1 或缺省跳过衰减。设起点为最近访问与上次结算两者的较晚者，首次结算用创建时刻。闲置周数等于 UTC 时间差除以七天，允许小数。**新活力 = 旧活力 × 周保留比例的闲置周数次方**。初始 0.4，一周后 0.2，原时刻重跑仍为 0.2，再闲置一周变成 0.1。“北京 项目预算”随即退出“北京 上海”的弱匹配结果。
+
+| 时钟 | 谁写入 | 对下次结算的影响 |
+|---|---|---|
+| created_at / updated_at | 创建 / 内容或元数据修改 | 新行从创建起算。旧表升级用末次修改作为现有活力的保守起点。此后普通维护不刷新访问 |
+| last_accessed_at | 实际返回的关键词结果 | 从较晚的使用时刻重新计算闲置；空查询、常驻选择和被预算裁掉的候选不更新 |
+| decay_as_of | 成功扣减、显式重设活力、同主题替换、解除 pin | 同一事务写入活力和结算点。重新开放的 pin 条目从解除时刻起算 |
+
+未来起点或时钟回拨先跳过，到超出起点时再结算。无法解析或无时区的历史值保留待修；调用方传无时区 now 或非法比例则报错。pin、零活力和软删行不扣。decayed 只计本次实际降低的行数。归档是每次关键词召回时做的判断，不修改 deleted_at。
 
 ## 2. 最小实现 {#implementation}
 
@@ -73,7 +89,9 @@ flowchart TD
     F --> G{similarity >= 阈值?}
     G -- 是 --> H[keep 合并 + drop supersede]
     G -- 否 --> I[跳过]
-    H --> J[stats]
+    H --> J[扫描存活行并按新增区间结算]
+    I --> J
+    J --> K[返回合并数与 decayed]
 ```
 
 ### 2.1 选 keep
@@ -166,7 +184,136 @@ def _similarity(a, b) -> float:
 
 ### 2.7 可直接保存的巩固模块
 
-以下按顺序保存为完整文件；前文片段用于解释局部逻辑，复现时以这里的整文件为准。
+先在 05.1 的 store.py 应用以下差异。首次打开旧库时，在写锁内复查列、加列、回填并提交；以后每次巩固在同一写事务完成合并、软删和结算，异常时一并回滚。显式设置新活力或解除 pin 时要更新结算起点。
+
+`my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
+
+```diff
+--- a/packages/harness/myagentflow/memory/store.py
++++ b/packages/harness/myagentflow/memory/store.py
+@@ -33,6 +33,7 @@
+ import os
+ import re
+ import sqlite3
++import threading
+ import uuid
+ from collections.abc import Iterator
+ from contextlib import contextmanager
+@@ -84,6 +85,7 @@
+     created_at    TEXT NOT NULL,
+     updated_at    TEXT NOT NULL,
+     last_accessed_at TEXT,
++    decay_as_of   TEXT,
+     deleted_at    TEXT
+ );
+ CREATE INDEX IF NOT EXISTS idx_mem_atoms_ns ON mem_atoms(namespace_id, deleted_at, updated_at);
+@@ -101,17 +103,63 @@
+     return p
+
+
++_transaction_state = threading.local()
++
++
++@contextmanager
++def memory_transaction() -> Iterator[sqlite3.Connection]:
++    """让当前线程的记忆操作共用写事务，便于将 atom 与抽取游标一并提交。"""
++    with _db() as conn:
++        if getattr(_transaction_state, "conn", None) is conn:
++            yield conn
++            return
++        conn.execute("BEGIN IMMEDIATE")
++        _transaction_state.conn = conn
++        try:
++            yield conn
++        finally:
++            del _transaction_state.conn
++
++
+ @contextmanager
+ def _db() -> Iterator[sqlite3.Connection]:
+     """每次操作开一条连接；短事务，避免长连接在测试/多线程里串状态。"""
++    active = getattr(_transaction_state, "conn", None)
++    if active is not None:
++        yield active
++        return
+     conn = sqlite3.connect(str(_db_path()), check_same_thread=False)
+     conn.row_factory = sqlite3.Row
+     try:
+         conn.executescript(_SCHEMA)
++        # CREATE IF NOT EXISTS 不会补旧表列。在写锁内重查，兼容并发首次打开。
++        if not _has_decay_clock(conn):
++            conn.execute("BEGIN IMMEDIATE")
++            if not _has_decay_clock(conn):
++                conn.execute("ALTER TABLE mem_atoms ADD COLUMN decay_as_of TEXT")
++                # 旧库只有最后一次修改可作为现有活力的保守起点。
++                conn.execute("UPDATE mem_atoms SET decay_as_of=updated_at")
++            conn.commit()
+         yield conn
+         conn.commit()
+     finally:
+         conn.close()
++
++
++def _has_decay_clock(conn: sqlite3.Connection) -> bool:
++    return any(
++        row["name"] == "decay_as_of"
++        for row in conn.execute("PRAGMA table_info(mem_atoms)")
++    )
++
++
++def save_decay(atom_id: str, vitality: float, as_of: str) -> None:
++    """与巩固共用事务；活力和结算时刻一起落库，保持内容及访问时间。"""
++    with _db() as conn:
++        conn.execute(
++            "UPDATE mem_atoms SET vitality=?, decay_as_of=? WHERE id=? AND pin=0 AND deleted_at IS NULL",
++            (vitality, as_of, atom_id),
++        )
+
+
+ def _dumps(obj: Any) -> str:
+@@ -260,7 +308,7 @@
+                     UPDATE mem_atoms SET
+                       layer=?, kind=?, content=?, summary=?, importance=?, confidence=?,
+                       vitality=?, evidence_json=?, tags_json=?, source=?, revision=?,
+-                      pin=?, updated_at=?
++                      pin=?, updated_at=?, decay_as_of=?
+                     WHERE id=?
+                     """,
+                     (
+@@ -276,6 +324,7 @@
+                         source or "",
+                         rev,
+                         1 if pin else 0,
++                        now,
+                         now,
+                         aid,
+                     ),
+@@ -433,8 +482,9 @@
+     now = utc_now_iso_z()
+     with _db() as conn:
+         cur = conn.execute(
+-            "UPDATE mem_atoms SET pin=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
+-            (1 if pin else 0, now, aid),
++            "UPDATE mem_atoms SET decay_as_of=CASE WHEN pin=1 AND ?=0 THEN ? ELSE decay_as_of END, "
++            "pin=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
++            (int(pin), now, int(pin), now, aid),
+         )
+         return cur.rowcount > 0
+
+@@ -481,8 +531,8 @@
+         sets.append("confidence=?")
+         args.append(clamp01(confidence, 0.7))
+     if vitality is not None:
+-        sets.append("vitality=?")
+-        args.append(clamp01(vitality, 1.0))
++        sets.extend(["vitality=?", "decay_as_of=?"])
++        args.extend([clamp01(vitality, 1.0), now])
+     if source is not None:
+         sets.append("source=?")
+         args.append(source)
+```
+
+接着新建下列完整模块。门面在 05.1 已准备好延迟导入，现在调用才会真正执行。先找到两次合并，再看结尾如何在同一事务内读取幸存行、写结算值并返回统计。
 
 `my-agent-flow/backend/packages/harness/myagentflow/memory/consolidate.py`
 
@@ -195,6 +342,7 @@ def _similarity(a, b) -> float:
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from myagentflow.memory import store as mem_store
@@ -267,18 +415,58 @@ def _merge_content(keep: dict[str, Any], drop: dict[str, Any]) -> str:
     return f"{k}\n{d}" if k else d
 
 
+def _decay_live_atoms(ns: str, factor: float, now: datetime) -> int:
+    """在调用方的写事务中，只结算当前活跃页上尚未结算的闲置区间。"""
+    count = 0
+    for atom in mem_store.list_namespace_atoms(ns, limit=2000):
+        if atom["pin"] or atom["vitality"] == 0:
+            continue
+        # 重写活力或解除 pin 会建立新起点；读操作只推进访问时钟。
+        clocks = [atom["decay_as_of"] or atom["created_at"]]
+        if atom["last_accessed_at"] is not None:
+            clocks.append(atom["last_accessed_at"])
+        try:
+            stamps = [datetime.fromisoformat(value) for value in clocks]
+            if any(stamp.tzinfo is None for stamp in stamps):
+                continue
+            start = max(stamp.astimezone(UTC) for stamp in stamps)
+        except (ValueError, TypeError, OverflowError):
+            continue  # 历史时钟无法解释，保留该行等待修正。
+        if start >= now:
+            continue
+        weeks = (now - start) / timedelta(weeks=1)
+        old = atom["vitality"]
+        new = old * factor**weeks
+        if new < old:
+            mem_store.save_decay(atom["id"], new, now.isoformat())
+            count += 1
+    return count
+
+
+@mem_store.memory_transaction()
 def consolidate_namespace(
     namespace_id: str,
     *,
     trigger: str = "manual",
     similarity_merge: float | None = None,
     decay_factor: float | None = None,
+    now: datetime | None = None,
     archive_vitality: float | None = None,
     gc_min_confidence: float | None = None,
     gc_idle_days: int | None = None,
 ) -> dict[str, Any]:
-    """合并一个命名空间；后四个参数保留上游签名，本章不做衰减或 GC。"""
-    del decay_factor, archive_vitality, gc_min_confidence, gc_idle_days
+    """合并一个命名空间；传入每周保留比例启用时间衰减。"""
+    del (
+        archive_vitality,
+        gc_min_confidence,
+        gc_idle_days,
+    )  # 归档在召回时判断；未启用 GC。
+    if decay_factor is not None and not 0 < decay_factor <= 1:
+        raise ValueError("decay_factor must be in (0, 1]")
+    instant = now if now is not None else datetime.fromisoformat(utc_now_iso_z())
+    if instant.utcoffset() is None:
+        raise ValueError("now requires a timezone")
+
     sim_th = (
         float(similarity_merge) if similarity_merge is not None else _DEFAULT_SIMILARITY
     )
@@ -293,7 +481,7 @@ def consolidate_namespace(
         "decayed": 0,
         "gc_deleted": 0,
         "skipped_pin": 0,
-        "updated_at": utc_now_iso_z(),
+        "updated_at": instant.isoformat(),
     }
 
     # A1. 同 subject_key：保留最优，其余软删
@@ -385,6 +573,8 @@ def consolidate_namespace(
             active_ids.discard(drop["id"])
             stats["similarity_merged"] += 1
 
+    if decay_factor is not None and decay_factor < 1:
+        stats["decayed"] = _decay_live_atoms(ns, decay_factor, instant.astimezone(UTC))
     return {"ok": True, **stats}
 
 
@@ -544,6 +734,120 @@ def test_prompt_wraps_untrusted_and_compact_filters():
     assert format_memory_for_injection({}) == ""
 ```
 
+### 在临时库推进时钟
+
+保留上面的合并、冲突与 pin 测试，再新建下列文件。故意用 SQLite 触发器拒绝写时钟，核对同一轮已经软删的合并行也回滚。
+
+`my-agent-flow/backend/tests/chapters/test_memory_decay.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_memory_decay.py
+"""从公开巩固入口观测临时 SQLite、重复运行与召回变化。"""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from myagentflow.memory import facade, store
+
+START = datetime(2026, 1, 1, tzinfo=UTC)
+WEEK = timedelta(weeks=1)
+NS = "user:travel"
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    path = tmp_path / "memory.sqlite"
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(path))
+    monkeypatch.setattr(store, "utc_now_iso_z", lambda: START.isoformat())
+    return path
+
+
+def settle(at, factor=0.5):
+    return facade.consolidate(NS, now=at, decay_factor=factor)["decayed"]
+
+
+def test_persisted_lifecycle(db, monkeypatch):
+    item = facade.remember(NS, "北京 项目预算", vitality=0.4)
+    pinned = facade.remember(NS, "北京 固定地址", vitality=0.08, pin=True)
+    zero = facade.remember(NS, "北京 上海 历史行程", vitality=0)
+    away = facade.remember("user:else", "北京 外部", vitality=0.4)
+    assert item in [a["id"] for a in facade.recall([NS], "北京 上海")]
+    assert settle(START + WEEK, None) == settle(START + WEEK, 1) == 0
+    assert settle(START + WEEK) == 1
+    assert store.get_atom(item)["vitality"] == pytest.approx(0.2)
+    assert settle(START + WEEK) == settle(START) == 0
+
+    # 最近访问晚于上一结算点：下一结算只计从访问开始的一周。
+    read = START + 2 * WEEK
+    monkeypatch.setattr(store, "utc_now_iso_z", lambda: read.isoformat())
+    assert item in [a["id"] for a in facade.recall([NS], "北京 上海")]
+    assert settle(read + WEEK) == 1
+    row = store.get_atom(item)
+    assert row["vitality"] == pytest.approx(0.1)
+    assert row["updated_at"] == START.isoformat()
+    assert row["last_accessed_at"] == read.isoformat()
+    assert settle(read + WEEK) == 0
+    monkeypatch.setattr(store, "utc_now_iso_z", lambda: (read + WEEK).isoformat())
+    assert {a["id"] for a in facade.recall([NS], "北京 上海")} == {pinned, zero}
+    assert store.get_atom(item)["last_accessed_at"] == read.isoformat()
+    assert settle(read + 2 * WEEK) == 1
+    assert store.get_atom(item)["vitality"] == pytest.approx(0.05)
+    assert store.get_atom(pinned)["vitality"] == 0.08
+    assert store.get_atom(zero)["vitality"] == 0
+    assert store.get_atom(away)["vitality"] == 0.4
+
+
+def test_rewrite_and_unpin_start_new_interval(db, monkeypatch):
+    a = facade.remember(NS, "一版", subject_key="version")
+    b = facade.remember(NS, "固定", pin=True)
+    mid = START + 3 * WEEK
+    monkeypatch.setattr(store, "utc_now_iso_z", lambda: mid.isoformat())
+    assert facade.remember(NS, "二版", subject_key="version", vitality=0.8) == a
+    assert store.set_pin(b, False)
+    assert settle(mid) == 0
+    assert settle(mid + WEEK) == 2
+    assert store.get_atom(a)["vitality"] == pytest.approx(0.4)
+    assert store.get_atom(b)["vitality"] == pytest.approx(0.5)
+
+
+def test_legacy_database_and_invalid_times(db):
+    key = facade.remember(NS, "北京 旧数据", vitality=0.6)
+    # 恢复父版的真实表形状，然后经门面重新打开。
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE mem_atoms DROP COLUMN decay_as_of")
+    assert settle(START + WEEK) == 1
+    row = store.get_atom(key)
+    assert row["vitality"] == pytest.approx(0.3)
+    assert row["updated_at"] == START.isoformat()
+    for clock in ["?", "2030-01-01T00:00:00+00:00", "2026-01-01"]:
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE mem_atoms SET last_accessed_at=?", (clock,))
+        assert settle(START + 2 * WEEK) == 0
+    for factor in [0, -1, 1.1, float("nan")]:
+        with pytest.raises(ValueError):
+            settle(START, factor)
+    with pytest.raises(ValueError):
+        settle(START.replace(tzinfo=None))
+
+
+def test_consolidation_rolls_back_merge_and_clock(db):
+    keep = facade.remember(NS, "duplicate", layer="semantic", importance=1)
+    drop = facade.remember(NS, "duplicate", layer="semantic")
+    with sqlite3.connect(db) as conn:
+        conn.execute("""CREATE TRIGGER reject_clock BEFORE UPDATE OF decay_as_of ON mem_atoms
+                        BEGIN SELECT RAISE(ABORT, 'clock refused'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="clock refused"):
+        settle(START + WEEK)
+    assert store.get_atom(drop) and store.get_atom(keep)["decay_as_of"] is None
+    assert store.get_atom(keep)["vitality"] == 1
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TRIGGER reject_clock")
+    assert settle(START + WEEK) == 1
+    assert store.get_atom(drop) is None
+    assert store.get_atom(keep)["vitality"] == 0.5
+```
+
 ## 4. 验收
 
 ### 4.1 验收
@@ -562,14 +866,14 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 在 `my-agent-flow/backend` 运行。
 
 ```bash
-uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
+uv run pytest tests/chapters/test_ch04_02_consolidate.py tests/chapters/test_memory_archive.py tests/chapters/test_memory_decay.py -q
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+预期 12 项通过。重复扣减先查 decay_as_of 是否随活力提交；归档行总显得刚使用过，检查 touch_accessed 是否仍在过滤前；旧表缺列则检查首次打开时的事务。
 
 ## 5. 完整化与边界
 
-1. **vitality 衰减**：按 `last_accessed_at` 降权，长期不用的先归档。
+1. **本章已实现**：按新增闲置区间降低活力，关键词召回时过滤弱匹配。以下为扩展。
 2. **GC**：删除 `deleted_at` 超过 N 天的行，控制表大小。
 3. **冲突策略可配**：同 subject 冲突时「保留新值/保留 pin/人工裁决」应可配置。
 4. **审计**：每次合并记「谁被谁取代、为什么」，支持撤回。
@@ -577,11 +881,11 @@ uv run pytest tests/chapters/test_ch04_02_consolidate.py -q
 6. **异步化**：`should_enqueue_threshold` 命中后入队（05.4 的队列），不阻塞请求。
 7. **合并长度控制**：合并后超长时截断或分条。
 
-每项都要有独立测试；当前只完成确定性合并。
+扩展项需各自验证。
 
 ### 5.1 本章不做什么
 
-- 不做衰减、归档、GC；`decay_factor/archive_vitality/gc_*` 参数被显式 `del`。
+- 召回门限固定 0.15；巩固入口的 archive_vitality、gc_* 保留兼容签名。没有永久删除。
 - 不做语义冲突检测，只做「同 subject 保留最优」。
 - 不做审计日志与撤回。
 - 不做异步任务；阈值只返回 bool。

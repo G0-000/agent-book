@@ -20,7 +20,7 @@
 │   │   └── harness/
 │   │       └── myagentflow/
 │   │           └── memory/
-│   │               ├── store.py ← 追加同库事务入口
+│   │               ├── store.py ← 沿用 05.3 的同库事务入口
 │   │               ├── queue.py ← 本章新建/修改
 │   │               ├── updater.py ← 本章新建/修改
 │   │               └── worker.py ← 本章新建/修改
@@ -172,55 +172,7 @@ atoms = [a for a in (validate_atom(r) for r in _parse_json_array(str(content))) 
 
 ### 2.7 可直接保存的完整异步模块
 
-先修改 05.1 已建的记忆仓储。下面的差异让队列写游标和门面写 atom 复用同一条连接；异常退出会把两项一起回滚。
-
-`my-agent-flow/backend/packages/harness/myagentflow/memory/store.py`
-
-```diff
---- a/packages/harness/myagentflow/memory/store.py
-+++ b/packages/harness/myagentflow/memory/store.py
-@@ -33,6 +33,7 @@
- import os
- import re
- import sqlite3
-+import threading
- import uuid
- from collections.abc import Iterator
- from contextlib import contextmanager
-@@ -101,9 +102,31 @@
-     return p
-
-
-+_transaction_state = threading.local()
-+
-+
-+@contextmanager
-+def memory_transaction() -> Iterator[sqlite3.Connection]:
-+    """让当前线程的记忆操作共用写事务，便于将 atom 与抽取游标一并提交。"""
-+    with _db() as conn:
-+        if getattr(_transaction_state, "conn", None) is conn:
-+            yield conn
-+            return
-+        conn.execute("BEGIN IMMEDIATE")
-+        _transaction_state.conn = conn
-+        try:
-+            yield conn
-+        finally:
-+            del _transaction_state.conn
-+
-+
- @contextmanager
- def _db() -> Iterator[sqlite3.Connection]:
-     """每次操作开一条连接；短事务，避免长连接在测试/多线程里串状态。"""
-+    active = getattr(_transaction_state, "conn", None)
-+    if active is not None:
-+        yield active
-+        return
-     conn = sqlite3.connect(str(_db_path()), check_same_thread=False)
-     conn.row_factory = sqlite3.Row
-     try:
-```
-
+沿用 05.3 已创建的 memory_transaction 和结算时钟。这里让队列游标与 atom 写入复用同一事务，保留活力字段与旧库升级逻辑。
 
 以下按顺序保存为完整文件；前文片段用于解释局部逻辑，复现时以这里的整文件为准。
 

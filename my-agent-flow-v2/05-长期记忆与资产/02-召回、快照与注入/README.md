@@ -32,6 +32,7 @@
             ├── test_ch04_01_memory.py ← 本章正文测试
             ├── test_ch05_02_injection.py ← 本章正文测试
             ├── test_snapshot_ownership.py ← 保留 05.1 用例
+            ├── test_memory_archive.py ← 归档门限与访问时间
             ├── test_snapshot_in_chat.py ← 本章新增的 HTTP 观察
             └── test_snapshot_failure.py ← 旁路异常与告警
 ```
@@ -239,13 +240,15 @@ def recall(
         return _budget(hits[:top_k], max_chars)
 
     kw = mem_store.search_keyword_ns(ns, q, top_k=max(top_k * 3, 12), layers=layers)
-    # 多取 3 倍候选：后面 _filter_archived 会砍掉一部分，取少了会不够 top_k
-    mem_store.touch_accessed([a["id"] for a in kw if a.get("id")])
-    # 记一次访问：后续巩固与淘汰要用这个计数判断「哪些记忆真被用到了」
-    return _budget(_filter_archived(kw, q)[:top_k], max_chars)
+    selected = _budget(_filter_archived(kw, q)[:top_k], max_chars)
+    # 扫描到、被过滤掉或超出预算的候选都未交给调用方。
+    mem_store.touch_accessed([a["id"] for a in selected])
+    return selected
 ```
 
-这里要看三件事：候选为什么放大三倍、`touch_accessed` 为什么在过滤前、预算为什么放在最后。
+查询“北京 上海”时，候选只要命中一个词就可能入围。活力小于 0.15 时，pin 可以豁免，普通候选则须在摘要或正文命中全部长度大于 1 的空白分词，并且至少有一个这样的词。等于门限已经可以普通召回。通过过滤后再截条数、截预算，最后只为返回项写 last_accessed_at。
+
+空查询按重要性浏览活跃行，不套用关键词归档过滤，也不刷新访问。get_core 按 pin、种类、置信度和重要性选常驻偏好；低活力偏好仍可入选。三条路径均先限定 namespace 并排除软删行。要排查“为什么还能看见”，先确认走的是关键词、浏览还是常驻入口。
 
 ### 2.5 注入格式化
 
@@ -1090,6 +1093,63 @@ def test_candidate_can_be_absent_from_model_background(chat):
     assert "CANDIDATE_ONLY" not in visible
 ```
 
+### 对照公开召回边界
+
+在本章目录的 tests/chapters 下新建下列文件。逐条核对两个地点、零活力弱匹配、软删和常驻偏好，再将预算缩小到只够首条。
+
+`my-agent-flow/backend/tests/chapters/test_memory_archive.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_memory_archive.py
+"""用公开门面区分活力门限、强匹配、浏览与常驻记忆。"""
+
+from myagentflow.memory import facade, store
+
+
+def test_archive_boundaries(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "atoms.sqlite"))
+    ns = "user:travel"
+
+    def write(label, **fields):
+        return facade.remember(ns, label, **fields)
+
+    zero = write("北京 项目预算", vitality=0)
+    strong = write("北京 上海 两地行程", vitality=0.05)
+    weak = write("北京 旧行李", vitality=0.149)
+    edge = write("北京 门限", vitality=0.15)
+    pinned = write("北京 固定", vitality=0, pin=True)
+    ordinary = write("北京 新增")
+    empty = write("北京 空输入", vitality=None)
+    pref = write("北京 偏好", kind="preference", importance=0.9, vitality=0)
+    deleted = write("北京 上海 已撤回", pin=True)
+    assert facade.forget(deleted)
+    facade.remember("user:other", "北京 上海 私人", pin=True)
+
+    hits = {a["id"] for a in facade.recall([ns], "北京 上海")}
+    assert hits == {strong, edge, pinned, ordinary, empty}
+    assert (
+        store.get_atom(ordinary)["vitality"] == store.get_atom(empty)["vitality"] == 1
+    )
+    assert store.get_atom(zero)["last_accessed_at"] is None
+    assert store.get_atom(strong)["last_accessed_at"]
+    # 浏览与常驻偏好各有选择规则；软删始终优先。
+    assert {a["id"] for a in facade.recall([ns], "", top_k=20)} == hits | {
+        zero,
+        weak,
+        pref,
+    }
+    assert {a["id"] for a in facade.get_core([ns])} == {pinned, pref}
+    assert store.get_atom(pref)["last_accessed_at"] is None
+
+
+def test_only_budgeted_keyword_hits_count_as_access(tmp_path, monkeypatch):
+    monkeypatch.setenv("MYAF_MEMORY_DB", str(tmp_path / "budget.sqlite"))
+    first = facade.remember("user:n", "北京 优先", pin=True)
+    other = facade.remember("user:n", "北京 延后")
+    assert [a["id"] for a in facade.recall(["user:n"], "北京", max_chars=1)] == [first]
+    assert store.get_atom(other)["last_accessed_at"] is None
+```
+
 ## 4. 验收
 
 ### 4.1 验收
@@ -1102,6 +1162,12 @@ uv run pytest tests/chapters/test_ch04_01_memory.py tests/chapters/test_ch05_02_
 ```
 
 预期：27 项通过。真实网关测试检查离线模型收到的常驻块（≤1200 字符）和归档块（≤1000 字符）；前置的不可信数据说明单独保留，不计入各块额度。本文件还覆盖全量摘要、compact 多段、事实、空值与极小预算。若失败，先查三处：`MYAF_DATA_DIR` 是否隔离、`MYAF_MEMORY_DB` 是否指到临时库、`reset_paths_cache()` 是否在 fixture 里调用。
+
+另在同一目录运行召回边界实验，预期 2 项通过。
+
+```bash
+uv run pytest tests/chapters/test_memory_archive.py -q
+```
 
 ### 4.2 章末复验
 

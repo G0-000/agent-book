@@ -76,6 +76,12 @@ namespace说明记忆属于谁、在哪使用，atom说明一条独立事实。�
 
 跨章节原理见[《记忆的生命周期与知识治理》](../../知识进阶/05-记忆的生命周期与知识治理.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
+### 一条预算事实为什么有三个分数
+
+先沿门面读写一条“北京 项目预算”。confidence 表示对事实的把握，remember 用它决定是否接收缺少来源的噪声。importance 表示对任务的价值，参与排序及常驻选择。vitality 表示经过闲置后仍适合普通关键词召回的程度。把 vitality 写成 0，原文和来源仍应可以按 ID 查到。省略时写入 1.0，显式传入 None 时仓储也归一为 1.0；SQLite 列为 NOT NULL。写入 0 表达了不同的状态，不能用布尔取默认值。上游门面的归档分支也有这个零值问题，以下完整文件修正它。[EvoFlow 召回过滤，第 294 行](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/memory/facade.py#L294)（2026-12-28 核对本地固定版本）
+
+先在 §2.7 建仓储，再建门面。05.2 用两个查询词观察过滤，05.3 再让真实时间改变同一条数据的分数。此时可以调用 remember 和 recall，consolidate 的延迟导入要到 05.3 才有实现。
+
 ## 2. 最小实现 {#implementation}
 
 ```mermaid
@@ -932,6 +938,7 @@ def update_atom_fields(
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from myagentflow.memory import store as mem_store
@@ -1003,6 +1010,8 @@ def consolidate(
     *,
     trigger: str = "manual",
     async_job: bool = False,
+    decay_factor: float | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """巩固一个命名空间；async_job 需要任务队列，本章未实现。"""
     ns = (namespace or "").strip()
@@ -1012,7 +1021,9 @@ def consolidate(
         return {"ok": False, "error": "async_job not implemented"}
     from myagentflow.memory.consolidate import consolidate_namespace
 
-    return consolidate_namespace(ns, trigger=trigger)
+    return consolidate_namespace(
+        ns, trigger=trigger, decay_factor=decay_factor, now=now
+    )
 
 
 def recall(
@@ -1041,8 +1052,10 @@ def recall(
         return _budget(hits[:top_k], max_chars)
 
     kw = mem_store.search_keyword_ns(ns, q, top_k=max(top_k * 3, 12), layers=layers)
-    mem_store.touch_accessed([a["id"] for a in kw if a.get("id")])
-    return _budget(_filter_archived(kw, q)[:top_k], max_chars)
+    selected = _budget(_filter_archived(kw, q)[:top_k], max_chars)
+    # 只有交给调用方的关键词结果才算访问；扫到又过滤的行仍然闲置。
+    mem_store.touch_accessed([a["id"] for a in selected])
+    return selected
 
 
 def get_core(
@@ -1111,7 +1124,7 @@ def _filter_archived(atoms: list[dict[str, Any]], query: str) -> list[dict[str, 
         if atom.get("pin"):
             out.append(atom)
             continue
-        vit = float(atom.get("vitality") or 1.0)
+        vit = mem_store.clamp01(atom.get("vitality"), 1.0)
         if vit >= floor:
             out.append(atom)
             continue
