@@ -4,7 +4,11 @@
 
 **一句话**：抽取不阻塞对话：文本先入 `memory_jobs`，worker 每次 `tick()` 领一批、调 extractor 写 atom，失败三次放弃。
 
-本章**新建 1 个模块**，收口线从 153 涨到 **156 passed**。
+本章定向 5 项，从空目录累建至此共 179 项。
+
+队列是一条可核对的来源链。入口知道外部消息 ID 时把它随任务保存；没有外部 ID 时，worker 只能指出实际领取的 memory_jobs 行。抽取器负责从文本提炼内容，不能凭输出中的字符串替任务认证来源。先用合并事件读回已删行的 source，再用占位参数查询该 job 的 thread_id、text 与 status。
+
+先迁移 memory_jobs 的可空 source，再从 enqueue → claim → tick 跟一次真实的任务标识。最后让两条抽取结果经 05.3 合并，重开只读连接，由事件定位任务原文。一个任务可能生成多个事实；复用相同事实时保留首次入库的出处。 [从抽取任务回查来源](./03-从抽取任务回查来源.md)
 
 ## 0. 前置与目录结构
 
@@ -22,7 +26,8 @@
 packages/harness/agentflowbot/memory/
 └── ⏩ queue.py                    memory_jobs 表 / MemoryQueue / MemoryWorker
 tests/memory/
-└── ⏩ test_ch05_04_queue.py       3 个用例
+├── ⏩ test_ch05_04_queue.py       3 个用例
+└── ⏩ test_queue_source.py
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -57,7 +62,7 @@ tests/memory/
 | 2 | `claim` | `UPDATE ... WHERE status='pending' LIMIT batch` 后标 running | — |
 | 3 | `complete/fail` | fail 到 3 次变 failed | — |
 | 4 | `tick(extractor)` | 返回 {'done': n, 'failed': m} | — |
-| 5 | 3 个用例 | 156 passed | — |
+| 5 | 原 3 项与新增 2 项 | 179 passed | — |
 
 ### 2.2 文件页
 
@@ -65,6 +70,7 @@ tests/memory/
 |---|---|---|
 | `queue.py` | [01 抽取队列](./01-抽取队列.md) | `MemoryQueue.enqueue/claim/complete/fail/stats/jobs`、`MemoryWorker.tick`、`Extractor` |
 | `test_ch05_04_queue.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_queue_source.py` | [从抽取任务回查来源](./03-从抽取任务回查来源.md) | 从抽取任务回查来源 |
 
 ## 3. 内嵌测试
 
@@ -76,13 +82,25 @@ tests/memory/
 | 2 | `test_two_workers_never_claim_the_same_job` | 两个 worker 领到同一任务 | 各自领到不同 job_id |
 | 3 | `test_failure_retries_then_gives_up` | 失败无限重试 | 第 3 次后 status=failed |
 
-**153 + 3 = 156 passed**。
+原 3 项与新增 2 项一起验收，当前工程累计 179 项。
 
 ## 4. 验收
 
+1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（05.4 收口时 156）
+uv run pytest tests/memory/test_ch05_04_queue.py tests/memory/test_queue_source.py -q
+```
+
+2. 在同目录运行累计回归。
+
+```bash
+make test
+```
+
+3. 检查代码。
+
+```bash
 make lint
 ```
 
@@ -94,7 +112,7 @@ make lint
 | 2 `claim` | ✅ | `UPDATE ... WHERE status='pending' LIMIT batch` 后标 running |
 | 3 `complete/fail` | ✅ | fail 到 3 次变 failed |
 | 4 `tick(extractor)` | ✅ | 返回 {'done': n, 'failed': m} |
-| 5 3 个用例 | ✅ | 156 passed |
+| 5 原 3 项与新增 2 项 | ✅ | 179 passed |
 
 ## 5. 完整化与边界
 

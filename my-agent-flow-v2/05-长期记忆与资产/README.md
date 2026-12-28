@@ -4,7 +4,7 @@
 
 **一句话**：记忆是一行行带 namespace 的 atom：按关键词召回、按预算裁剪后注入 prompt；重复的合并、冲突的降权、长期不用的衰减归档；抽取放进队列由 worker 消费；产物和事项单独登记。
 
-本篇在 `AgentFlowBot` 新建 **1 个包 `memory/` 的 5 个模块**（`store` / `recall` / `consolidate` / `queue` / `assets`），不改旧文件，收口线从 144 涨到 **159 passed**。
+在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 182 项。
 
 ## 0. 前置与目录结构
 
@@ -24,39 +24,53 @@
 AgentFlowBot/backend/
 ├── packages/harness/agentflowbot/memory/
 │   ├── ✅ facade.py                       02.4 已有：format_atoms_block
+│   ├── ⏩ transaction.py                   05.1 独立写事务和嵌套保存点
+│   ├── ⏩ merge_audit.py                   05.3 合并前后快照、分页与跨轮查询
 │   ├── ⏩ store.py                         05.1 atoms 表 / MemoryStore
 │   ├── ⏩ recall.py                        05.2 recall_snapshots / MemoryRecall
 │   ├── ⏩ consolidate.py                   05.3 合并 / 冲突 / 衰减归档
 │   ├── ⏩ queue.py                         05.4 memory_jobs / MemoryWorker
 │   └── ⏩ assets.py                        05.5 artifacts / items / reflections
-└── tests/memory/                          5 个测试文件，15 个用例
+└── tests/memory/                          本篇 9 个测试文件，30 个用例
 ```
 
 ## 1. 功能与知识点
 
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
-| [05.1 长期记忆写入：atom 与 namespace](./01-长期记忆写入：atom 与 namespace/README.md) | `MemoryStore.upsert_atom()` 同抽屉同内容去重；置顶优先、优先级降序 | atom 带 namespace 落库；重复写只更新 |
-| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 零分不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；快照记录丢掉的 id |
+| [05.1 长期记忆写入：atom 与 namespace](./01-长期记忆写入：atom%20与%20namespace/README.md) | `MemoryStore.upsert_atom()` 同抽屉同内容去重；置顶优先、优先级降序 | atom 带 namespace 落库；重复写只更新 |
+| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 零分不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；内存快照保留裁剪 ID，持久快照记录选中 ID |
 | [05.3 巩固、冲突与治理](./03-巩固、冲突与治理/README.md) | `merge_duplicates` / `resolve_conflict` / `settle_decay` | 按优先级合并；两轮间被用过不衰减；活力 ≤ 0.25 归档 |
 | [05.4 异步抽取与更新队列](./04-异步抽取与更新队列/README.md) | `MemoryQueue` + `MemoryWorker.tick()` | 两 worker 不抢同一任务；失败 3 次放弃 |
 | [05.5 产物、事项与反思](./05-产物、事项与反思/README.md) | `AssetStore` 三张表；事项状态机 | 产物登记一次；open → in_progress → done；反思带来源 |
 
 ## 2. 运行与验收
 
+1. 在第一工程 `AgentFlowBot/backend` 运行来源、召回、合并和队列的新增用例，预期 15 项通过。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 159 passed（本篇开始时 144）
-make lint      # All checks passed!
+uv run pytest tests/memory/test_memory_source.py tests/memory/test_recall_source.py tests/memory/test_merge_audit.py tests/memory/test_queue_source.py -q
+```
+
+2. 完成 05.5 后，在同目录回归本工程全部章节。
+
+```bash
+make test
+```
+
+3. 检查代码。
+
+```bash
+make lint
 ```
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 05.1 | 13 个字段齐全，namespace 正确；返回同 id；summary 被更新 | ✅ 147 passed |
-| 05.2 | 按 priority 降序；零分不出现；块 ≤ 预算；dropped_ids 记录；seq=1 | ✅ 150 passed |
-| 05.3 | 被删的是 dup；保留 priority=90 的；输家仍在，priority=0、pin=False | ✅ 153 passed |
-| 05.4 | claim 1 条；complete 后 done；各自领到不同 job_id | ✅ 156 passed |
-| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 159 passed |
+| 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 159 项 |
+| 05.2 | 按 priority 降序；零分不出现；块 ≤ 预算；内存快照记录 dropped_ids；seq=1 | ✅ 163 项 |
+| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 174 项 |
+| 05.4 | claim 与 complete 可回读；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 179 项 |
+| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 182 项 |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
@@ -65,4 +79,7 @@ make lint      # All checks passed!
 | 召回打分 | `memory/store.py:33 _keyword_search_terms` + 模型/embedding | 关键词二元组命中数 | 06 篇有向量索引可换 |
 | 衰减 | `memory/consolidate.py` | 半衰期 30 天 + 归档线 0.25 | 可按 layer 调半衰期 |
 | 抽取 | `memory/kg_pipeline` 用模型抽三元组 | `extractor` 由调用方注入 | 接模型即可 |
-| 快照 | `memory/recall_snapshot.py:27 record_thread_recall` | `recall_snapshots` 表 | 字段对齐后可互换 |
+| 快照 | `memory/recall_snapshot.py:27 record_thread_recall` | `recall_snapshots` 表 | 仅对照召回记录用途，两个工程各自读写自己的格式 |
+
+
+**来源链练习。** 从 [05.1 写事务](./01-长期记忆写入：atom%20与%20namespace/00-写事务与保存点.md)进入，按 [05.3 事件与查询](./03-巩固、冲突与治理/00-合并事件与只读查询.md)观察物理删除，再按 [05.4 队列验收](./04-异步抽取与更新队列/03-从抽取任务回查来源.md)从 drop_before.source 回读任务。这里的 Python 文件均由新版正文生成；已有 AgentFlowBot 仓库以其自身提交为准。

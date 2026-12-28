@@ -4,7 +4,11 @@
 
 **一句话**：近似重复按优先级合并；冲突时输家降权、取消置顶但不删；每次结算只算「上次结算以来新增的闲置时间」，两轮之间被用过的不衰减；活力不高于 0.25 归档。
 
-本章**新建 1 个模块**，收口线从 150 涨到 **153 passed**。
+本章定向 11 项，从空目录累建至此共 174 项。
+
+给 A 和 B 填入不同的来源，分别写“用户喜欢蓝色”和“用户喜欢蓝色。”。若直接删除 B，当前表无法再解释它从哪来。现在每次成功合并保存两个端点的旧值、保留方新值和删除结果。同一轮共享 run_id，每条边有独立 event_id。选择次序沿用置顶、优先级、创建时间。相似度只说明本次为何配对。
+
+先建事件模块，再写巩固入口，最后比较 SQLite 的两端快照。依赖方向为 consolidate → merge_audit、store → transaction。候选读取、借用摘要、删除、写事件都位于同一写事务。让第二条事件失败时，第一条已经成功的 SQL 也必须撤销。 [合并事件与只读查询](./00-合并事件与只读查询.md) · [验证原子合并与查询](./03-验证原子合并与查询.md)
 
 ## 0. 前置与目录结构
 
@@ -20,9 +24,11 @@
 
 ```text
 packages/harness/agentflowbot/memory/
+├── ⏩ merge_audit.py
 └── ⏩ consolidate.py              jaccard / merge_duplicates / resolve_conflict / settle_decay / archived_atoms
 tests/memory/
-└── ⏩ test_ch05_03_consolidate.py 3 个用例
+├── ⏩ test_ch05_03_consolidate.py 3 个用例
+└── ⏩ test_merge_audit.py
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -58,14 +64,16 @@ tests/memory/
 | 2 | `merge_duplicates` | 保留 priority 高的 | — |
 | 3 | `resolve_conflict` | 输家 priority=0、pin=False，仍可查到 | — |
 | 4 | `settle_decay` | 30 天减半；用过不衰减；≤0.25 归档 | — |
-| 5 | 3 个用例 | 153 passed | — |
+| 5 | 原 3 项与新增 8 项 | 174 passed | — |
 
 ### 2.2 文件页
 
 | 文件 | 页 | 关键符号 |
 |---|---|---|
+| `merge_audit.py` | [合并事件与只读查询](./00-合并事件与只读查询.md) | 合并事件与只读查询 |
 | `consolidate.py` | [01 巩固与衰减](./01-巩固与衰减.md) | `jaccard`、`merge_duplicates`、`resolve_conflict`、`settle_decay`、`archived_atoms`、`DEFAULT_SIMILARITY`、`DEFAULT_HALF_LIFE_DAYS`、`ARCHIVE_FLOOR` |
 | `test_ch05_03_consolidate.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_merge_audit.py` | [验证原子合并与查询](./03-验证原子合并与查询.md) | 验证原子合并与查询 |
 
 ## 3. 内嵌测试
 
@@ -77,13 +85,25 @@ tests/memory/
 | 2 | `test_conflict_loser_is_demoted_not_deleted` | 冲突直接删除了输家 | 输家仍在，priority=0、pin=False |
 | 3 | `test_decay_settles_incremental_idle_time_and_archives` | 重复衰减；用过仍衰减；归档阈值 | a：0.5 → 归档；b：0.5 保持 |
 
-**150 + 3 = 153 passed**。
+原 3 项与新增 8 项一起验收，当前工程累计 174 项。
 
 ## 4. 验收
 
+1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（05.3 收口时 153）
+uv run pytest tests/memory/test_ch05_03_consolidate.py tests/memory/test_merge_audit.py -q
+```
+
+2. 在同目录运行累计回归。
+
+```bash
+make test
+```
+
+3. 检查代码。
+
+```bash
 make lint
 ```
 
@@ -95,7 +115,7 @@ make lint
 | 2 `merge_duplicates` | ✅ | 保留 priority 高的 |
 | 3 `resolve_conflict` | ✅ | 输家 priority=0、pin=False，仍可查到 |
 | 4 `settle_decay` | ✅ | 30 天减半；用过不衰减；≤0.25 归档 |
-| 5 3 个用例 | ✅ | 153 passed |
+| 5 原 3 项与新增 8 项 | ✅ | 174 passed |
 
 ## 5. 完整化与边界
 

@@ -1,10 +1,14 @@
 # 第 05.2 章　召回、快照与注入
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 05.2](./学习卡-05.2.md)** · 上一章：[05.1 长期记忆写入：atom 与 namespace](../01-长期记忆写入：atom 与 namespace/README.md) · 下一章：[05.3 巩固、冲突与治理](../03-巩固、冲突与治理/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 05.2](./学习卡-05.2.md)** · 上一章：[05.1 长期记忆写入：atom 与 namespace](../01-长期记忆写入：atom%20与%20namespace/README.md) · 下一章：[05.3 巩固、冲突与治理](../03-巩固、冲突与治理/README.md)
 
 **一句话**：用本轮问题去记忆里打分，取 top_k；装进预算时从末尾丢非置顶；每一次注入都记一张快照，供事后对照「模型当时看到了什么」。
 
-本章**新建 1 个模块**，收口线从 147 涨到 **150 passed**。
+本章定向 4 项，从空目录累建至此共 163 项。
+
+从 05.1 读到的 atom 带有来源。召回器用内容、摘要、pin 和优先级选入模型；`format_atoms_block` 只格式化展示字段。`recall_snapshots` 持久记录当轮选中的 ID、查询、时间和序号；被预算裁掉的 ID 只保存在本次 `last_snapshot`。这张表无法代替合并前的原文快照。
+
+沿用同一个 SQLite 连接实例化 MemoryStore 和 MemoryRecall。先观察 source 如何随 atom 读回，再观察模型块只包含正文或摘要。测试在外层 BEGIN 后构造召回器并注入，使用另一连接确认未提交的快照不可见。 [验证召回与来源隔离](./03-验证召回与来源隔离.md)
 
 ## 0. 前置与目录结构
 
@@ -22,7 +26,8 @@
 packages/harness/agentflowbot/memory/
 └── ⏩ recall.py                   recall_snapshots 表 / RecallHit / RecallSnapshot / MemoryRecall
 tests/memory/
-└── ⏩ test_ch05_02_recall.py      3 个用例
+├── ⏩ test_ch05_02_recall.py      3 个用例
+└── ⏩ test_recall_source.py
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -57,7 +62,7 @@ tests/memory/
 | 2 | `recall()` | 零分排除，置顶例外；分数相同按 priority | `memory/store.py:178` |
 | 3 | `memory_block` 预算 | 装不下从末尾丢非置顶 | `memory/facade.py:317` |
 | 4 | 快照表 | 记 atom_ids / dropped_ids / seq | `memory/recall_snapshot.py:27` |
-| 5 | 3 个用例 | 150 passed | — |
+| 5 | 原 3 项与新增 1 项 | 163 passed | — |
 
 ### 2.2 文件页
 
@@ -65,6 +70,7 @@ tests/memory/
 |---|---|---|
 | `recall.py` | [01 召回与快照](./01-召回与快照.md) | `RecallHit`、`RecallSnapshot`、`MemoryRecall.recall`、`memory_block`、`snapshots`、`last_snapshot` |
 | `test_ch05_02_recall.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_recall_source.py` | [验证召回与来源隔离](./03-验证召回与来源隔离.md) | 验证召回与来源隔离 |
 
 ## 3. 内嵌测试
 
@@ -76,13 +82,25 @@ tests/memory/
 | 2 | `test_block_respects_budget_and_records_snapshot` | 超预算；快照没记 | 块 ≤ 预算；dropped_ids 记录；seq=1 |
 | 3 | `test_no_match_returns_empty_block` | 没命中却注入了东西 | 返回空串 |
 
-**147 + 3 = 150 passed**。
+原 3 项与新增 1 项一起验收，当前工程累计 163 项。
 
 ## 4. 验收
 
+1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（05.2 收口时 150）
+uv run pytest tests/memory/test_ch05_02_recall.py tests/memory/test_recall_source.py -q
+```
+
+2. 在同目录运行累计回归。
+
+```bash
+make test
+```
+
+3. 检查代码。
+
+```bash
 make lint
 ```
 
@@ -94,7 +112,7 @@ make lint
 | 2 `recall()` | ✅ | 零分排除，置顶例外；分数相同按 priority |
 | 3 `memory_block` 预算 | ✅ | 装不下从末尾丢非置顶 |
 | 4 快照表 | ✅ | 记 atom_ids / dropped_ids / seq |
-| 5 3 个用例 | ✅ | 150 passed |
+| 5 原 3 项与新增 1 项 | ✅ | 163 passed |
 
 ## 5. 完整化与边界
 

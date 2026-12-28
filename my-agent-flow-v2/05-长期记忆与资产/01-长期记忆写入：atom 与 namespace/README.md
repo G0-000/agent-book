@@ -4,7 +4,13 @@
 
 **一句话**：一条记忆 = 一行 atom：内容、摘要、抽屉（namespace）、层级、种类、置顶、优先级、活力；同抽屉同内容只存一条。
 
-本章**新建 1 个模块**，收口线从 144 涨到 **147 passed**。
+本章定向 7 项，从空目录累建至此共 159 项。
+
+先区分三个问题。`layer=user` 回答记忆属于哪一层，`source=message:m1` 回答首次写入依据哪个外部记录，合并事件的 `reason` 将在 05.3 解释保留方如何选出。调用者只应传入自己确实持有的消息或笔记引用。旧行缺证据时保留 SQL NULL，后续重述不会改写首次来源。出处字段本身不能证明内容真实。
+
+按顺序完成事务页、存储页、原测试和来源测试。先看连接上谁决定提交，再迁移表、实现 upsert。向相同 namespace 重述同一事实时核对两件事：摘要可以更新，首次来源仍是入库时的值。 [写事务与保存点](./00-写事务与保存点.md) · [验证原始来源与旧库](./03-验证原始来源与旧库.md)
+
+2026-12-28 源码对照：EvoFlow `remember` 把调用者的 source 传给 `upsert_atom`。本章将可空来源保存在首次插入的行。无来源的旧文本继续标为未知。[remember](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/memory/facade.py#L22) · [upsert_atom](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/memory/store.py#L178)
 
 ## 0. 前置与目录结构
 
@@ -20,10 +26,12 @@
 
 ```text
 packages/harness/agentflowbot/memory/
+├── ⏩ transaction.py
 ├── ✅ facade.py                   02.4 已有
 └── ⏩ store.py                    atoms 表 / MemoryStore
 tests/memory/
-└── ⏩ test_ch05_01_store.py       3 个用例
+├── ⏩ test_ch05_01_store.py       3 个用例
+└── ⏩ test_memory_source.py
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
@@ -46,7 +54,7 @@ tests/memory/
 | 取舍 | 本章选择 | 代价 | 什么时候换 |
 |---|---|---|---|
 | SQLite vs 向量库 | SQLite 关键词 | 不懂语义 | 06 篇 |
-| 硬删除 vs 归档 | `delete_atom` 硬删，归档在 05.3 | 需要审计时改为软删 | — |
+| 硬删除 vs 归档 | `delete_atom` 硬删，归档在 05.3 | 05.3 用独立事件保存合并前正文 | — |
 
 ## 2. 最小实现 {#implementation}
 
@@ -57,14 +65,16 @@ tests/memory/
 | 1 | 建表 `atoms` | 含 settled_at | `memory/store.py:85` |
 | 2 | `upsert_atom` | 同 namespace 同内容返回已有 id 并更新字段 | `memory/store.py:178` |
 | 3 | `list_atoms` 排序 + `touch` | pin 优先、priority 降序 | — |
-| 4 | 3 个用例 | 147 passed | — |
+| 4 | 原 3 项与新增 4 项 | 159 passed | — |
 
 ### 2.2 文件页
 
 | 文件 | 页 | 关键符号 |
 |---|---|---|
+| `transaction.py` | [写事务与保存点](./00-写事务与保存点.md) | 写事务与保存点 |
 | `store.py` | [01 记忆存储](./01-记忆存储.md) | `atom_row_to_dict`、`MemoryStore`、`upsert_atom`、`get_atom`、`list_atoms`、`delete_atom`、`touch`、`namespaces` |
 | `test_ch05_01_store.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_memory_source.py` | [验证原始来源与旧库](./03-验证原始来源与旧库.md) | 验证原始来源与旧库 |
 
 ## 3. 内嵌测试
 
@@ -72,17 +82,29 @@ tests/memory/
 
 | # | 用例 | 挡什么错 | 关键断言 |
 |---|---|---|---|
-| 1 | `test_atom_has_namespace_and_fields` | atom 缺字段 | 13 个字段齐全，namespace 正确 |
+| 1 | `test_atom_has_namespace_and_fields` | atom 缺字段 | namespace、layer、kind、pin 与 vitality 符合写入 |
 | 2 | `test_same_content_is_deduplicated_and_updated` | 重复内容堆了两条 | 返回同 id；summary 被更新 |
 | 3 | `test_pin_and_priority_order_and_delete` | 排序错；删除返回值 | 置顶在前；`delete_atom` 返回 True/False |
 
-**144 + 3 = 147 passed**。
+原 3 项与新增 4 项一起验收，当前工程累计 159 项。
 
 ## 4. 验收
 
+1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（05.1 收口时 147）
+uv run pytest tests/memory/test_ch05_01_store.py tests/memory/test_memory_source.py -q
+```
+
+2. 在同目录运行累计回归。
+
+```bash
+make test
+```
+
+3. 检查代码。
+
+```bash
 make lint
 ```
 
@@ -93,7 +115,7 @@ make lint
 | 1 建表 `atoms` | ✅ | 含 settled_at |
 | 2 `upsert_atom` | ✅ | 同 namespace 同内容返回已有 id 并更新字段 |
 | 3 `list_atoms` 排序 + `touch` | ✅ | pin 优先、priority 降序 |
-| 4 3 个用例 | ✅ | 147 passed |
+| 4 原 3 项与新增 4 项 | ✅ | 159 passed |
 
 ## 5. 完整化与边界
 
