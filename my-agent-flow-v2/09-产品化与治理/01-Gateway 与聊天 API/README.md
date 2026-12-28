@@ -210,7 +210,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
-原测试应见两轮回答和四条归档。再运行第三个文件页的三项边界测试，分别区分热检查点、冷表回填、失败和取消，再完成第四个文件页的 7 项恢复回归，最后运行累计测试。
+原测试应见两轮回答和四条归档。再运行第三个文件页的三项边界测试，分别区分热检查点、冷表回填、失败和取消，再完成第四个文件页的 8 项恢复回归，最后运行累计测试。
 
 ```bash
 uv run pytest -q
