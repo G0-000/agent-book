@@ -72,6 +72,12 @@ uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_t
 uv run pytest tests/chapters/test_business_registration.py -q -s
 ```
 
+10. 在 backend 从受保护入口验证模拟登记与跨进程恢复，预期 19 项。
+
+```bash
+uv run pytest tests/chapters/test_registration_entry.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -87,6 +93,7 @@ uv run pytest tests/chapters/test_business_registration.py -q -s
 | [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
 | [10.10 每个用户请求的工具批次](10-每个用户请求的工具批次/README.md#implementation) | 单次请求额度、批内恢复与最终回执配对 |
 | [10.11 业务幂等与崩溃重放](11-业务幂等与崩溃重放/README.md#implementation) | 同库登记、恢复时回放原回执 |
+| [10.12 受信请求与持久恢复](12-受信请求与持久恢复/README.md#implementation) | 请求归属、稳定身份、进程互斥和回执交接 |
 
 ## v1 参考
 
@@ -107,3 +114,4 @@ uv run pytest tests/chapters/test_business_registration.py -q -s
 - [10.9　知识库删除与活动索引](09-%E7%9F%A5%E8%AF%86%E5%BA%93%E5%88%A0%E9%99%A4%E4%B8%8E%E6%B4%BB%E5%8A%A8%E7%B4%A2%E5%BC%95/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.9.md)
 - [10.10　每个用户请求的工具批次](10-每个用户请求的工具批次/学习卡-10.10.md)
 - [10.11　业务幂等与崩溃重放](11-业务幂等与崩溃重放/学习卡-10.11.md)
+- [10.12　受信请求与持久恢复](12-受信请求与持久恢复/学习卡-10.12.md)

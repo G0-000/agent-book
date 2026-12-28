@@ -121,6 +121,10 @@ def validate(reader):
                         "implementation": impl, "implementation_sha256": snapshot[impl],
                         "test_files": {p: snapshot[p] for p in paths},
                         "same_selection": focused == selected, "runs": [info for _, info in reports]})
+    # 最后一次快照还要对照实际文件，防止后续手改脱离逐章记录。
+    backend = reader / "my-agent-flow/backend"
+    for target, checksum in state.items():
+        require(digest(backend / target) == checksum, f"末章文件与写入记录有差异: {target}")
     return results
 
 
