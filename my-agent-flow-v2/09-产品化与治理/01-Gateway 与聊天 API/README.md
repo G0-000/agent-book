@@ -12,7 +12,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**　第二工程已从基线累建至 08.6。保留原 86 项回归和当前目录。以下三步分别新增应用库、图检查点和 HTTP 入口，每步给出读者要保存的完整文件或针对前一步的差异。
+**前置**　第二工程已从基线累建至 08.6。保留原 86 项回归和当前目录。以下四步依次新增应用库、图检查点、HTTP 入口和失败轮次恢复，每步给出读者要保存的完整文件或针对前一步的差异。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
@@ -48,6 +48,7 @@ HTTP路由将请求转成图输入，再把图事件编码给客户端；_histor
 1. [建立会话与有序消息表](./01-会话表与消息顺序.md)。从一条 HTTP 请求辨认会话键；用数据库事务给同一线程的记录排序。
 2. [装配检查点并判断恢复来源](./02-检查点与恢复来源.md)。比较活跃图与空图：前者追加新问题，后者从持久表取可见历史。
 3. [接入请求、取消和流终态](./03-请求和流的终态.md)。把模型创建留在请求阶段，成功后才追加助手消息。本章树为 my-agent-flow/backend 下的 packages/harness/myagentflow/{config,persistence,agents/checkpointer,session_execution}、app/gateway/{main.py,routers/chat.py} 和 tests/chapters/。
+4. [补交失败轮次，再开始下一问](./04-未完成轮次与幂等恢复.md)。在图先于归档提交时核对 run_id，并验证热读、重启与并发。
 
 **源码阅读顺序**　2026-12-28 核对。先从 [EvoFlow 的 create_app](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/app.py#L343) 看应用如何装载路由，再沿 my-agent-flow 提交 `f528881` 的 `backend/app/gateway/routers/chat.py` 读 chat → _prepare_turn → _initial_state → stream_graph。练习在本地单用户入口保留这一读回顺序，用已有模型图返回 SSE，暂不挂载工具审批和远端代理。最后读[旧笔记“在 FastAPI 中实现流式 SSE”](../../../agent-learning/chapter_22_deployment/04_streaming_concurrency.md)解释为什么回答过程中出错仍可能看到 HTTP 200。试改变一条只存在于表中的正文，分别预测热读和冷读的模型输入，再用第三步的测试核对。
 
@@ -209,7 +210,7 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
-原测试应见两轮回答和四条归档。再运行第三个文件页的三项边界测试，分别区分热检查点、冷表回填、失败和取消，最后运行累计测试。
+原测试应见两轮回答和四条归档。再运行第三个文件页的三项边界测试，分别区分热检查点、冷表回填、失败和取消，再完成第四个文件页的 7 项恢复回归，最后运行累计测试。
 
 ```bash
 uv run pytest -q

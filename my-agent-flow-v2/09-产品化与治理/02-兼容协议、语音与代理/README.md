@@ -48,6 +48,7 @@ CompatIn处理外部请求形状，completions转换输入并取回结果。相�
 
 1. [准备记忆库存储和事务](./01-记忆库与事务.md)
 2. [装配可消费的后台线程](./02-归档待办与工作线程.md)
+3. [在实际图工具执行后验证恢复](./03-恢复时不重复工具执行.md)。核对持久待办、图消息 ID 和文件写入次数。
 
 
 在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用第二工程的起步骨架。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
