@@ -472,3 +472,5 @@ uv run pytest tests/chapters/test_ch11_05_eval.py tests/chapters/test_reservatio
 | invalid_structure 或 mismatch | 前者核对 JSON 键、数量字段类型，后者检查执行的业务决策和数值 |
 
 此处验证了本地固定任务的评估器、数据追溯及比较门槛。真实用户样本的收集与覆盖、人工复标一致性、模型裁判与人的一致性、费用和线上告警仍待单独验证。
+
+下一章继续使用这里的第二工程，建立独立知识库并验证无效替换后的原始字节。[10.6 持久向量与失败写入](../06-持久向量与失败写入/README.md)

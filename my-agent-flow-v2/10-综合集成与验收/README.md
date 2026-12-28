@@ -34,6 +34,12 @@ uv run pytest tests/chapters/test_session_wal_copy.py tests/chapters/test_sessio
 uv run pytest tests/chapters/test_ch11_05_eval.py tests/chapters/test_reservation_eval.py -q
 ```
 
+4. 在第二工程的 backend 核对 float32 BLOB、失败批次、重开和坏行，共 16 项。
+
+```bash
+uv run pytest tests/chapters/test_persistent_vector_contract.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -43,6 +49,7 @@ uv run pytest tests/chapters/test_ch11_05_eval.py tests/chapters/test_reservatio
 | [10.3 发布、回归与运维](./03-%E5%8F%91%E5%B8%83%E3%80%81%E5%9B%9E%E5%BD%92%E4%B8%8E%E8%BF%90%E7%BB%B4/README.md) | [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md) |
 | [10.4 SQLite 备份与恢复](./04-SQLite备份与恢复/README.md) | 活动 WAL、快照切点、失败中止、校验和新进程读回 |
 | [10.5 离线逐题回归](./05-离线逐题回归/README.md) | 固定题集、逐题对照和进程门槛 |
+| [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、维度登记、整批回滚与遗留数据诊断 |
 
 ## v1 参考
 
