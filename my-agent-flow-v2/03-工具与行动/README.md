@@ -1,42 +1,81 @@
 # 第 03 篇　工具与行动
 
-[上一篇](../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96/README.md)
+[上一篇](../02-上下文与短期记忆/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../04-运行状态与持久化/README.md)
 
-学习阶段为「逐个加功能」。先让 echo 的错误参数在写入前停止，再将同一校验接入中间件与 MCP 工具，最后区分参数合法和策略允许。
+**一句话**：注册表是唯一入口：参数先按声明校验再进函数，调用要穿过中间件链，宿主文件只能在工作区内读写，外部工具默认不接，写操作默认要审批。
 
-**本篇从哪里开始：** 打开 [03.1 工具协议与注册](01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
+本篇在 `AgentFlowBot` 新建 **1 个包 `tools/` 的 8 个模块**（`schema` / `middleware` / `host` / `background` / `browser` / `mcp` / `policy` / `discovery`），重写 `tools/registry.py`，改 `agents/lead_agent/graph.py`，收口线从 101 涨到 **132 passed**。
 
-## 先学原理，再写代码
+## 0. 前置与目录结构
 
-先读[《工具契约与异步执行》](../知识进阶/03-工具契约与异步执行.md)，建立本篇输入输出、调用链、设计取舍与故障定位方法；再按下方章节累积实现。专题中的进阶方案会明确标出，不能将其当作已实现能力。
+**前置**：02 篇全部（`build_graph` / `run_once` / `default_registry` / `maybe_persist`）。
 
-## 运行与验收
+**本篇结束后你能**：
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
+- 说清 `validate_args` 为什么在函数执行前拦住嵌套参数，错误路径怎么定位到 `filters.tags[1]`
+- 画出 `invoke_chain` 的「外层先入后出」顺序，并解释短路时核心函数为什么不会执行
+- 用 `Workspace.resolve()` 拒掉 `../` 和符号链接两种越界
+- 解释 MCP 工具名为什么是 `mcp__server__tool`、`allow=None` 为什么等于一个都不接
+- 跑通一次「未批准被拦 → 批准 → 同 call_id 重放 → 只执行一次」
+- 让模型先 `search_tools`，下一轮才看到目标工具的 schema
 
-执行目录：`my-agent-flow/backend`
+**本篇目录结构**（相对 `AgentFlowBot/`；⏩ 本篇新建，✏️ 本篇修改，✅ 已有）
 
-```bash
-uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch03_08_discovery.py tests/chapters/test_plugin_entry.py -q
+```text
+AgentFlowBot/backend/
+├── packages/harness/agentflowbot/
+│   ├── ⏩ tools/
+│   │   ├── schema.py                      03.1 参数校验
+│   │   ├── registry.py（重写）            03.1 校验 + 可见性 + 中间件管线
+│   │   ├── middleware.py                   03.2 中间件链 / 审计 / 黑名单
+│   │   ├── host.py                         03.3 工作区与文件工具
+│   │   ├── background.py                   03.4 后台任务与快照
+│   │   ├── browser.py                      03.5 浏览器会话
+│   │   ├── mcp.py                          03.6 MCP 装配 / 插件 / Skills
+│   │   ├── policy.py                       03.7 策略 / 审批单 / 审批中间件
+│   │   └── discovery.py                    03.8 工具搜索与按轮绑定
+│   └── ✏️ agents/lead_agent/graph.py       03.8 discovery / call_id / PermissionError 回灌
+└── tests/tools/                            8 个测试文件，31 个用例
 ```
 
-分别核对输入错误时函数调用次数、图回灌的 ID、MCP 假客户端的调用记录以及临时工作区的文件行为。03.7 先核对原动作快照，再沿 [04.1 聊天接线](../04-运行状态与持久化/01-消息与会话持久化/README.md) 和 [04.3 取消与并发](../04-运行状态与持久化/03-运行生命周期与事件/README.md) 验证同一工具批次继续执行。
+## 1. 功能与知识点
 
-## 章节
+| 章 | 功能 | 一句话知识点 |
+|---|---|---|
+| [03.1 工具协议与注册](./01-工具协议与注册/README.md) | `validate_args` 在函数执行前拦住不合规参数；`ToolRegistry.invoke` 成唯一入口 | 错误带路径；`validate=False` 时嵌套不合规也进不了函数 |
+| [03.2 工具分发与中间件](./02-工具分发与中间件/README.md) | `invoke_chain` 包住核心函数；审计只记元数据 | 外层先入后出；短路时核心函数执行 0 次 |
+| [03.3 宿主边界与直接执行](./03-宿主边界与直接执行/README.md) | `Workspace` 限死根目录，文件工具只返回错误文本 | `../` 与符号链接越界都被拒 |
+| [03.4 后台任务与输出快照](./04-后台任务与输出快照/README.md) | `BackgroundTasks.submit` 返回 task_id，输出按行收集可快照 | 失败是状态不是崩溃；快照是尾部切片 |
+| [03.5 浏览器与 Computer-Use](./05-浏览器与 Computer-Use/README.md) | 先 observe 得到元素 id，再 act；每个 action 先落事件再改状态 | 无效 action 状态不变但事件有记录 |
+| [03.6 MCP、插件与 Skills](./06-MCP、插件与 Skills/README.md) | `assemble_mcp_tools` 按白名单装配；插件声明与实际注册必须一致 | `allow=None` 一个都不接；远端 schema 本地照样校验 |
+| [03.7 权限、沙箱与审批](./07-权限、沙箱与审批/README.md) | `PolicyEngine.decide` → `ApprovalStore` 出票 → 批准后同 call_id 重放执行 | 未批准被拦；批准单只能消费一次 |
+| [03.8 工具搜索与按轮绑定](./08-工具搜索与按轮绑定/README.md) | `ToolDiscovery.search` 命中后 `reveal`，`schemas_for_turn()` 下一轮才绑定 | 猜名调不可见工具 → PermissionError 回灌；处理函数执行 0 次 |
 
-| 章节 | 对应知识 |
-|---|---|
-| [03.1 工具协议与注册](./01-%E5%B7%A5%E5%85%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E6%B3%A8%E5%86%8C/README.md) | [agent_learning · 可发现的工具契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_tools/03_custom_tools.md) |
-| [03.2 工具分发与中间件](./02-%E5%B7%A5%E5%85%B7%E5%88%86%E5%8F%91%E4%B8%8E%E4%B8%AD%E9%97%B4%E4%BB%B6/README.md) | [agent_learning · 中间件的进入与退出](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langchain/08_production_patterns.md) |
-| [03.3 宿主边界与直接执行](./03-%E5%AE%BF%E4%B8%BB%E8%BE%B9%E7%95%8C%E4%B8%8E%E7%9B%B4%E6%8E%A5%E6%89%A7%E8%A1%8C/README.md) | [agent_learning · 工作区和动作权限](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/03_permission_sandbox.md) |
-| [03.4 后台任务与输出快照](./04-%E5%90%8E%E5%8F%B0%E4%BB%BB%E5%8A%A1%E4%B8%8E%E8%BE%93%E5%87%BA%E5%BF%AB%E7%85%A7/README.md) | [agent_learning · 后台状态与输出引用](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
-| [03.5 浏览器与 Computer-Use](./05-%E6%B5%8F%E8%A7%88%E5%99%A8%E4%B8%8E%20Computer-Use/README.md) | [agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md) |
-| [03.6 MCP、插件与 Skills](./06-MCP%E3%80%81%E6%8F%92%E4%BB%B6%E4%B8%8E%20Skills/README.md) | [agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md) |
-| [03.7 权限、沙箱与审批](./07-%E6%9D%83%E9%99%90%E3%80%81%E6%B2%99%E7%AE%B1%E4%B8%8E%E5%AE%A1%E6%89%B9/README.md) | [agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) |
-| [03.8 工具搜索与按轮绑定](./08-工具搜索与按轮绑定/README.md) | 运行级发现、下一次绑定、批内猜名和审批 |
+## 2. 运行与验收
 
-## v1 参考
+```bash
+cd /Users/main/AgentFlowBot/backend
+make test      # 132 passed（本篇开始时 101）
+make lint      # All checks passed!
+```
 
-- [03-工具深化与上下文控制](../../my-agent-flow/03-工具深化与上下文控制/README.md)
-- 用法：v1 第 03 部分：工具宿主、中间件、后台命令、浏览器桥。
-- 注意：v1 是实现手册，v2 只借它的源码核对与文件地图；不要把 v1 的章节编号当成 v2 的学习顺序。
+| 章 | 验收看到什么 | 状态 |
+|---|---|---|
+| 03.1 | 返回 `[]`；两条错误都带字段名 | ✅ 108 passed |
+| 03.2 | 记录顺序精确匹配；核心执行 0 次 | ✅ 111 passed |
+| 03.3 | 两种都抛 ValueError，且错误不含真实路径；写后读回一致；列目录含该文件 | ✅ 114 passed |
+| 03.4 | 立刻返回 id；快照只有 last_n 行；status=failed，error 有文本 | ✅ 117 passed |
+| 03.5 | click link 后当前页面 url 变化；状态不变；events 有一条 failed | ✅ 120 passed |
+| 03.6 | `server_of(qualified_tool_name(s, t)) == s`；allow=None → 0；allow=['a'] → 只装 a | ✅ 125 passed |
+| 03.7 | 核心 0 次；pending 1 张；直接 DENY，无票 | ✅ 130 passed |
+| 03.8 | `schemas_for_turn()` 第一次不含、第二次含；处理函数 0 次；回灌含「search_tools」 | ✅ 132 passed |
+
+## 3. 与 EvoFlow 的差异（记账）
+
+| 项 | EvoFlow（v1.3.70 / 1.4.0） | 本篇 | 何时补 |
+|---|---|---|---|
+| 参数校验器 | `tools/minimal_schema.py` + `arg_coerce.py`（会尝试纠偏） | `schema.py` 只校验不纠偏，不合规直接回错误文本 | 需要容错时再加 coerce 层 |
+| 工具目录 | `tools/tool_catalog.py:127 _core_tool_names` 分层 | `registry.set_visible()` 一层可见集合 | 09 篇按角色分层 |
+| 审批 | `execution_security/` 四模块 + `agents/tool_approval_resume.py` 跨进程恢复 | `policy.py` 内存审批单 + 同进程重放 | 04 篇后把审批单落库 |
+| MCP 客户端 | `mcp/client.py:11 build_server_params` 真连 stdio/HTTP | `FakeMcpClient` 假客户端 | 接真 MCP 时换 client，装配逻辑不变 |
+| 浏览器 | Playwright / Computer-Use 真驱动 | `BrowserSession` 内存假页面 | 08 篇接真浏览器 |
