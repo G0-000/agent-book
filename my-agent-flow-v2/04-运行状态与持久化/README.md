@@ -22,6 +22,12 @@ uv run pytest tests/chapters/test_ch04_01_readback.py tests/chapters/test_ch02_0
 
 这个实验验证已提交事件的重开与回放。实时写入、取消和图节点恢复由相应的原仓或仿写测试覆盖。
 
+2. 在同一个 `my-agent-flow/backend` 目录运行 HTTP 审批回归。先到的继续请求执行一次，后到者收到冲突，取消的请求只留下用户消息。
+
+```bash
+uv run pytest tests/chapters/test_http_approval_continue.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |

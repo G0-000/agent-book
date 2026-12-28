@@ -27,7 +27,7 @@ my-agent-flow/
     │       ├── context/model_request_token_estimate.py
     │       ├── config/{__init__.py,app_config.py}
     │       ├── models/{__init__.py,factory.py,providers/stub.py}
-    │       └── runtime/{__init__.py,events.py,streaming.py}
+    │       └── runtime/{__init__.py,events.py,tool_batch.py,streaming.py}
     ├── app/gateway/main.py
     └── tests/{__init__.py,test_stage_baseline.py,test_stage_admission.py,chapters/}
 ```
@@ -443,6 +443,68 @@ def invoke_for_turn(model, messages, *, with_tools: bool, request_budget=None, s
 
 工具注册表和执行器都可调用用户提供的函数。一次调用失败仍要用原 call_id 生成 ToolMessage，供模型结束或纠正本轮；观察器只在工具成功后调用。错误已投递给调用方，另记同一堆栈会重复记录工具数据。
 
+### 让一个工具批次可以停下来
+
+同一条模型消息可以含多个工具。执行到第二个工具时，前一个结果只保存在节点的局部变量里。从头重跑这个节点会再次执行第一个工具。先创建驱动器：节点每次 `yield` 一个仍待调用的函数，驱动器用 `send` 交回一个取结果的函数，节点在原来的异常处理范围内调用它；同步入口直接执行，异步入口在线程中执行阻塞函数。到 03.7，HTTP 任务会安装自己的等待器，暂停时释放工作线程并保留生成器位置。
+
+`my-agent-flow/backend/packages/harness/myagentflow/runtime/tool_batch.py`
+
+```python
+# my-agent-flow/backend/packages/harness/myagentflow/runtime/tool_batch.py
+"""一、文件说明
+    逐个驱动图节点产生的工具调用。等待期间保留生成器位置和先前结果。
+二、目录结构
+    runtime/tool_batch.py（本文件），runtime/streaming.py（可见事件）。
+三、关键方法
+    tool_node 为 LangGraph 提供同步、异步两个入口。异步 HTTP 调用可以安装审批等待器。
+"""
+import asyncio
+from contextvars import ContextVar
+
+from langchain_core.runnables import RunnableConfig, RunnableLambda
+
+# 每个图任务继承自己的上下文；不把执行器、协程或回调写进检查点。
+approval_waiter = ContextVar("approval_waiter", default=None)
+
+
+turn_events = ContextVar("turn_events", default=None)
+
+
+def tool_node(make_batch):
+    """驱动同一个生成器；业务层在 yield 处接收结果，或按原约定处理工具异常。"""
+    def sync(state, config: RunnableConfig):
+        batch = make_batch(state, config)
+        try:
+            call = next(batch)
+            while True:
+                # 交回可调用对象，节点在自己的 try 内取值并处理异常。
+                call = batch.send(call)
+        except StopIteration as end:
+            return end.value
+        finally:
+            batch.close()
+
+    async def asynchronous(state, config: RunnableConfig):
+        batch = make_batch(state, config)
+        try:
+            call = next(batch)
+            while True:
+                waiter = approval_waiter.get()
+                task = asyncio.create_task(waiter(call) if waiter else asyncio.to_thread(call))
+                # result() 在原节点内解包成功值或抛出原异常；外层取消仍传给子任务。
+                await asyncio.gather(task, return_exceptions=True)
+                call = batch.send(task.result)
+        except StopIteration as end:
+            return end.value
+        finally:
+            # 取消直接退出。已经运行的同步工具按原工具契约收尾。
+            batch.close()
+
+    return RunnableLambda(sync, afunc=asynchronous)
+```
+
+然后创建图。把执行器调用包在局部函数里，在每项成功后再登记产物和工具结果，最后让两个入口共用同一批次循环。
+
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 
 ```python
@@ -458,6 +520,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
+from myagentflow.runtime.tool_batch import tool_node
 
 logger = logging.getLogger(__name__)
 
@@ -481,7 +544,7 @@ def build_graph(
         reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
         return {"messages": [reply]}
 
-    def call_tools(state: AgentState, config: RunnableConfig) -> dict:
+    def call_tools(state: AgentState, config: RunnableConfig):
         last = state["messages"][-1]
         configurable = (config or {}).get("configurable", {})
         thread_id = str(configurable.get("thread_id") or "")
@@ -495,14 +558,19 @@ def build_graph(
             try:
                 if not isinstance(args, dict):
                     raise TypeError("工具调用 args 必须是对象")
-                if tool_executor is not None:
-                    output = tool_executor.execute(
-                        name, args, thread_id=thread_id, run_id=run_id,
-                        tool_call_id=call_id,
-                        metadata={"approval_id": approval_id} if approval_id else None,
-                    )
-                else:
-                    output = tools.call(name, args)
+
+                def invoke(grant=approval_id, *, resumed=False, name=name, args=args, call_id=call_id):
+                    """再次进入时使用原工具、参数和调用编号，仅由服务器补上批准单号。"""
+                    if tool_executor is not None:
+                        return tool_executor.execute(
+                            name, args, thread_id=thread_id, run_id=run_id,
+                            tool_call_id=call_id,
+                            metadata={"approval_id": grant, "resumed": resumed} if grant else None,
+                        )
+                    return tools.call(name, args)
+
+                read_result = yield invoke
+                output = read_result()
             except Exception as exc:
                 content = f"ERROR: {type(exc).__name__}: {exc}"
             else:
@@ -541,7 +609,7 @@ def build_graph(
     if tools is None:
         graph.add_edge("call_model", END)
     else:
-        graph.add_node("tools", call_tools)
+        graph.add_node("tools", tool_node(call_tools))
         graph.add_node("close_budget", close_budget)
         graph.add_conditional_edges("call_model", route, {"tools": "tools", "close_budget": "close_budget", END: END})
         graph.add_edge("close_budget", END)
@@ -607,6 +675,7 @@ from typing import Any
 from langchain_core.messages import AIMessage
 
 from myagentflow.runtime.events import EventStream
+from myagentflow.runtime.tool_batch import turn_events
 
 logger = logging.getLogger(__name__)
 
@@ -629,7 +698,7 @@ async def stream_graph(
     should_cancel: Callable[[], bool] | None = None,
     on_cancel: Callable[[], None] | None = None,
 ) -> AsyncIterator[str]:
-    events = EventStream()
+    events = turn_events.get() or EventStream()
     final_message = None
     try:
         async for raw in graph.astream_events(payload, config=config, version="v2"):

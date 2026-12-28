@@ -22,6 +22,8 @@
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
+新增验收文件位于 `my-agent-flow/backend/tests/chapters/test_http_approval_first.py`，暂停点使用 03.7 创建的 `app/gateway/approval_turns.py`。
+
 ## 1. 功能与知识点
 
 ### 功能
@@ -400,6 +402,8 @@ def delete_sessions_by_thread_id(thread_id: str, *, conn: sqlite3.Connection | N
 
 #### 聊天入口、历史回读和双写
 
+先挂载 03.7 的继续路由，在写用户消息之前调用 `require_idle`。建图和读取历史各执行一次。用 `start_turn` 保存运行与流迭代器。首次响应可以在 `approval_pending` 提前结束，此时消息表只有提问；批准后把原线程和单号提交给 `/api/chat/continue`，同一个图将工具结果发回模型，只有最终回答进入助手归档。重发提问在运行存续期间返回 409。
+
 历史回填发生在选定本轮初态时。没有状态读取接口、图显式关闭检查点、或成功读到空快照时，才使用消息表。存储读取报错应停止这一轮；把读错当空会把已归档的旧消息再次送入仍有状态的图。
 
 `my-agent-flow/backend/app/gateway/routers/chat.py`
@@ -426,7 +430,10 @@ from myagentflow.models import factory
 from myagentflow.runtime.streaming import stream_graph
 from pydantic import BaseModel
 
+from app.gateway import approval_turns
+
 router = APIRouter()
+router.include_router(approval_turns.router)
 logger = logging.getLogger(__name__)
 
 
@@ -553,6 +560,7 @@ def create_chat_graph():
 async def chat(body: ChatIn) -> StreamingResponse:
     from uuid import uuid4
 
+    approval_turns.require_idle(body.thread_id)
     graph = create_chat_graph()
     config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id, "run_id": uuid4().hex}}
     history = _history_from_table(body.thread_id)
@@ -562,9 +570,12 @@ async def chat(body: ChatIn) -> StreamingResponse:
     def on_final(text: str) -> None:
         _safe_append(body.thread_id, "assistant", text)
 
-    return StreamingResponse(
-        stream_graph(graph, state, config, on_final=on_final),
-        media_type="text/event-stream",
+    from myagentflow.sandbox.approvals import get_approval_store
+
+    run_id = config["configurable"]["run_id"]
+    return approval_turns.start_turn(
+        body.thread_id, run_id, stream_graph(graph, state, config, on_final=on_final),
+        lambda: get_approval_store().cancel_run(run_id),
     )
 ```
 
@@ -1114,6 +1125,73 @@ def test_unreadable_checkpoint_does_not_seed_history():
 
 ```bash
 uv run pytest tests/chapters/test_checkpoint_read_error.py -q
+```
+
+### 第一次跑通 HTTP 审批
+
+在测试目录创建下面的文件。模型和预览函数均只用内存，真实 HTTP、图、执行器和消息表共同验证一个动作只执行一次。
+
+`my-agent-flow/backend/tests/chapters/test_http_approval_first.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_http_approval_first.py
+"""04.1 验证首个聊天入口能在同一运行继续，用户问题只归档一次。"""
+import json
+
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, ToolMessage
+from myagentflow.mcp import assembly
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.tools.registry import ToolSpec
+
+from app.gateway.main import create_app
+from app.gateway.routers import chat
+
+
+def test_pause_then_finish(monkeypatch, tmp_path):
+    """模型只策划一次；检查原 tool_call_id、处理次数和双端消息表。"""
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "course.db"))
+    db.reset_db()
+    calls = []
+
+    class Model:
+        """首轮要求预览，读到结果后生成可归档的回答。"""
+        def bind_tools(self, tools):
+            return self
+
+        def invoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                assert messages[-1].tool_call_id == "draft"
+                return AIMessage(content="完成")
+            calls.append("model")
+            return AIMessage(content="", tool_calls=[{"id": "draft", "name": "mcp__lab__preview", "args": {}}])
+
+    def install(registry):
+        """注册只写内存的函数，保留权限中间件与执行器的真实装配。"""
+        registry.register(ToolSpec("mcp__lab__preview", "预览", {}, lambda: calls.append("handler")))
+
+    monkeypatch.setattr(chat, "create_chat_model", Model)
+    monkeypatch.setattr(assembly, "register_configured_mcp_tools", install)
+    try:
+        with TestClient(create_app()) as client:
+            res = client.post("/api/chat", json={"thread_id": "first-http", "text": "预览"})
+            assert "event: approval_pending" in res.text
+            data = json.loads(next(s[6:] for s in res.text.splitlines() if s.startswith("data: ")))
+            ticket = {"thread_id": "first-http", "approval_id": data["approval_id"]}
+            assert calls == ["model"]
+            assert client.post("/api/approvals/" + ticket["approval_id"], json={"decision": "approved"}).status_code == 200
+            assert "event: done" in client.post("/api/chat/continue", json=ticket).text
+        assert calls == ["model", "handler"]
+        assert [m["content"] for m in list_messages("first-http")] == ["预览", "完成"]
+    finally:
+        db.reset_db()
+```
+
+在 `my-agent-flow/backend` 执行，预期一项通过。若有 pending 而没有最终消息，检查客户端是否把原单号提交到继续路由。
+
+```bash
+uv run pytest tests/chapters/test_http_approval_first.py -q
 ```
 
 ## 4. 验收

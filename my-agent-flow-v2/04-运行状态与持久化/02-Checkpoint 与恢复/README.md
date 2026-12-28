@@ -642,7 +642,7 @@ __all__ = ["checkpointer_context", "get_checkpointer", "reset_checkpointer"]
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -130,7 +130,9 @@
+@@ -142,7 +142,9 @@
      register_shell(tools)
      register_configured_mcp_tools(tools)
      executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])

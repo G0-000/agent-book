@@ -16,7 +16,7 @@
 
 - `packages/harness/myagentflow/session_execution/` 中的 `lifecycle.py`。
 - `app/gateway/routers/` 中的 `chat.py`。
-- `tests/chapters/` 中的 `test_ch02_02_lifecycle.py`。
+- `tests/chapters/` 中的 `test_ch02_02_lifecycle.py` 和 `test_http_approval_continue.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -167,7 +167,12 @@ class RunRegistry:
 | 4 | `app/gateway/routers/chat.py` | start/cancel/finish 接线 | `_RUNS`、`/chat/cancel` |
 | 5 | `backend/tests/chapters/test_ch02_02_lifecycle.py` | 注册表和 HTTP 边界 | 10 个用例 |
 
-### 2.5 为什么不用「一个全局 run 状态机」
+### 2.5 暂停时谁持有运行
+
+从 POST /api/chat 进入 running；工具请求审批时发 approval_pending，图仍占有该线程，工具次数为零。批准接口只改变单据。继续请求只需 thread_id、approval_id；原任务重新进入策略检查，通过后才执行工具。下一次调用仍可能需要新的审批。最终文本归档后进入 finished。
+
+同一个单号再次或并发领取返回 409。拒绝、到期或取消结束等待，释放线程且不写助手消息。单据到点使用 deadline 的半开区间；未入场的动作在处理函数前还会核对一次。主动取消已开始的同步外部动作只能请求停止，不能撤销已发生的效果。重启丢失协程、运行与单据；已有消息表或 SQLite 检查点无法重建这个等待器。
+
 
 状态机要先定义所有迁移边；当前只有「running → 三终态」，用 `status` 字符串 + 白名单就够。加超时扫描时再考虑显式状态机。
 
@@ -184,7 +189,7 @@ class RunRegistry:
 ```diff
 --- a/app/gateway/routers/chat.py
 +++ b/app/gateway/routers/chat.py
-@@ -3,14 +3,20 @@
+@@ -12,17 +12,23 @@
 
  import logging
 
@@ -200,13 +205,16 @@ class RunRegistry:
 +from myagentflow.tools.builtins.shell import stop_background_command
  from pydantic import BaseModel
 
+ from app.gateway import approval_turns
+
  router = APIRouter()
+ router.include_router(approval_turns.router)
 +_RUNS = RunRegistry()
 +_LINKS = BackgroundRunLinks()
  logger = logging.getLogger(__name__)
 
 
-@@ -132,7 +137,7 @@
+@@ -144,27 +150,66 @@
      executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
      from myagentflow.agents.checkpointer import get_checkpointer
 
@@ -215,9 +223,10 @@ class RunRegistry:
 
 
  @router.post("/chat")
-@@
+ async def chat(body: ChatIn) -> StreamingResponse:
 -    from uuid import uuid4
 -
+     approval_turns.require_idle(body.thread_id)
      graph = create_chat_graph()
 -    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id, "run_id": uuid4().hex}}
 +    config = {"configurable": {"thread_id": body.thread_id, "approval_id": body.approval_id}}
@@ -232,12 +241,12 @@ class RunRegistry:
 
      def on_final(text: str) -> None:
          _safe_append(body.thread_id, "assistant", text)
+-
+-    from myagentflow.sandbox.approvals import get_approval_store
+-
+-    run_id = config["configurable"]["run_id"]
 +        _RUNS.finish(run.run_id, "finished")
-
--    return StreamingResponse(
--        stream_graph(graph, state, config, on_final=on_final),
--        media_type="text/event-stream",
--    )
++
 +    def abort_run(status: str) -> None:
 +        try:
 +            get_approval_store().cancel_run(run.run_id)
@@ -246,7 +255,9 @@ class RunRegistry:
 +            _RUNS.finish(run.run_id, status)
 +
 +    def on_cancel() -> None:
-+        abort_run("cancelled")
++        if run.status == "running":
++            _RUNS.cancel(run.run_id)
++            abort_run("cancelled")
 +
 +    async def generate():
 +        try:
@@ -260,7 +271,11 @@ class RunRegistry:
 +            if run.status == "running":
 +                on_cancel()
 +
-+    return StreamingResponse(generate(), media_type="text/event-stream")
+     return approval_turns.start_turn(
+-        body.thread_id, run_id, stream_graph(graph, state, config, on_final=on_final),
+-        lambda: get_approval_store().cancel_run(run_id),
++        body.thread_id, run.run_id, generate(), on_cancel, lambda: _RUNS.is_cancelled(run.run_id)
+     )
 +
 +
 +class CancelIn(BaseModel):
@@ -274,6 +289,7 @@ class RunRegistry:
 +        raise HTTPException(status_code=404, detail="没有可取消的运行")
 +    get_approval_store().cancel_run(run.run_id)
 +    _LINKS.cancel_run(run.run_id, stop_background_command)
++    await approval_turns.stop_waiting(body.thread_id, run.run_id)
 +    return {"ok": True, "run_id": run.run_id}
 ```
 
@@ -607,6 +623,254 @@ def test_reopen_after_unparseable_call(tmp_path, monkeypatch):
     finally:
         db.reset_db()
         reset_checkpointer()
+```
+
+### 核对继续、冲突与取消
+
+创建测试时，先准备仅记录 plan、mark、预览及 answer 的替身，再从首段 SSE 取单号。阻塞预览处理函数能让第二个继续请求在第一个仍在运行时到达。最后从真实消息表检查问题和回答的条数。
+
+`my-agent-flow/backend/tests/chapters/test_http_approval_continue.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_http_approval_continue.py
+"""一、文件说明
+    从本地 HTTP 聊天、决定、继续和取消入口驱动真实图与策略，仅替换模型和外部工具。
+二、覆盖
+    双工具批次、并发领取、错误身份/参数、拒绝、到期和取消，使用处理函数次数和实际消息表验收。
+三、运行
+    uv run pytest tests/chapters/test_http_approval_continue.py -q
+"""
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, ToolMessage
+from myagentflow.agents.checkpointer import reset_checkpointer
+from myagentflow.mcp import assembly
+from myagentflow.models import factory
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.sandbox import approvals
+from myagentflow.tools.registry import ToolSpec
+
+from app.gateway.main import create_app
+from app.gateway.routers import chat
+
+TOOL = "mcp__lesson__preview"
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch, record_property):
+    """每次建立独立的消息库、检查点、审批时钟和记录器。事件控制并发顺序。"""
+    for name in ("MYAF_DB_PATH", "MYAF_MEMORY_DB", "MYAF_WORKSPACE", "MYAF_DATA_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "")
+    config = tmp_path / "config.yaml"
+    config.write_text("models: [{name: stub, vendor: stub, use: 'myagentflow.models.providers.stub:StubChatModel', model: stub}]\nprimary_model: stub\n")
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    clock = [100.0]
+    monkeypatch.setattr(approvals, "_STORE", approvals.ApprovalStore(clock=lambda: clock[0]))
+    counts = []
+    entered, release = Event(), Event()
+    release.set()
+
+    class Model:
+        """一次提出两个工具调用，读到原批次结果后直接作答。"""
+        def bind_tools(self, schemas):
+            return self
+
+        def invoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                assert [m.tool_call_id for m in messages[-2:]] == ["first", "second"]
+                counts.append("answer")
+                return AIMessage(content="收到 " + messages[-1].content)
+            counts.append("plan")
+            return AIMessage(content="", tool_calls=[
+                {"id": "first", "name": "lesson_mark", "args": {}},
+                {"id": "second", "name": TOOL, "args": {"value": ["原稿"]}},
+            ])
+
+    def preview(value):
+        """只有走到真实注册表的处理函数才加一；并发测试在这里暂时阻塞。"""
+        counts.append(value)
+        entered.set()
+        assert release.wait(5)
+        return value[0]
+
+    def register(registry):
+        """本地计数函数代替远端服务；审批策略、分发和消息归档仍走项目代码。"""
+        registry.register(ToolSpec("lesson_mark", "标记", {}, lambda: counts.append("mark")))
+        registry.register(ToolSpec(TOOL, "预览", {}, preview))
+
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    monkeypatch.setattr(assembly, "register_configured_mcp_tools", register)
+    reset_checkpointer()
+    db.reset_db()
+    try:
+        with TestClient(create_app()) as client:
+            yield client, counts, clock, entered, release
+    finally:
+        record_property("handler_trace", json.dumps(counts, ensure_ascii=False))
+        release.set()
+        reset_checkpointer()
+        db.reset_db()
+
+
+def pause(client, thread="demo"):
+    """从真实首段 SSE 取回服务端颁发的编号，尚无最终回答。"""
+    response = client.post("/api/chat", json={"thread_id": thread, "text": "预览"})
+    assert response.status_code == 200 and "event: approval_pending" in response.text, response.text
+    assert "event: done" not in response.text
+    frame = next(part for part in response.text.split("\n\n") if "event: approval_pending" in part)
+    data = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+    run = chat._RUNS.active_for_thread(thread)
+    assert data["run_id"] == run.run_id
+    return run, {"thread_id": thread, "approval_id": data["approval_id"]}
+
+
+def decide(client, ticket, decision="approved", **fields):
+    """旧决定接口支持省略 run_id；传入时必须与单据一致。"""
+    return client.post("/api/approvals/" + ticket["approval_id"], json={"decision": decision, **fields})
+
+
+def resume(client, ticket, **fields):
+    """继续入口接受严格的请求体。"""
+    return client.post("/api/chat/continue", json={**ticket, **fields})
+
+
+def test_resume_runs_original_batch_once(lab):
+    """先到者进入处理函数，后到者在首个请求仍未返回时得到冲突。"""
+    client, counts, _, entered, release = lab
+    run, ticket = pause(client)
+    assert counts == ["plan", "mark"]
+    assert resume(client, ticket).status_code == 409
+    assert decide(client, ticket).json()["status"] == "approved"
+    release.clear()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(resume, client, ticket)
+        try:
+            assert entered.wait(5)
+            assert resume(client, ticket).status_code == 409
+        finally:
+            release.set()
+        response = first.result(timeout=5)
+    assert "event: done" in response.text
+    assert resume(client, ticket).status_code == 409
+    assert run.status == "finished" and chat._RUNS.active_for_thread("demo") is None
+    assert counts == ["plan", "mark", ["原稿"], "answer"]
+    assert [row["content"] for row in list_messages("demo")] == ["预览", "收到 原稿"]
+
+
+@pytest.mark.parametrize("ending", ["rejected", "expired", "cancel_pending", "cancel_approved"])
+def test_closed_approval_never_enters_handler(lab, ending):
+    """拒绝、到点或撤销后处理次数为零，线程释放，消息表只有最初的问题。"""
+    client, counts, clock, _, _ = lab
+    run, ticket = pause(client)
+    if ending in {"expired", "cancel_approved"}:
+        assert decide(client, ticket).json()["status"] == "approved"
+    if ending == "rejected":
+        assert decide(client, ticket, "rejected").json()["status"] == "rejected"
+    elif ending == "expired":
+        clock[0] = approvals.get_approval_store().get(ticket["approval_id"]).deadline
+    else:
+        assert client.post("/api/chat/cancel", json={"thread_id": "demo"}).status_code == 200
+    assert resume(client, ticket).status_code == 409
+    assert counts == ["plan", "mark"]
+    assert run.status == "cancelled" and chat._RUNS.active_for_thread("demo") is None
+    assert [row["content"] for row in list_messages("demo")] == ["预览"]
+
+
+def test_thread_run_and_args_cannot_replace_pause(lab):
+    """两条真实运行交叉提交单号，原单仍可由原线程继续一次。"""
+    client, counts, _, _, _ = lab
+    first, ticket = pause(client, "one")
+    other, second = pause(client, "two")
+    assert decide(client, ticket, run_id=other.run_id).status_code == 409
+    assert decide(client, ticket, run_id=first.run_id).status_code == 200
+    assert resume(client, second, approval_id=ticket["approval_id"]).status_code == 409
+    for extra in ({"args": {"value": ["改稿"]}}, {"tool": "lesson_mark"}, {"run_id": other.run_id}):
+        assert resume(client, ticket, **extra).status_code == 422
+    assert counts == ["plan", "mark", "plan", "mark"]
+    assert "event: done" in resume(client, ticket).text
+    assert decide(client, second, "rejected").status_code == 200
+    assert counts == ["plan", "mark", "plan", "mark", ["原稿"], "answer"]
+
+
+def test_idle_expiry_finishes_without_another_request(lab, monkeypatch):
+    """无人点击继续时也释放占用；用可控时钟把截止边界安排在开始等待的一刻。"""
+    client, counts, clock, _, _ = lab
+    store = approvals.get_approval_store()
+    ended = Event()
+    states = []
+    finish = chat._RUNS.finish
+
+    def timeout(ticket):
+        """用与建单相同的时钟触发定时器到点分支。"""
+        clock[0] = store.get(ticket).deadline
+        return 0
+
+    def observe(run_id, status="finished"):
+        """记录真实收尾调用，用事件等候，无需猜测后台图的调度时间。"""
+        finish(run_id, status)
+        states.append(status)
+        ended.set()
+
+    monkeypatch.setattr(store, "remaining", timeout)
+    monkeypatch.setattr(chat._RUNS, "finish", observe)
+    response = client.post("/api/chat", json={"thread_id": "idle-expiry", "text": "预览"})
+    assert "event: approval_pending" in response.text
+    assert ended.wait(5) and states == ["cancelled"]
+    assert counts == ["plan", "mark"]
+    assert [row["content"] for row in list_messages("idle-expiry")] == ["预览"]
+
+
+def test_run_cancel_signal_prevents_approved_resume(lab):
+    """在撤单前已经存在的运行取消信号也足以阻止继续。"""
+    client, counts, _, _, _ = lab
+    run, ticket = pause(client)
+    assert decide(client, ticket).json()["status"] == "approved"
+    assert chat._RUNS.cancel(run.run_id)
+    assert resume(client, ticket).status_code == 409
+    assert counts == ["plan", "mark"] and run.status == "cancelled"
+
+
+def test_cancel_during_registration_revokes_late_ticket(lab, monkeypatch):
+    """取消抵达建单之前，让已在工作线程中的策略返回，检验单号和工具次数。"""
+    client, counts, _, _, _ = lab
+    entered, release, created = Event(), Event(), Event()
+    store = approvals.get_approval_store()
+    register = store.pending_for
+
+    def delayed(*args):
+        """两个事件把取消请求精确安插在建单之前。"""
+        entered.set()
+        assert release.wait(5)
+        ap = register(*args)
+        created.set()
+        return ap
+
+    monkeypatch.setattr(store, "pending_for", delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(client.post, "/api/chat", json={"thread_id": "early-cancel", "text": "预览"})
+        try:
+            assert entered.wait(5)
+            run = chat._RUNS.active_for_thread("early-cancel")
+            assert client.post("/api/chat/cancel", json={"thread_id": "early-cancel"}).status_code == 200
+        finally:
+            release.set()
+        response = first.result(timeout=5)
+    assert created.wait(5) and "event: approval_pending" not in response.text
+    assert counts == ["plan", "mark"] and run.status == "cancelled"
+    assert store.list_pending(run.run_id) == []
+```
+
+在 `my-agent-flow/backend` 执行。合法继续只有一个预览；拒绝、过期、两种取消各为零，换线程、附带替换参数及并发后到者被拒绝。
+
+```bash
+uv run pytest tests/chapters/test_http_approval_continue.py -q
 ```
 
 ## 4. 验收

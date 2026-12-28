@@ -16,6 +16,7 @@
 
 - `packages/harness/myagentflow/sandbox/` 中的 `policy.py`、`approvals.py`。
 - `packages/harness/myagentflow/agents/middlewares/` 中的 `policy.py`。
+- `app/gateway/approval_turns.py` 保存图任务与当前输出队列。
 - `app/gateway/routers/` 中的 `approvals.py`。
 - `app/gateway/` 中的 `main.py`。
 - `tests/chapters/` 中的 `test_ch03_07_mcp_policy.py`、`test_ch03_07_policy.py`、`test_ch06_03_approvals.py`。
@@ -30,7 +31,7 @@
 
 1. **三档判定**：`deny → ask → allow`，先判危险模式，再判写操作。顺序反了会出现「写操作已批准，但命令其实是 `rm -rf /`」。
 2. **deny**：`rm -rf /`、fork bomb、`mkfs/dd if=`、`curl … | sh` 直接 `PolicyDenied`，工具不执行。
-3. **ask**：写盘特征（`> /`、`tee`、`sed -i`）生成审批单；无批准单抛 `ApprovalRequired(approval_id)`。图把 configurable 里的运行编号与审批编号交给执行器。HTTP 再次提交聊天会新开 run，无法续用上一轮的批准。
+3. **ask**：写盘特征（`> /`、`tee`、`sed -i`）生成审批单；无批准单抛 `ApprovalRequired(approval_id)`。图把 configurable 里的运行编号与审批编号交给执行器。04.1 将把本章的暂停点接入聊天，04.3 再接入运行取消。
 4. **审批单**：`ApprovalStore` 按 `run_id + tool + args` 复用 pending；`resolve()` 只有 `approved/rejected`，终态不可改。
 5. **API**：`GET /api/approvals?run_id=`、`POST /api/approvals/{id}`；404/409/400 各自区分。
 6. **run 取消连带作废**：`cancel_run(run_id)` 把该 run 仍有效的 pending 与 approved 单据置 `cancelled`。
@@ -288,6 +289,11 @@ class ApprovalStore:
             entry.expire(self._now())
             return entry.view()
 
+    def remaining(self, approval_id: str) -> float:
+        """用建单的同一时钟计算等待秒数；超时仍由执行前校验裁决。"""
+        with self._lock:
+            return max(0.0, self._items[approval_id].deadline - self._now())
+
     def list_pending(self, run_id: str | None = None) -> list[Approval]:
         with self._lock:
             now = self._now()
@@ -417,6 +423,15 @@ class PolicyMiddleware(Middleware):
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
 
+        # HTTP 续办再次核准，不因等待期间白名单改变而跳过原审批。
+        if (getattr(request, "metadata", {}) or {}).get("resumed"):
+            if tool in _SHELL_TOOLS and evaluate(str(args.get("command") or "")).decision is Decision.deny:
+                raise PolicyDenied("危险命令不能续办")
+            grant = self.store.approved_call(request.metadata["approval_id"], request.run_id, tool, args)
+            if grant is None:
+                raise PolicyDenied("原审批已失效或调用不匹配")
+            return handler(replace(request, tool_call={**request.tool_call, "args": grant.args}))
+
         # 外部 MCP 工具默认不可信：白名单 = config.yaml 的 mcp.allow，
         # 环境变量 MYAF_MCP_ALLOW 只做运行时追加（两处取并集）；名单外必须先审批。
         if tool.startswith(_MCP_PREFIX):
@@ -475,7 +490,219 @@ class PolicyMiddleware(Middleware):
 
 当前选异常，把恢复列进完整化；**不能声称「审批流已端到端闭环」**。
 
-### 2.7 审批 HTTP 入口
+### 2.7 安装服务器保存的暂停点
+
+先读 EvoFlow 的 `tool_approval_pause_registry.py` 中按线程标记暂停的函数，再读 `tool_approval_resume.py` 如何构造恢复指令。旧笔记《审批与恢复》的“核心思路”解释了为什么决定与恢复要分两步。本课扩展选择保留活图协程。它在同一进程内保存原 run、工具调用和已完成的批次位置，等待期间不占用工具工作线程。源码核对版本为 400459d13（2026-12-28）。[暂停登记](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/tool_approval_pause_registry.py) · [恢复请求](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/agents/tool_approval_resume.py)
+
+1. 在 `app/gateway/` 创建下列模块。先定义只接受线程和单号的请求体；多出的工具、参数或运行号会得到 422。
+
+`my-agent-flow/backend/app/gateway/approval_turns.py`
+
+```python
+# my-agent-flow/backend/app/gateway/approval_turns.py
+"""一、文件说明
+    本地单进程网关保存仍在执行的图协程。审批只切换 SSE 响应，图、工具批次和 run 不重建。
+二、目录结构
+    gateway/approval_turns.py（本文件），routers/chat.py（启动和取消），routers/approvals.py（决定）。
+三、关键方法
+    start_turn 启动图；execute 在原工具调用处让出事件循环；continue_chat 原子领取下一段输出。
+"""
+import asyncio
+from collections.abc import AsyncIterator, Callable
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from myagentflow.agents.middlewares.policy import ApprovalRequired, PolicyDenied
+from myagentflow.runtime.events import EventStream
+from myagentflow.runtime.tool_batch import approval_waiter, turn_events
+from myagentflow.sandbox.approvals import get_approval_store
+from pydantic import BaseModel, ConfigDict
+
+router = APIRouter()
+
+
+class ContinueIn(BaseModel):
+    """客户端只回传展示过的单号和线程，不提交可执行内容。"""
+    model_config = ConfigDict(extra="forbid")
+    thread_id: str
+    approval_id: str
+```
+
+2. 在同一文件末尾追加运行对象。生产者持有图，HTTP 每次只读取自己领到的队列。等待器捕获需要审批的异常，把单号发到首段 SSE 并结束该响应；继续时唤醒同一个调用闭包。等待到点、人工拒绝和断开活动流进入清理分支。
+
+`my-agent-flow/backend/app/gateway/approval_turns.py`
+
+```python
+
+
+class _Turn:
+    """一个图任务与当前 HTTP 响应之间的桥；所有状态迁移发生在网关事件循环。"""
+
+    def __init__(self, thread_id, run_id, on_abort, should_cancel):
+        self.thread_id = thread_id
+        self.run_id = run_id
+        self.on_abort = on_abort
+        self.should_cancel = should_cancel
+        self.output = asyncio.Queue()
+        self.events = EventStream()
+        self.credit = asyncio.Semaphore(1)
+        self.waiting = None
+        self.signal = None
+
+    def abort_graph(self):
+        """取消根任务；只取消子节点可能被图转换成自然结束，引发错误归档。"""
+        self.task.cancel()
+        raise asyncio.CancelledError
+
+    async def execute(self, call):
+        """只挂起要求审批的调用；在等待人时释放工作线程，先前工具的结果仍在图节点内。"""
+        def first_attempt():
+            # 取消可能发生在同步策略建单期间。即使等待该线程的协程已关闭，
+            # 迟到的审批也随原 run 作废。
+            try:
+                return call()
+            except ApprovalRequired:
+                if self.should_cancel():
+                    get_approval_store().cancel_run(self.run_id)
+                raise
+
+        if self.should_cancel():
+            self.abort_graph()
+        try:
+            return await asyncio.to_thread(first_attempt)
+        except ApprovalRequired as exc:
+            approval_id = exc.approval_id
+        store = get_approval_store()
+        ap = store.get(approval_id)
+        if self.should_cancel() or ap is None or ap.run_id != self.run_id or ap.status not in {"pending", "approved"}:
+            self.abort_graph()
+        self.waiting = approval_id
+        self.signal = asyncio.get_running_loop().create_future()
+        # 先登记再发布。None 结束本段 HTTP 响应；生产图事件的任务继续存活。
+        self.output.put_nowait(self.events.emit(
+            "approval_pending", thread_id=self.thread_id, run_id=self.run_id,
+            approval_id=approval_id,
+        ).to_sse())
+        self.output.put_nowait(None)
+        try:
+            await asyncio.wait_for(self.signal, timeout=store.remaining(approval_id))
+        except TimeoutError:
+            self.abort_graph()
+        if self.should_cancel():
+            self.abort_graph()
+        try:
+            # 原调用闭包提供工具、参数与 tool_call_id；策略在 handler 前再次核对完整快照。
+            return await asyncio.to_thread(call, approval_id, resumed=True)
+        except (ApprovalRequired, PolicyDenied):
+            self.abort_graph()
+
+    async def produce(self, stream):
+        """生产者拥有图的生命周期；终态或取消后移除引用并结束最后一个响应。"""
+        event_token = turn_events.set(self.events)
+        token = approval_waiter.set(self.execute)
+        try:
+            async for chunk in stream:
+                # 一个普通帧在途即可；人审信号和结束标记不受慢客户端阻塞。
+                await self.credit.acquire()
+                self.output.put_nowait((chunk, self.credit))
+        except asyncio.CancelledError:
+            self.on_abort()
+            self.output.put_nowait(self.events.emit("cancelled").to_sse())
+        finally:
+            try:
+                await stream.aclose()
+            finally:
+                turn_events.reset(event_token)
+                approval_waiter.reset(token)
+                _active.pop(self.thread_id, None)
+                self.output.put_nowait(None)
+
+    def response(self):
+        """绑定此时的队列，旧响应结束后不能取消已交给下一请求的运行。"""
+        output = self.output
+
+        async def frames():
+            try:
+                while (frame := await output.get()) is not None:
+                    if isinstance(frame, tuple):
+                        frame, credit = frame
+                        credit.release()
+                    yield frame
+            finally:
+                if output is self.output and self.waiting is None and not self.task.done():
+                    await self.stop()
+
+        return StreamingResponse(frames(), media_type="text/event-stream")
+
+    async def stop(self):
+        """等待图的 finally 完成后，才允许同一线程再启动。"""
+        if not self.task.cancelling():
+            self.task.cancel()
+        await self.task
+```
+
+3. 最后追加进程内登记和继续路由。领取前同时检查线程、单号、原 run 和决定；摘下待领取单号到唤醒之间没有 await，两个请求只能一个成功。工具入口还会重新读钟并校验动作快照。
+
+`my-agent-flow/backend/app/gateway/approval_turns.py`
+
+```python
+
+
+_active: dict[str, _Turn] = {}
+
+
+def require_idle(thread_id: str):
+    """首次写用户消息前检查线程，避免争用请求污染归档。"""
+    if thread_id in _active:
+        raise HTTPException(409, "该线程仍有活跃运行")
+
+
+def start_turn(thread_id: str, run_id: str, stream: AsyncIterator, on_abort: Callable,
+               should_cancel: Callable[[], bool] = lambda: False):
+    """与 continue_chat 共用网关事件循环；从登记到启动之间没有 await。"""
+    require_idle(thread_id)
+    turn = _Turn(thread_id, run_id, on_abort, should_cancel)
+    _active[thread_id] = turn
+    turn.task = asyncio.create_task(turn.produce(stream))
+    return turn.response()
+
+
+async def stop_waiting(thread_id: str, run_id: str):
+    """活动流沿用原取消信号；暂停流没有新图事件，必须主动唤醒并释放。"""
+    turn = _active.get(thread_id)
+    if turn and turn.run_id == run_id and turn.waiting:
+        await turn.stop()
+
+
+async def discard_decision(approval_id: str, run_id: str):
+    """人工拒绝或过期决定立即结束持有该单的暂停图。"""
+    for turn in list(_active.values()):
+        if turn.run_id == run_id and turn.waiting == approval_id:
+            await turn.stop()
+            return
+
+
+@router.post("/chat/continue")
+async def continue_chat(body: ContinueIn):
+    """原子领取暂停点。首个请求在让出事件循环前摘下单号，重复领取返回 409。"""
+    turn = _active.get(body.thread_id)
+    if turn is None or turn.waiting != body.approval_id:
+        raise HTTPException(409, "没有匹配的暂停点")
+    ap = get_approval_store().get(body.approval_id)
+    if turn.should_cancel() or ap is None or ap.run_id != turn.run_id or ap.status not in {"approved", "pending"}:
+        await turn.stop()
+        raise HTTPException(409, "审批已失效")
+    if ap.status == "pending":
+        raise HTTPException(409, "等待审批决定")
+    if turn.signal.done():
+        raise HTTPException(409, "暂停点已到期")
+    turn.output = asyncio.Queue()
+    turn.waiting = None
+    turn.signal.set_result(None)
+    return turn.response()
+```
+
+### 2.8 审批 HTTP 入口
 
 把 API 接入 03.5 已建立的应用入口。编辑 `main.py` 的 `create_app()`：保留 CUA 路由，再挂载审批路由。测试使用同一个 `create_app()`，同时确认两组路由都存在。
 
@@ -486,6 +713,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+
+from app.gateway.approval_turns import discard_decision
 
 router = APIRouter()
 
@@ -521,7 +750,7 @@ def list_approvals(run_id: str = "") -> dict:
 
 
 @router.post("/approvals/{approval_id}")
-def decide(approval_id: str, body: DecisionIn) -> dict:
+async def decide(approval_id: str, body: DecisionIn) -> dict:
     """批准或拒绝。404=单子不存在，409=已是终态，400=决定值非法。"""
     ap = _store().get(approval_id)
     if ap is None:
@@ -534,6 +763,8 @@ def decide(approval_id: str, body: DecisionIn) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if ap.status in {"rejected", "expired"}:
+        await discard_decision(ap.id, ap.run_id)
     return _to_dict(ap)
 ```
 
@@ -1099,7 +1330,7 @@ uv run pytest tests/chapters/test_ch03_07_mcp_policy.py tests/chapters/test_ch03
 
 ### 5.1 本章不做什么
 
-- 不做批准后的自动续跑；图测试在原 run 显式重试；HTTP 暂无恢复原 run 的入口。
+- 不做批准后的自动续跑；图测试在原 run 显式重试；04.1 装配后，可用 `POST /api/chat/continue` 明确领取同运行暂停点。
 - 不做 AST 级命令解析，正则挡不住改写形态。
 - 不做审批单持久化、租户隔离、超时事件。
 - 不提供「沙箱」隔离（容器/用户降权）；这里只有策略门。

@@ -790,6 +790,8 @@ class AgentState(TypedDict):
 
 工具注册表和执行器都可调用用户提供的函数。一次调用失败仍要用原 call_id 生成 ToolMessage，供模型结束或纠正本轮；观察器只在工具成功后调用。错误已投递给调用方，另记同一堆栈会重复记录工具数据。
 
+这次替换整份图文件时，保留基线的生成器与工具驱动器。批准继续后才收集产物，先前工具的观察回调不会再次运行。
+
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`
 ```python
 """工具图；成功工具结果产生 artifact 增量并通过 reducer 合并入状态。"""
@@ -805,6 +807,7 @@ from langgraph.graph import END, START, StateGraph
 from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 from myagentflow.artifacts.collect import collect_artifacts, merge_into
+from myagentflow.runtime.tool_batch import tool_node
 
 logger = logging.getLogger(__name__)
 
@@ -830,7 +833,7 @@ def build_graph(
             messages = [SystemMessage(content=background), *messages]
         return {"messages": [invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)]}
 
-    def call_tools(state: AgentState, config: RunnableConfig) -> dict:
+    def call_tools(state: AgentState, config: RunnableConfig):
         last = state["messages"][-1]
         configurable = (config or {}).get("configurable", {})
         thread_id = str(configurable.get("thread_id") or "")
@@ -845,14 +848,19 @@ def build_graph(
             try:
                 if not isinstance(args, dict):
                     raise TypeError("工具调用 args 必须是对象")
-                if tool_executor is not None:
-                    output = tool_executor.execute(
-                        name, args, thread_id=thread_id, run_id=run_id,
-                        tool_call_id=call_id,
-                        metadata={"approval_id": approval_id} if approval_id else None,
-                    )
-                else:
-                    output = tools.call(name, args)
+
+                def invoke(grant=approval_id, *, resumed=False, name=name, args=args, call_id=call_id):
+                    """再次进入时使用原工具、参数和调用编号，仅由服务器补上批准单号。"""
+                    if tool_executor is not None:
+                        return tool_executor.execute(
+                            name, args, thread_id=thread_id, run_id=run_id,
+                            tool_call_id=call_id,
+                            metadata={"approval_id": grant, "resumed": resumed} if grant else None,
+                        )
+                    return tools.call(name, args)
+
+                read_result = yield invoke
+                output = read_result()
             except Exception as exc:
                 content = f"ERROR: {type(exc).__name__}: {exc}"
             else:
@@ -895,7 +903,7 @@ def build_graph(
     if tools is None:
         graph.add_edge("call_model", END)
     else:
-        graph.add_node("tools", call_tools)
+        graph.add_node("tools", tool_node(call_tools))
         graph.add_node("close_budget", close_budget)
         graph.add_conditional_edges("call_model", route, {"tools": "tools", "close_budget": "close_budget", END: END})
         graph.add_edge("close_budget", END)
