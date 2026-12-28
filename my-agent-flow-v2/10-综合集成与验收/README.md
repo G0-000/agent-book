@@ -52,6 +52,12 @@ uv run pytest tests/chapters/test_vector_dataset_identity.py -q
 uv run pytest tests/chapters/test_owned_transactions.py -q
 ```
 
+7. 验证同 ID 重建、旧写者与迁移归档。
+
+```bash
+uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -64,6 +70,7 @@ uv run pytest tests/chapters/test_owned_transactions.py -q
 | [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、维度登记、整批回滚与遗留数据诊断 |
 | [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
 | [10.8 共享连接与嵌套事务](08-共享连接与嵌套事务/README.md#implementation) | 根提交、内层保存点、取消、实例复用与进程中断 |
+| [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
 
 ## v1 参考
 
