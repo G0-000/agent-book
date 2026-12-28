@@ -64,6 +64,12 @@ uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_turn_continuation.py -q
 ```
 
+9. 在第二工程 backend 逐项核对本地登记与跨进程重放。
+
+```bash
+uv run pytest tests/chapters/test_business_registration.py -q -s
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -78,6 +84,7 @@ uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_t
 | [10.8 共享连接与嵌套事务](08-共享连接与嵌套事务/README.md#implementation) | 根提交、内层保存点、取消、实例复用与进程中断 |
 | [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
 | [10.10 每个用户请求的工具批次](10-每个用户请求的工具批次/README.md#implementation) | 单次请求额度、批内恢复与最终回执配对 |
+| [10.11 业务幂等与崩溃重放](11-业务幂等与崩溃重放/README.md#implementation) | 同库登记、恢复时回放原回执 |
 
 ## v1 参考
 
@@ -97,3 +104,4 @@ uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_t
 - [10.8　共享连接与嵌套事务](08-%E5%85%B1%E4%BA%AB%E8%BF%9E%E6%8E%A5%E4%B8%8E%E5%B5%8C%E5%A5%97%E4%BA%8B%E5%8A%A1/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.8.md)
 - [10.9　知识库删除与活动索引](09-%E7%9F%A5%E8%AF%86%E5%BA%93%E5%88%A0%E9%99%A4%E4%B8%8E%E6%B4%BB%E5%8A%A8%E7%B4%A2%E5%BC%95/%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.9.md)
 - [10.10　每个用户请求的工具批次](10-每个用户请求的工具批次/学习卡-10.10.md)
+- [10.11　业务幂等与崩溃重放](11-业务幂等与崩溃重放/学习卡-10.11.md)
