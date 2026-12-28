@@ -651,7 +651,7 @@ def persist_wrap_up_result(
 @@ -134,10 +138,20 @@
      register_workspace_files(tools)
      register_shell(tools)
-     register_configured_mcp_tools(tools)
+     tools.defer(register_configured_mcp_tools(tools) or ())
 +    register_wrap_up_tool(tools)
      executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
      from myagentflow.agents.checkpointer import get_checkpointer
@@ -763,12 +763,12 @@ def merge_into(state: dict[str, dict[str, Any]], items: list[dict[str, Any]]) ->
 
 ### 2.9 图状态与工具节点完整接线
 
-先替换 `agents/lead_agent/state.py`，再替换 `agents/lead_agent/graph.py`。图仍沿用 03 篇工具执行流程；本章只增加 artifact reducer 和成功工具结果采集。这样同一轮多次工具调用及跨工具轮次都会保留先前产物。
+先替换 `agents/lead_agent/state.py`，再替换 `agents/lead_agent/graph.py`。图仍沿用 03 篇工具执行流程；保留 03.8 的发现名单、当轮绑定和批次上限，在此基础上增加 artifact reducer 和成功工具结果采集。这样同一轮多次工具调用及跨工具轮次都会保留先前产物。
 
 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/state.py`
 ```python
 """图状态：消息追加，产物按稳定键合并。"""
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
@@ -786,6 +786,10 @@ def merge_artifact_maps(
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     artifacts: Annotated[dict[str, dict[str, Any]], merge_artifact_maps]
+    # 每项按整值覆盖；在同一线程开始下一次 invoke 时由起点重置。
+    loaded_tools: NotRequired[list[str]]
+    bound_tools: NotRequired[list[str]]
+    tool_batches: NotRequired[int]
 ```
 
 工具注册表和执行器都可调用用户提供的函数。一次调用失败仍要用原 call_id 生成 ToolMessage，供模型结束或纠正本轮；观察器只在工具成功后调用。错误已投递给调用方，另记同一堆栈会重复记录工具数据。
@@ -808,6 +812,7 @@ from myagentflow.agents.lead_agent.history import invoke_for_turn
 from myagentflow.agents.lead_agent.state import AgentState
 from myagentflow.artifacts.collect import collect_artifacts, merge_into
 from myagentflow.runtime.tool_batch import tool_node
+from myagentflow.tools.discovery import SEARCH, DiscoveryRegistry, SearchHits
 
 logger = logging.getLogger(__name__)
 
@@ -823,15 +828,25 @@ def build_graph(
     on_tool_result: Callable[[str, dict[str, Any], Any, RunnableConfig], None] | None = None,
 ):
     graph = StateGraph(AgentState)
-    schemas = tools.schemas() if tools is not None else []
-    bound_model = model.bind_tools(schemas) if tools is not None else model
+    discovery = tools if isinstance(tools, DiscoveryRegistry) else None
 
     def call_model(state: AgentState, config: RunnableConfig) -> dict:
+        # 当前请求的声明同时交给预算检查和模型，工具回灌后会重新计算。
+        if discovery is not None:
+            schemas = discovery.visible_schemas(state.get("loaded_tools", []))
+        else:
+            schemas = tools.schemas() if tools is not None else []
+        bound_model = model.bind_tools(schemas) if tools is not None else model
         messages = state["messages"]
         background = (config or {}).get("configurable", {}).get("turn_memory")
         if background:
             messages = [SystemMessage(content=background), *messages]
-        return {"messages": [invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)]}
+        reply = invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
+        update = {"messages": [reply]}
+        if discovery is not None:
+            # 保存本次请求的准确名单。接下来一个批次的所有调用都核对这一份快照。
+            update["bound_tools"] = [s["function"]["name"] for s in schemas]
+        return update
 
     def call_tools(state: AgentState, config: RunnableConfig):
         last = state["messages"][-1]
@@ -839,6 +854,8 @@ def build_graph(
         thread_id = str(configurable.get("thread_id") or "")
         run_id = str(configurable.get("run_id") or "")
         approval_id = str(configurable.get("approval_id") or "")
+        bound = set(state.get("bound_tools", []))
+        loaded = set(state.get("loaded_tools", []))
         output_messages = []
         artifacts: dict[str, dict[str, Any]] = {}
         for call in getattr(last, "tool_calls", None) or []:
@@ -846,6 +863,8 @@ def build_graph(
             args = call.get("args", {})  # 保留错误输入，沿用 03.1 的失败回灌约定。
             call_id = str(call.get("id") or "")
             try:
+                if discovery is not None and name not in bound:
+                    raise KeyError("工具未绑定到本次模型请求")
                 if not isinstance(args, dict):
                     raise TypeError("工具调用 args 必须是对象")
 
@@ -861,6 +880,8 @@ def build_graph(
 
                 read_result = yield invoke
                 output = read_result()
+                if discovery is not None and name == SEARCH and isinstance(output, SearchHits):
+                    loaded.update(output.names)
             except Exception as exc:
                 content = f"ERROR: {type(exc).__name__}: {exc}"
             else:
@@ -875,7 +896,11 @@ def build_graph(
                     except Exception:
                         logger.exception("tool result observer failed: run=%s tool=%s", run_id, name)
             output_messages.append(ToolMessage(content=content, tool_call_id=call_id))
-        return {"messages": output_messages, "artifacts": artifacts}
+        update = {"messages": output_messages, "artifacts": artifacts}
+        if discovery is not None:
+            update["loaded_tools"] = sorted(loaded)
+            update["tool_batches"] = state.get("tool_batches", 0) + 1
+        return update
 
     def close_budget(state: AgentState) -> dict:
         # 将每个尚未执行的请求与错误结果配对，便于下一轮从检查点恢复。
@@ -890,6 +915,8 @@ def build_graph(
         last = state["messages"][-1]
         if not isinstance(last, AIMessage) or not last.tool_calls:
             return END
+        if discovery is not None:
+            return "tools" if state.get("tool_batches", 0) < max_tool_rounds else "close_budget"
         turns = 0
         for message in reversed(state["messages"][:-1]):
             if isinstance(message, HumanMessage):
@@ -899,7 +926,13 @@ def build_graph(
         return "tools" if turns < max_tool_rounds else "close_budget"
 
     graph.add_node("call_model", call_model)
-    graph.add_edge(START, "call_model")
+    if discovery is None:
+        graph.add_edge(START, "call_model")
+    else:
+        # START 只在新调用时重置；工具回边和审批后继续原调用都保留本轮结果。
+        graph.add_node("begin_discovery", lambda state: {"loaded_tools": [], "bound_tools": [], "tool_batches": 0})
+        graph.add_edge(START, "begin_discovery")
+        graph.add_edge("begin_discovery", "call_model")
     if tools is None:
         graph.add_edge("call_model", END)
     else:

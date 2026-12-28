@@ -17,7 +17,7 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_plugin_entry.py -q
+uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_02_argument_boundary.py tests/chapters/test_ch03_03_host_tools.py tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch03_06_schema_batch.py tests/chapters/test_ch03_07_policy.py tests/chapters/test_ch03_08_discovery.py tests/chapters/test_plugin_entry.py -q
 ```
 
 分别核对输入错误时函数调用次数、图回灌的 ID、MCP 假客户端的调用记录以及临时工作区的文件行为。03.7 先核对原动作快照，再沿 [04.1 聊天接线](../04-运行状态与持久化/01-消息与会话持久化/README.md) 和 [04.3 取消与并发](../04-运行状态与持久化/03-运行生命周期与事件/README.md) 验证同一工具批次继续执行。
@@ -33,6 +33,7 @@ uv run pytest tests/chapters/test_ch03_01_arguments.py tests/chapters/test_ch03_
 | [03.5 浏览器与 Computer-Use](./05-%E6%B5%8F%E8%A7%88%E5%99%A8%E4%B8%8E%20Computer-Use/README.md) | [agent_learning · 观察、动作、再观察](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/05_computer_use_agent.md) |
 | [03.6 MCP、插件与 Skills](./06-MCP%E3%80%81%E6%8F%92%E4%BB%B6%E4%B8%8E%20Skills/README.md) | [agent_learning · 工具协议、技能和插件](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/01_mcp_protocol.md) |
 | [03.7 权限、沙箱与审批](./07-%E6%9D%83%E9%99%90%E3%80%81%E6%B2%99%E7%AE%B1%E4%B8%8E%E5%AE%A1%E6%89%B9/README.md) | [agent_learning · 审批与恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/05_human_in_the_loop.md) |
+| [03.8 工具搜索与按轮绑定](./08-工具搜索与按轮绑定/README.md) | 运行级发现、下一次绑定、批内猜名和审批 |
 
 ## v1 参考
 

@@ -656,4 +656,4 @@ uv run pytest tests/tools/test_ch03_01_registry_body.py tests/tools/test_ch03_01
 
 ## 审计补充：工具全集与延迟发现 {#audit-deferred-tools}
 
-上游 `agents/lead_agent/agent.py::_refresh_deferred_registry_from_delta(all_tools, loaded_tools)` 刷新全量工具和已加载工具间的发现增量；`DeferredToolFilterMiddleware._filter_tools(ModelRequest)` 决定本次模型请求可见的 schema；`_handle_tool_search_result(ToolCallRequest, result)` 可返回 `Command` 更新图状态。注册存在、schema 对模型可见、发现后状态更新是三个不同观察点。搜索失败仍是工具失败，不可记作发现成功。仿写 `ToolRegistry.schemas()` 只列静态注册工具，没有延迟发现或 Command 更新；不加仿写实现。详见[覆盖矩阵 03.1](../../00-总览/过程记录/重编排框架与覆盖矩阵.md)。
+上游 `agents/lead_agent/agent.py::_refresh_deferred_registry_from_delta(all_tools, loaded_tools)` 刷新全量工具和已加载工具间的发现增量；`DeferredToolFilterMiddleware._filter_tools(ModelRequest)` 决定本次模型请求可见的 schema；`_handle_tool_search_result(ToolCallRequest, result)` 可返回 `Command` 更新图状态。注册存在、schema 对模型可见、发现后状态更新是三个不同观察点。搜索失败仍是工具失败，不可记作发现成功。本章先实现完整注册目录；[03.8 工具搜索与按轮绑定](../08-工具搜索与按轮绑定/README.md) 接续实现按运行发现、可见集更新与执行校验。详见[覆盖矩阵 03.1](../../00-总览/过程记录/重编排框架与覆盖矩阵.md)。

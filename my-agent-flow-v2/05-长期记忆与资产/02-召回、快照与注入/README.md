@@ -339,20 +339,31 @@ def record_thread_recall(
 ```diff
 --- a/packages/harness/myagentflow/agents/lead_agent/graph.py
 +++ b/packages/harness/myagentflow/agents/lead_agent/graph.py
-@@ -9,1 +9,1 @@
+@@ -6,5 +6,5 @@
+ from typing import Any
+
 -from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 +from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-@@ -34,3 +34,7 @@
+ from langchain_core.runnables import RunnableConfig
+ from langgraph.graph import END, START, StateGraph
+@@ -31,5 +31,5 @@
+     discovery = tools if isinstance(tools, DiscoveryRegistry) else None
+
 -    def call_model(state: AgentState) -> dict:
--        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
--        return {"messages": [reply]}
 +    def call_model(state: AgentState, config: RunnableConfig) -> dict:
+         # 当前请求的声明同时交给预算检查和模型，工具回灌后会重新计算。
+         if discovery is not None:
+@@ -38,5 +38,9 @@
+             schemas = tools.schemas() if tools is not None else []
+         bound_model = model.bind_tools(schemas) if tools is not None else model
+-        reply = invoke_for_turn(bound_model, state["messages"], with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
 +        messages = state["messages"]
 +        background = (config or {}).get("configurable", {}).get("turn_memory")
 +        if background:
 +            messages = [SystemMessage(content=background), *messages]
 +        reply = invoke_for_turn(bound_model, messages, with_tools=tools is not None, request_budget=request_budget, schemas=schemas)
-+        return {"messages": [reply]}
+         update = {"messages": [reply]}
+         if discovery is not None:
 ```
 
 `prepend_memory_context` 会在 `<memory>` 块前加入不可信数据边界声明。空召回时不写 `turn_memory`；每轮通过独立 config 注入，下一轮读取新的当前记忆。

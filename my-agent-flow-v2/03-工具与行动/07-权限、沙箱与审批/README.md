@@ -1630,4 +1630,4 @@ uv run pytest tests/chapters/test_ch03_07_mcp_policy.py tests/chapters/test_ch03
 
 ### 5.2 下一章依赖
 
-第 04 篇的运行生命周期要保证「一个 run 的所有审批单随 run 终态收尾」；否则取消后 pending 会一直留在列表里。
+接着读 [03.8 工具搜索与按轮绑定](../08-工具搜索与按轮绑定/README.md)，把工具是否可见与当前动作能否获准分别验证。第 04 篇的运行生命周期要保证「一个 run 的所有审批单随 run 终态收尾」；否则取消后 pending 会一直留在列表里。

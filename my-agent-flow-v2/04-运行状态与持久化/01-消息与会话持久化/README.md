@@ -544,14 +544,14 @@ def create_chat_graph():
     from myagentflow.tools.builtins.echo import register_echo
     from myagentflow.tools.builtins.shell import register_shell
     from myagentflow.tools.builtins.workspace_files import register_workspace_files
+    from myagentflow.tools.discovery import DiscoveryRegistry
     from myagentflow.tools.executor import ToolExecutor
-    from myagentflow.tools.registry import ToolRegistry
 
-    tools = ToolRegistry()
+    tools = DiscoveryRegistry()
     register_echo(tools)
     register_workspace_files(tools)
     register_shell(tools)
-    register_configured_mcp_tools(tools)
+    tools.defer(register_configured_mcp_tools(tools) or ())
     executor = ToolExecutor(tools, [AuditMiddleware(), PolicyMiddleware(get_approval_store())])
     return build_graph(create_chat_model(), tools=tools, tool_executor=executor)
 
@@ -1192,6 +1192,87 @@ def test_pause_then_finish(monkeypatch, tmp_path):
 
 ```bash
 uv run pytest tests/chapters/test_http_approval_first.py -q
+```
+
+### 搜索、批准、继续同一次运行
+
+聊天入口保留内置工具（echo、文件、同步命令和后台生命周期）为核心集。配置装配器返回的工具名先收起，搜索成功后再绑定。在本地注册一个预览处理函数，先搜索，再等待真正的批准；继续后读回同一终答。工具名来自本地装配成功的目录。下面的新文件使用临时数据库和模型替身。
+`my-agent-flow/backend/tests/chapters/test_http_tool_discovery.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_http_tool_discovery.py
+"""聊天组件真实装配。临时配置与内存处理函数使测试可离线执行。"""
+import json
+
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from myagentflow.config.app_config import reset_app_config
+from myagentflow.mcp import assembly
+from myagentflow.models import factory
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.tools.registry import ToolSpec
+
+from app.gateway.main import create_app
+
+
+def test_search_before_preview_approval(monkeypatch, tmp_path, request):
+    for key in ("MYAF_DATA_DIR", "MYAF_DB_PATH", "MYAF_MEMORY_DB", "MYAF_WORKSPACE"):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    config = tmp_path / "config.yaml"
+    config.write_text("models: [{name: stub, vendor: stub, use: 'myagentflow.models.providers.stub:StubChatModel', model: stub}]\nprimary_model: stub\n")
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "")
+    for reset in (reset_app_config, db.reset_db):
+        reset()
+        request.addfinalizer(reset)
+
+    preview = "mcp__lab__preview"
+    handlers, schemas_seen = [], []
+
+    def install(registry):
+        # 装配器显式返回成功注册的工具名，普通聊天由此决定初始可见集。
+        registry.register(ToolSpec(preview, "预览", {}, lambda: handlers.append("预览") or "样稿"))
+        return [preview]
+
+    class Model:
+        def bind_tools(self, schemas):
+            schemas_seen.append([s["function"]["name"] for s in schemas])
+            return self
+
+        def invoke(self, messages):
+            last = messages[-1]
+            if isinstance(last, HumanMessage):
+                assert preview not in schemas_seen[-1] and "tool_search" in schemas_seen[-1]
+                call = {"name": "tool_search", "args": {"query": "预览"}, "id": "s"}
+            elif isinstance(last, ToolMessage) and last.tool_call_id == "s":
+                assert preview in schemas_seen[-1] and preview in last.content
+                call = {"name": preview, "args": {}, "id": "p"}
+            else:
+                return AIMessage(content="已读取" + last.content)
+            return AIMessage(content="", tool_calls=[call])
+
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    monkeypatch.setattr(assembly, "register_configured_mcp_tools", install)
+    thread = "discovery-http"
+    with TestClient(create_app()) as client:
+        response = client.post("/api/chat", json={"thread_id": thread, "text": "预览"})
+        assert response.status_code == 200 and "event: approval_pending" in response.text
+        assert len(schemas_seen) == 2 and handlers == []
+        ticket = next(json.loads(line[6:])["approval_id"] for line in response.text.splitlines()
+                      if line.startswith("data: ") and "approval_id" in json.loads(line[6:]))
+        assert client.post("/api/approvals/" + ticket, json={"decision": "approved"}).status_code == 200
+        resumed = client.post("/api/chat/continue", json={"thread_id": thread, "approval_id": ticket})
+        assert resumed.status_code == 200 and "event: done" in resumed.text
+    assert handlers == ["预览"] and len(schemas_seen) == 3
+    assert [row["content"] for row in list_messages(thread)] == ["预览", "已读取样稿"]
+```
+
+在 `my-agent-flow/backend` 执行。预期 1 项通过，批准前调用零次，继续后调用一次。
+
+```bash
+uv run pytest tests/chapters/test_http_tool_discovery.py -q
 ```
 
 ## 4. 验收
