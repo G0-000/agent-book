@@ -6,7 +6,7 @@
 
 **知识点**　JWT/OIDC 建立可验证的身份，运行时防护判断内容或动作是否合规。两处失败的回执需要区分。
 
-**动手观察**　读 JWT 用例对失效凭证的断言，再追踪图中工具前的两条路径。让策略停在等待点，取消图任务，核对回执和实际写入次数。
+**动手观察**　读 JWT 用例对失效凭证的断言，再追踪图中工具前的两条路径。让策略停在等待点，分别让调用方取消和策略预算到期，核对回执、清理事件和实际写入次数。
 
 [本篇导航](../README.md)
 
@@ -28,6 +28,7 @@
 - `tests/chapters/` 中的 `helpers_jwt.py`、`test_ch11_02_jwt.py`。
 - [同步决策](./01-工具调用前的策略.md) 先建护栏包和图测试，在渠道显式装配名单。
 - [原生异步决策](./02-等待异步策略与取消.md) 从同步边界实验出发，再扩展同一中间件模块、执行器与图节点，最后增加异步测试。
+- [策略等待预算](./03-给策略判断设置等待预算.md) 为每条异步判定设置独立期限，新增 `tests/chapters/test_guardrail_budget.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -192,13 +193,14 @@ uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 
 1. 按[工具调用前的策略](./01-工具调用前的策略.md)新建同步策略、修改图节点、装配渠道执行器并跑通同步图和异步图调用同步策略的实验。
 2. 继续[等待异步策略与取消](./02-等待异步策略与取消.md)。先在同步入口观察协程为何没有运行，再实现异步策略与执行器，最后从真实图里取消等待。保留第一步所有断言。
+3. 完成[策略等待预算](./03-给策略判断设置等待预算.md)。先重现等待，再只给提供方判定计时，最后让审批和工具各自慢一次。
 
 ## 4. 验收 {#acceptance}
 
 1. 在 `my-agent-flow/backend` 定向检查两个入口。对照[学习卡](./学习卡-09.5.md)核对分支与副作用。
 
 ```bash
-uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py -v -W error::RuntimeWarning
+uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py -v -W error::RuntimeWarning
 ```
 
 2. 保留已有文件和测试做累计回归。
@@ -207,7 +209,7 @@ uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_g
 uv run pytest -q
 ```
 
-应看到所有用例通过。重点核对等待中取消时调用方收到取消、策略任务已退出、工具零次，以及混合批每条回执仍能对上自己的调用号。
+应看到所有用例通过。重点核对等待中取消时调用方收到取消、策略任务已退出、工具零次，以及混合批每条回执仍能对上自己的调用号。预算实验要区分 `policy_timeout` 与提供方主动报错的 `policy_error`。
 
 ## 5. 完整化与边界
 
