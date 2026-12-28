@@ -6,6 +6,8 @@
 
 **动手观察**　跑 04 篇并将 after 改为 2，验证结果为空。再从原仓追停止请求如何把运行状态过渡到结束。
 
+在 04.1 的来源审批上补生命周期验证。两种公开命名都先等在同一个服务端暂停点；拒绝、截止时间到达和取消应结束原动作。两个继续请求相遇时，用客户端调用次数检查是否只有一个请求领取原动作。
+
 ## 0. 前置与目录结构
 
 **前置**：沿用03篇阶段基线的事件流与04.2 checkpoint；本章为thread/run建立生命周期状态和取消边界。
@@ -1072,6 +1074,69 @@ async def test_asgi_slow_send_two_approvals_and_archive(monkeypatch, tmp_path, o
 
 ```bash
 uv run pytest tests/chapters/test_approval_backpressure.py -q
+```
+
+### 验证终止和并发继续
+
+在 04.1 已建的同一测试文件末尾追加下面的用例。让测试时钟到达原单截止时刻；在并发场景用事件停在客户端入口，第二个继续请求此时应得到 409。
+
+`my-agent-flow/backend/tests/chapters/test_http_mcp_origin.py`
+
+```python
+
+
+@pytest.mark.parametrize("prefix", [None, "catalog__"])
+@pytest.mark.parametrize("ending", ["rejected", "expired", "cancelled"])
+def test_closed_mount_never_calls_client(chat_lab, prefix, ending):
+    http, pause, thread, peer, clock = chat_lab
+    ticket = pause()
+    if ending == "cancelled":
+        assert http.post("/api/chat/cancel", json={"thread_id": thread}).status_code == 200
+    else:
+        decision = "rejected" if ending == "rejected" else "approved"
+        assert http.post("/api/approvals/" + ticket.id, json={"decision": decision}).status_code == 200
+        if ending == "expired":
+            clock[0] = ticket.deadline
+    resume = {"thread_id": thread, "approval_id": ticket.id}
+    assert http.post("/api/chat/continue", json=resume).status_code == 409
+    assert peer.calls == [] and [m["content"] for m in list_messages(thread)] == ["预览"]
+
+
+def test_same_mount_accepts_only_original_continuation(chat_lab, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    http, pause, thread, peer, _clock = chat_lab
+    ticket = pause()
+    decision = "/api/approvals/" + ticket.id
+    assert http.post(decision, json={"decision": "approved", "run_id": "other"}).status_code == 409
+    assert http.post(decision, json={"decision": "approved", "run_id": ticket.run_id}).status_code == 200
+    resume = {"thread_id": thread, "approval_id": ticket.id}
+    assert http.post("/api/chat/continue", json={**resume, "args": {"page": 3}}).status_code == 422
+    entered, release = Event(), Event()
+    original = peer.call_tool
+
+    def hold(name, args):
+        entered.set()
+        assert release.wait(5)
+        return original(name, args)
+
+    monkeypatch.setattr(peer, "call_tool", hold)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(http.post, "/api/chat/continue", json=resume)
+        try:
+            assert entered.wait(5)
+            assert http.post("/api/chat/continue", json=resume).status_code == 409
+        finally:
+            release.set()
+        assert "event: done" in first.result(timeout=5).text
+    assert peer.calls == [("preview", {"page": 2})]
+```
+
+在 `my-agent-flow/backend` 运行，预期整份文件 9 项通过。拒绝、过期和取消均保持 0 次，并发批准继续只有 1 次。
+
+```bash
+uv run pytest tests/chapters/test_http_mcp_origin.py -q
 ```
 
 ## 4. 验收

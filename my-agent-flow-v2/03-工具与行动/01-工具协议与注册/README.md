@@ -6,6 +6,8 @@
 
 **动手观察**　对比同一个工具在注册表与模型请求里的名称和必填字段，跑 schema 相关测试并记下参数缺失落在哪层。
 
+注册目录还要回答“谁装进了这个处理函数”。随声明保存一个来源字段，本地工具取默认值；03.6 的本地 MCP 桥在成功注册时填写外部来源。模型只接收名称、描述和参数声明。
+
 ## 0. 前置与目录结构
 
 **前置/工程切换**：01–02 在 `AgentFlowBot/backend`（包 `agentflowbot`）完成后，03–10 改用独立 `my-agent-flow/backend`（包 `myagentflow`）。在空目录按[03篇阶段基线](/my-agent-flow-v2/03-工具与行动/03-stage-baseline)创建全部共享文件，再执行 `uv sync --group dev`、复制 `config.example.yaml` 为 `config.yaml` 并运行基线自检。不从 AgentFlowBot 或现成 my-agent-flow checkout 复制实现/配置/测试。命令均从 `my-agent-flow/backend` 执行。本章随后新建 `ToolSpec` 与 `ToolRegistry`。
@@ -231,6 +233,8 @@ class ToolSpec:
     description: str
     input_schema: dict[str, Any]
     fn: Callable[..., Any]
+    # 由本地装配代码填写，随声明快照原子提交；不进入公开参数或模型 schema。
+    from_mcp: bool = False
 
 
 class ToolRegistry:
@@ -264,6 +268,11 @@ class ToolRegistry:
             }
             for s, _ in self._tools.values()
         ]
+
+    def is_mcp_tool(self, name: str) -> bool:
+        """从已提交的声明读来源。未注册工具没有来源，无法命中远端函数。"""
+        entry = self._tools.get(name)
+        return entry is not None and entry[0].from_mcp
 
     def call(self, name: str, args: dict[str, Any]) -> Any:
         entry = self._tools.get(name)

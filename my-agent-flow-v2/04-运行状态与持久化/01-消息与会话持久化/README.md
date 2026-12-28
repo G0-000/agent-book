@@ -6,7 +6,11 @@
 
 **动手观察**　用同一 session 读两轮会话，标记 transcript 行怎样记录用户和助手消息，再从原仓查这个 session 如何关联 thread。
 
+外部工具走一条可以逐段核对的路径：配置 → MCP 客户端目录 → 本地桥登记来源 → 搜索 → 下一次模型声明 → 执行器查询来源 → 审批暂停。继续原运行后才读取预览结果并归档。此处用真实配置和路由，最外侧只接入内存客户端与模型。
+
 ## 0. 前置与目录结构
+
+本节新增验证位于 `my-agent-flow/backend/tests/chapters/test_http_mcp_origin.py`。
 
 **前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中继续；消息仓储、聊天回读和分页路由在本章按§2创建。本章不要求04.2检查点模块，先用安全回退接点兼容有无检查点的图。
 
@@ -1273,6 +1277,121 @@ def test_search_before_preview_approval(monkeypatch, tmp_path, request):
 
 ```bash
 uv run pytest tests/chapters/test_http_tool_discovery.py -q
+```
+
+### 从真实配置批准一次预览
+
+新建测试文件。把临时配置写入本轮配置路径，只替换 MCP 客户端构造器与模型。公开名称由图实际搜索得到；从 approval_pending 帧取原运行和单号，提交决定后继续，再读消息表。
+
+`my-agent-flow/backend/tests/chapters/test_http_mcp_origin.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_http_mcp_origin.py
+"""真实配置装配与聊天路由；客户端只计数，审批时钟由测试驱动。"""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from myagentflow.config.app_config import reset_app_config
+from myagentflow.mcp import client as mcp_client
+from myagentflow.mcp.assembly import reset_clients
+from myagentflow.models import factory
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.sandbox import approvals
+
+from app.gateway.main import create_app
+from tests.chapters.test_ch03_06_mcp_origin import LocalClient
+
+
+@pytest.fixture
+def prefix():
+    """并发用例默认选自定义前缀；其他用例通过参数化覆盖。"""
+    return "catalog__"
+
+
+@pytest.fixture
+def chat_lab(tmp_path, monkeypatch, request, prefix):
+    for key in ("MYAF_DATA_DIR", "MYAF_DB_PATH", "MYAF_MEMORY_DB", "MYAF_WORKSPACE"):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "")
+    config = tmp_path / "offline.yaml"
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    # prefix 缺省时保持缺省配置，让真正的装配器计算公开名。
+    server = {"name": "review", "command": ["offline"]}
+    if prefix is not None:
+        server["prefix"] = prefix
+    config.write_text(json.dumps({
+        "models": [{"name": "stub", "vendor": "stub", "model": "stub",
+                    "use": "myagentflow.models.providers.stub:StubChatModel"}],
+        "primary_model": "stub", "mcp": {"allow": [], "servers": [server]},
+    }))
+    for reset in (reset_app_config, db.reset_db, reset_clients):
+        reset()
+        request.addfinalizer(reset)
+
+    clock = [100.0]
+    store = approvals.ApprovalStore(clock=lambda: clock[0])
+    monkeypatch.setattr(approvals, "_STORE", store)
+    peer = LocalClient(("preview",))
+    monkeypatch.setattr(mcp_client, "McpClient", lambda argv: peer)
+    bindings = []
+
+    class Model:
+        def bind_tools(self, schemas):
+            bindings.append([s["function"]["name"] for s in schemas])
+            return self
+
+        def invoke(self, messages):
+            last = messages[-1]
+            if isinstance(last, HumanMessage):
+                op = {"name": "tool_search", "args": {"query": "preview"}, "id": "search"}
+            elif isinstance(last, ToolMessage) and last.tool_call_id == "search":
+                name, = json.loads(last.content)["tools"]
+                assert name not in bindings[0] and name in bindings[-1]
+                op = {"name": name, "args": {"page": 2}, "id": "read"}
+            else:
+                return AIMessage(content="已读取" + last.content)
+            return AIMessage(content="", tool_calls=[op])
+
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    thread = tmp_path.name
+    with TestClient(create_app()) as http:
+        def pause():
+            response = http.post("/api/chat", json={"thread_id": thread, "text": "预览"})
+            assert response.status_code == 200 and "event: approval_pending" in response.text
+            assert len(bindings) == 2 and peer.calls == []
+            frame = next(f for f in response.text.split("\n\n") if "event: approval_pending" in f)
+            data = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+            ticket = store.get(data["approval_id"])
+            assert ticket.run_id == data["run_id"] and ticket.tool == (prefix or "mcp__review__") + "preview"
+            assert ticket.args == {"page": 2}
+            return ticket
+
+        yield http, pause, thread, peer, clock
+    request.node.user_properties.append(("remote_calls", json.dumps(peer.calls)))
+    request.node.user_properties.append(("model_bindings", json.dumps(bindings)))
+
+
+@pytest.mark.parametrize("prefix", [None, "catalog__"])
+def test_approved_mount_runs_once(chat_lab, prefix):
+    http, pause, thread, peer, _clock = chat_lab
+    ticket = pause()
+    choice = {"decision": "approved", "run_id": ticket.run_id}
+    assert http.post("/api/approvals/" + ticket.id, json=choice).status_code == 200
+    resume = {"thread_id": thread, "approval_id": ticket.id}
+    assert "event: done" in http.post("/api/chat/continue", json=resume).text
+    assert http.post("/api/chat/continue", json=resume).status_code == 409
+    assert peer.calls == [("preview", {"page": 2})]
+    assert [row["content"] for row in list_messages(thread)] == ["预览", "已读取样稿"]
+```
+
+在 `my-agent-flow/backend` 运行，预期 2 项通过，两种命名在批准前的客户端调用数都是 0，完成后都是 1。
+
+```bash
+uv run pytest tests/chapters/test_http_mcp_origin.py -q
 ```
 
 ## 4. 验收

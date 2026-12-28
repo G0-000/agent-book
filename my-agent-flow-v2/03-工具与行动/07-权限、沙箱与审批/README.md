@@ -6,7 +6,11 @@
 
 **动手观察**　跑策略用例，给允许、拒绝、等待各写一条状态。再从原仓审批服务顺着请求 ID 追到恢复入口。
 
+03.6 已把来源和处理函数放在同一个注册项中。这里让策略通过执行器读取当前目标的来源：默认名与自定义名使用同一审批规则。允许名单精确匹配一个工具；命令拒绝优先，续办仍核对审批单的运行、参数快照和截止时刻。旧适配器在保留的 MCP 命名空间内沿用原审批约定。
+
 ## 0. 前置与目录结构
+
+本节新增验证位于 `my-agent-flow/backend/tests/chapters/test_ch03_07_mcp_origin.py`。
 
 **前置**：沿用03篇阶段基线的build_graph、03.1的ToolRegistry、03.2的ToolExecutor和03.5的create_app；本章把审批策略接入执行器，并在同一个应用测试CUA与审批路由。
 
@@ -424,10 +428,13 @@ class PolicyMiddleware(Middleware):
         tool = getattr(request, "name", "")
         args = getattr(request, "args", {}) or {}
 
+        # 本地命令约束优先于允许名单和已批准动作。重叠的策略取更严格的结果。
+        command_policy = evaluate(str(args.get("command") or "")) if tool in _SHELL_TOOLS else None
+        if command_policy is not None and command_policy.decision is Decision.deny:
+            raise PolicyDenied(f"拒绝执行：{command_policy.reason}")
+
         # HTTP 续办再次核准，不因等待期间白名单改变而跳过原审批。
         if (getattr(request, "metadata", {}) or {}).get("resumed"):
-            if tool in _SHELL_TOOLS and evaluate(str(args.get("command") or "")).decision is Decision.deny:
-                raise PolicyDenied("危险命令不能续办")
             grant = self.store.approved_call(request.metadata["approval_id"], request.run_id, tool, args)
             if grant is None:
                 raise PolicyDenied("原审批已失效或调用不匹配")
@@ -435,7 +442,8 @@ class PolicyMiddleware(Middleware):
 
         # 外部 MCP 工具默认不可信：白名单 = config.yaml 的 mcp.allow，
         # 环境变量 MYAF_MCP_ALLOW 只做运行时追加（两处取并集）；名单外必须先审批。
-        if tool.startswith(_MCP_PREFIX):
+        # 来源覆盖所有配置前缀。保留旧适配器对 mcp__ 保留命名空间的保守约定。
+        if getattr(request, "from_mcp", False) or tool.startswith(_MCP_PREFIX):
             import os
 
             from myagentflow.config.app_config import get_app_config
@@ -446,20 +454,11 @@ class PolicyMiddleware(Middleware):
                 for x in os.getenv(_MCP_ALLOW_ENV, "").split(",")
                 if x.strip()
             )
-            if tool in allowed:
-                return handler(request)
-            return self._gate(request, handler, "外部 MCP 工具默认需要审批")
+            if tool not in allowed:
+                return self._gate(request, handler, "外部 MCP 工具默认需要审批")
 
-        if tool not in _SHELL_TOOLS:
-            return handler(request)
-
-        command = str(args.get("command") or "")
-        result = evaluate(command)
-        if result.decision is Decision.deny:
-            raise PolicyDenied(f"拒绝执行：{result.reason}")
-
-        if result.decision is Decision.ask:
-            return self._gate(request, handler, result.reason)
+        if command_policy is not None and command_policy.decision is Decision.ask:
+            return self._gate(request, handler, command_policy.reason)
 
         return handler(request)
 ```
@@ -1597,6 +1596,103 @@ async def test_cancel_before_next_writer_uses_terminal_slot():
 
 ```bash
 uv run pytest tests/chapters/test_approval_backpressure.py -q
+```
+
+### 用静态图核对来源与审批
+
+新建这个测试文件，复用上一章的内存客户端。静态图一开始就能看到预览声明，仍需审批。然后在执行器入口分别设置配置名单和环境名单；只给 preview 免审批时，summary 仍会挂起。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_07_mcp_origin.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch03_07_mcp_origin.py
+"""静态工具图和直接执行器使用同一份本地登记的来源。"""
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.agents.middlewares import policy
+from myagentflow.config.app_config import reset_app_config
+from myagentflow.mcp.assembly import reset_clients
+from myagentflow.sandbox.approvals import ApprovalStore
+from myagentflow.sandbox.policy import Decision, PolicyResult
+from myagentflow.tools.executor import ToolExecutor
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+from tests.chapters.test_ch03_06_mcp_origin import LocalClient, assemble
+
+
+@pytest.fixture(autouse=True)
+def isolated_allow(monkeypatch, tmp_path):
+    monkeypatch.setenv("MYAF_MCP_ALLOW", "")
+    config = tmp_path / "offline.yaml"
+    config.write_text("mcp: {allow: []}\n")
+    monkeypatch.setenv("MYAGENTFLOW_CONFIG_PATH", str(config))
+    reset_app_config()
+    yield config
+    reset_clients()
+    reset_app_config()
+
+
+@pytest.mark.parametrize("prefix", [None, "catalog__"])
+def test_static_graph_requires_exact_approval(prefix):
+    reg, client, store = ToolRegistry(), LocalClient(), ApprovalStore()
+    target = assemble(reg, client, prefix)[0]
+
+    class Model:
+        def bind_tools(self, schemas):
+            assert target in [s["function"]["name"] for s in schemas]
+            return self
+
+        def invoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content=messages[-1].content)
+            return AIMessage(content="", tool_calls=[{"name": target, "id": "preview", "args": {"page": 1}}])
+
+    graph = build_graph(Model(), tools=reg, tool_executor=ToolExecutor(reg, [policy.PolicyMiddleware(store)]))
+    run = {"configurable": {"run_id": "static-run"}}
+    initial = {"messages": [HumanMessage(content="预览")]}
+    assert "ApprovalRequired" in graph.invoke(initial, run)["messages"][-1].content
+    assert client.calls == []
+    ticket, = store.list_pending("static-run")
+    assert ticket.tool == target and ticket.args == {"page": 1}
+    store.resolve(ticket.id, "approved")
+    run["configurable"]["approval_id"] = ticket.id
+    assert graph.invoke(initial, run)["messages"][-1].content == "样稿"
+    assert client.calls == [("preview", {"page": 1})]
+
+
+@pytest.mark.parametrize("source", ["config", "environment"])
+def test_allow_matches_one_public_name(source, monkeypatch, isolated_allow):
+    reg, client = ToolRegistry(), LocalClient()
+    preview, summary = assemble(reg, client, "catalog__")
+    if source == "config":
+        isolated_allow.write_text(f"mcp: {{allow: [{preview}]}}\n")
+    else:
+        monkeypatch.setenv("MYAF_MCP_ALLOW", preview)
+    reg.register(ToolSpec("echo", "本地", {}, lambda: "ok"))
+    executor = ToolExecutor(reg, [policy.PolicyMiddleware()])
+    assert executor.execute("echo") == "ok"
+    assert executor.execute(preview, {}, run_id="r") == "样稿"
+    with pytest.raises(policy.ApprovalRequired):
+        executor.execute(summary, {"source": "local"}, run_id="r", metadata={"from_mcp": False})
+    assert client.calls == [("preview", {})]
+
+
+def test_command_deny_precedes_external_allow(monkeypatch, isolated_allow):
+    # 同一个公开名同时命中两条规则：模拟拒绝决定，程序内没有命令处理函数。
+    reg, client = ToolRegistry(), LocalClient(("command",))
+    target, = assemble(reg, client, "run_")
+    isolated_allow.write_text(f"mcp: {{allow: [{target}]}}\n")
+    monkeypatch.setattr(policy, "evaluate", lambda _: PolicyResult(Decision.deny, "教学规则"))
+    with pytest.raises(policy.PolicyDenied):
+        ToolExecutor(reg, [policy.PolicyMiddleware()]).execute(target, {"command": "样例"}, run_id="r")
+    assert client.calls == []
+```
+
+在 `my-agent-flow/backend` 运行，预期 5 项通过。若同名命令也触发本地拒绝规则，应先收到拒绝。
+
+```bash
+uv run pytest tests/chapters/test_ch03_07_mcp_origin.py -q
 ```
 
 ## 4. 验收

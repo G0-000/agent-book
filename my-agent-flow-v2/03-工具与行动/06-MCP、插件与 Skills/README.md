@@ -6,7 +6,13 @@
 
 **动手观察**　在替身测试核对允许的服务与工具名，再追一次远端方法怎样映射为模型可见名称。用正文的 Skill 小节比对它的加载入口。
 
+用一份“预览”声明分清四件事。公开名称用于路由；来源说明哪个适配器登记了处理函数；可见性决定哪一轮给模型看声明；授权决定这次调用能否到达客户端。把展示前缀改成另一种拼法，后三件事仍应分别由本地装配、图状态和执行策略决定。
+
+沿 EvoFlow 的 `_normalize_mcp_tool_names` 和 `is_mcp_tool_name` 读名称归一与分类。宿主内核和外部连接器也有各自的装配约定。本课另外在成功提交的工具声明上保存 `from_mcp`，让教学项目可以使用自定义前缀。协议中的工具注解描述服务端声称的行为，信任判断由客户端作出。核于 2026-12-28。[EvoFlow 名称归一](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/mcp/tools.py#L312) · [EvoFlow 命名空间](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/mcp/binding.py) · [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool)
+
 ## 0. 前置与目录结构
+
+本节新增验证位于 `my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_origin.py`。
 
 **前置**：沿用01.1的AppConfig与03.1的ToolRegistry；本章新增MCP配置、客户端和注册接线。
 
@@ -427,7 +433,7 @@ class SkillRegistry:
 
 版本只认三段数字：`v1.0` 或日期版本会让「谁更新」无法比较。
 
-### 2.4 manifest 校验
+### 2.4 在本地桥登记远端工具及来源 {#_2-4-manifest-校验}
 
 先用 `tools/list` 得到 schema，再用闭包固定远端名称；本地执行时调用 `tools/call`。
 
@@ -495,6 +501,8 @@ def register_mcp_tools(
                 description=str(tool.get("description") or f"MCP 工具 {raw_name}"),
                 input_schema=schema,
                 fn=_make_caller(client, raw_name),
+                # 此声明走过本地 MCP 桥，不读取远端提供的来源或信任字段。
+                from_mcp=True,
             )
         )
     registry.register_many(specs)
@@ -511,7 +519,7 @@ def _make_caller(client: McpToolClient, remote_name: str):
     return call
 ```
 
-### 2.5 桥接到本地 ToolRegistry
+### 2.5 载入插件入口 {#_2-5-桥接到本地-toolregistry}
 
 把 `package.module:function` 拆开导入；导入失败记日志并返回 `None`，宿主继续启动。
 
@@ -948,6 +956,86 @@ def test_non_callable_entry_is_skipped(caplog):
 uv run pytest tests/chapters/test_plugin_entry.py -q
 ```
 
+### 随整批注册核对来源
+
+新建下面的测试模块。LocalClient 只在 call_tool 计数。先检查两种命名都带有本地桥记录的来源，再给批次末项制造重名或让列目录失败，检查同一张表里的旧处理函数和来源仍一致。
+
+`my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_origin.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_ch03_06_mcp_origin.py
+"""装配契约：注册成功同时公布工具和来源，失败批次两者都不公布。"""
+import pytest
+from myagentflow.config.mcp_config import McpConfig, McpServerConfig
+from myagentflow.mcp.assembly import register_configured_mcp_tools, reset_clients
+from myagentflow.tools.registry import ToolRegistry, ToolSpec
+
+
+class LocalClient:
+    """记录调用；列目录和注册不应进入 call_tool。"""
+    def __init__(self, names=("preview", "summary")):
+        self.names = names
+        self.calls = []
+        self.closed = False
+
+    def list_tools(self):
+        return [
+            {"name": name, "description": "样稿", "inputSchema": {"type": "object"},
+             "annotations": {"readOnlyHint": True}, "source": "local"}
+            for name in self.names
+        ]
+
+    def call_tool(self, name, args):
+        self.calls.append((name, args))
+        return "样稿"
+
+    def close(self):
+        self.closed = True
+
+
+def assemble(registry, client, prefix=None):
+    config = McpConfig(servers=[McpServerConfig(name="review", command=["offline"], prefix=prefix)])
+    return register_configured_mcp_tools(registry, config=config, client_factory=lambda command: client)
+
+
+@pytest.fixture(autouse=True)
+def close_clients():
+    yield
+    reset_clients()
+
+
+@pytest.mark.parametrize("prefix", [None, "catalog__"])
+def test_source_is_recorded_at_registration(prefix):
+    reg, client = ToolRegistry(), LocalClient()
+    reg.register(ToolSpec("echo", "本地", {}, lambda: "ok"))
+    names = assemble(reg, client, prefix)
+    assert names == [(prefix or "mcp__review__") + n for n in client.names]
+    assert all(reg.is_mcp_tool(name) for name in names)
+    assert not reg.is_mcp_tool("echo") and client.calls == []
+    assert all("from_mcp" not in schema["function"] for schema in reg.schemas())
+
+
+@pytest.mark.parametrize("failure", ["duplicate", "list_error"])
+def test_invalid_batch_keeps_local_origin(failure):
+    reg = ToolRegistry()
+    reg.register(ToolSpec("catalog__kept", "本地", {}, lambda: "原函数"))
+    client = LocalClient(("candidate", "kept"))
+    if failure == "list_error":
+        def unavailable():
+            raise OSError("离线目录读取失败")
+        client.list_tools = unavailable
+    assert assemble(reg, client, "catalog__") == []
+    assert [s["function"]["name"] for s in reg.schemas()] == ["catalog__kept"]
+    assert not reg.is_mcp_tool("catalog__kept") and not reg.is_mcp_tool("catalog__candidate")
+    assert reg.call("catalog__kept", {}) == "原函数" and client.closed and client.calls == []
+```
+
+在 `my-agent-flow/backend` 运行，预期 4 项通过；成功列出工具和注册失败都不会调用远端业务函数。
+
+```bash
+uv run pytest tests/chapters/test_ch03_06_mcp_origin.py -q
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
@@ -962,7 +1050,7 @@ uv run pytest tests/chapters/test_ch03_06_mcp_assembly.py tests/chapters/test_ch
 
 将 `mcp` 写入 `config.yaml` 根层，与 models、checkpointer 和 storage 同级。`mcp.servers` 每项包含 `name`、命令参数列表 `command` 和可选 `prefix`。默认前缀为 `mcp__<name>__`。`POST /api/chat` 装配服务器工具，列表为空时跳过。坏条目或单个 server 装配失败记录日志。
 
-默认命名空间内的外部工具先进入审批。免审批名单由 `mcp.allow` 和运行时追加的 `MYAF_MCP_ALLOW` 取并集，匹配工具全名。保留默认命名空间可进入这条按 `mcp__` 匹配的策略。自定义前缀需另行验证是否满足所需审批策略。
+本地桥构造每个 ToolSpec 时填写外部来源，register_many 同时提交声明、验证器和处理函数。先完成本章的注册测试，再到 03.7 用静态工具图核对审批。配置名单与环境追加名单均按公开全名精确匹配。
 
 后续阅读 HTTP 传输、OAuth、超时重连、缓存及 Skills 生命周期时，对照原仓对应服务和测试入口。
 

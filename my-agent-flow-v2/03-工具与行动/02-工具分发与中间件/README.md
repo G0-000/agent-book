@@ -6,6 +6,8 @@
 
 **动手观察**　运行正文图集成用例，沿tool_call记录registry、执行器、审计和ToolMessage的先后；策略拒绝留到03.7。
 
+执行器把同一份注册表放在服务端请求对象上。前一层中间件整理公开名后，策略可用当前名字查询实际处理函数的来源。用户参数仍只交给工具函数。
+
 ## 0. 前置与目录结构
 
 **前置**：沿用03篇阶段基线的 `build_graph(..., tool_executor=...)` 接口和03.1的ToolRegistry；本章新建执行器与审计中间件，不重复修改03篇基线的图参数。
@@ -149,6 +151,14 @@ class ToolCallRequest:
     run_id: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    # 由执行器注入；查询与最终分发使用同一注册表。业务参数不能写入此字段。
+    registry: ToolRegistry | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def from_mcp(self) -> bool:
+        # 按策略收到的当前工具名查询，也适用于前序中间件规范化了工具名的请求。
+        return self.registry is not None and self.registry.is_mcp_tool(self.name)
+
     @property
     def name(self) -> str:
         return str(self.tool_call.get("name") or "")
@@ -199,6 +209,7 @@ class ToolExecutor:
             thread_id=thread_id,
             run_id=run_id,
             metadata=dict(metadata or {}),
+            registry=self.registry,
         )
 
         def call(req: ToolCallRequest) -> Any:
