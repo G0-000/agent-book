@@ -66,7 +66,7 @@ const projectItems = [
   },
   {
     title: 'my-agent-flow-v2',
-    desc: '按功能主线重排的学习版：正文 10 篇 66 章，篇→章→节，每章先最小闭环再补完整功能。',
+    desc: '按功能主线重排的学习版：正文 10 篇 67 章，篇→章→节，每章先最小闭环再补完整功能。',
     link: '/my-agent-flow-v2/README',
   },
 ]</script>

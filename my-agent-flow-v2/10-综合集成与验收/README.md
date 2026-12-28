@@ -84,6 +84,12 @@ uv run pytest tests/chapters/test_registration_entry.py -q
 uv run pytest tests/chapters/test_receiver_reconciliation.py -q
 ```
 
+12. 在 backend 验证显式封存、证据丢失和两种提交次序。
+
+```bash
+uv run pytest tests/chapters/test_intent_sealing.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -101,6 +107,7 @@ uv run pytest tests/chapters/test_receiver_reconciliation.py -q
 | [10.11 业务幂等与崩溃重放](11-业务幂等与崩溃重放/README.md#implementation) | 同库登记、恢复时回放原回执 |
 | [10.12 受信请求与持久恢复](12-受信请求与持久恢复/README.md#implementation) | 请求归属、稳定身份、进程互斥和回执交接 |
 | [10.13 接收方查询与未知结果对账](13-接收方查询与未知结果对账/README.md#implementation) | 两库边界、封存尝试、查询与补记 |
+| [10.14 未发出意图的受控封存](14-未发出意图的受控封存/README.md#implementation) | 所属请求、显式封存、迟到旧代与两端重启 |
 
 ## v1 参考
 
@@ -123,3 +130,4 @@ uv run pytest tests/chapters/test_receiver_reconciliation.py -q
 - [10.11　业务幂等与崩溃重放](11-业务幂等与崩溃重放/学习卡-10.11.md)
 - [10.12　受信请求与持久恢复](12-受信请求与持久恢复/学习卡-10.12.md)
 - [10.13　接收方查询与未知结果对账](13-接收方查询与未知结果对账/学习卡-10.13.md)
+- [10.14　未发出意图的受控封存](14-未发出意图的受控封存/学习卡-10.14.md)
