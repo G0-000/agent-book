@@ -258,29 +258,25 @@ def view():
     })</script></html>"""
 ```
 
-在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
+在已有应用工厂的对应行之后各追加一行，保留 09.2 装配的 FastAPI lifespan。
 
 `my-agent-flow/backend/app/gateway/main.py`
 
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -10,6 +10,7 @@
- from app.gateway.routers.compat import router as compat_router
- from app.gateway.routers.cua import router as cua_router
- from app.gateway.routers.sessions import router as sessions_router
+@@ -5,4 +5,5 @@
+
+ from app.gateway.routers.chat import router as chat_router
 +from app.gateway.routers.settings import router as settings_router
- from app.gateway.routers.shares import router as shares_router
-
-
-@@ -43,6 +44,7 @@
-     app.include_router(approvals_router, prefix="/api")
-     app.include_router(compat_router)
-     app.include_router(channels_router, prefix="/api")
-+    app.include_router(settings_router, prefix="/api")
+ from app.gateway.routers.channels import router as channels_router
+ from app.gateway.routers.compat import router as compat_router
+@@ -38,4 +39,5 @@
+     app.get("/health")(lambda: {"ok": True})
      app.include_router(chat_router, prefix="/api")
-     app.include_router(sessions_router, prefix="/api")
-     app.include_router(shares_router, prefix="/api")
++    app.include_router(settings_router, prefix="/api")
+     app.include_router(channels_router, prefix="/api")
+     app.include_router(compat_router)
 ```
 
 `my-agent-flow/backend/tests/test_settings_view.py`

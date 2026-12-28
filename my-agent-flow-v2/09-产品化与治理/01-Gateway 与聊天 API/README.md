@@ -12,7 +12,7 @@
 
 ## 0. 前置与目录结构
 
-**前置缺口**　从第二工程基线一路写到 08.6，已有计划与调度模块；本章还需要旧线的 myagentflow.agents.checkpointer、持久消息仓储和挂载 /api/chat 的路由。新版 04.1 使用 agentflowbot 的类与连接，二者接口不同。此处先用于源码对照，完整的第二工程逐文件补课尚待编写。
+**前置**　第二工程已从基线累建至 08.6。保留原 86 项回归和当前目录。以下三步分别新增应用库、图检查点和 HTTP 入口，每步给出读者要保存的完整文件或针对前一步的差异。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
@@ -35,7 +35,7 @@
 
 HTTP路由将请求转成图输入，再把图事件编码给客户端；_history_from_table提供业务历史。生命周期启动、身份、消息追加和saver必须在同一实际入口检查，独立函数测试无法证明路由接线正确。
 
-**带着问题实现：** 真实HTTP测试覆盖首轮、第二轮历史、错误和取消；断线后按约定重连或取消。看到200响应头不代表流最终成功，应检查终态事件及已提交消息。
+**带着问题实现：** 原 HTTP 测试覆盖首轮和第二轮历史，第三步的补充用例分别验证错误和取消；断线后按约定重连或取消。看到200响应头不代表流最终成功，应检查终态事件及已提交消息。
 
 跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
@@ -45,9 +45,15 @@ HTTP路由将请求转成图输入，再把图事件编码给客户端；_histor
 
 ### 2.1 本章实现步骤
 
-下列片段展示旧线聊天路由怎样回读历史。片段只包含一个函数，单独保存不能建立 09.1 的 HTTP 测试环境。
+1. [建立会话与有序消息表](./01-会话表与消息顺序.md)。从一条 HTTP 请求辨认会话键；用数据库事务给同一线程的记录排序。
+2. [装配检查点并判断恢复来源](./02-检查点与恢复来源.md)。比较活跃图与空图：前者追加新问题，后者从持久表取可见历史。
+3. [接入请求、取消和流终态](./03-请求和流的终态.md)。把模型创建留在请求阶段，成功后才追加助手消息。本章树为 my-agent-flow/backend 下的 packages/harness/myagentflow/{config,persistence,agents/checkpointer,session_execution}、app/gateway/{main.py,routers/chat.py} 和 tests/chapters/。
 
-**历史读取函数示意（非完整文件；可对照 04.1 已创建的聊天路由）**
+**源码阅读顺序**　2026-12-28 核对。先从 [EvoFlow 的 create_app](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/app.py#L343) 看应用如何装载路由，再沿 my-agent-flow 提交 `f528881` 的 `backend/app/gateway/routers/chat.py` 读 chat → _prepare_turn → _initial_state → stream_graph。练习在本地单用户入口保留这一读回顺序，用已有模型图返回 SSE，暂不挂载工具审批和远端代理。最后读[旧笔记“在 FastAPI 中实现流式 SSE”](../../../agent-learning/chapter_22_deployment/04_streaming_concurrency.md)解释为什么回答过程中出错仍可能看到 HTTP 200。试改变一条只存在于表中的正文，分别预测热读和冷读的模型输入，再用第三步的测试核对。
+
+下面保留历史函数示意，供阅读完整实现时对照。
+
+**历史读取函数示意（片段；本章第三步给出完整路由）**
 
 ```python
 def _history_from_table(thread_id: str, limit: int | None = None):
@@ -75,7 +81,7 @@ def _history_from_table(thread_id: str, limit: int | None = None):
 
 在仿写的 POST /api/chat HTTP 用例检查请求和首尾事件，读应用装配区列出挂载路由。对照原仓分清转发 LangGraph、v4 订阅和 /runs 运维管理。
 
-仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)。
+当前入口见 `f528881` 的 `backend/app/gateway/main.py`、`backend/app/gateway/routers/chat.py` 和 `backend/tests/chapters/test_ch01_02_r0_e2e.py`。下列链接保留更早的源码快照，供追查接口演进。历史仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/chat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/chat.py)、[`t:test_ch01_02_r0_e2e.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch01_02_r0_e2e.py)。
 
 ## 3. 内嵌测试
 
@@ -203,7 +209,11 @@ def test_http_chat_streams_and_second_turn_sees_history(monkeypatch, tmp_path):
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+原测试应见两轮回答和四条归档。再运行第三个文件页的三项边界测试，分别区分热检查点、冷表回填、失败和取消，最后运行累计测试。
+
+```bash
+uv run pytest -q
+```
 
 ### 4.1 空目录验收命令
 
@@ -216,7 +226,7 @@ uv run pytest tests/chapters/test_ch01_02_r0_e2e.py -q
 
 ## 5. 完整化与边界
 
-本章用 `/chat` 打通最小协议。Gateway 过载、图代理与持久化回放未纳入本章实现。
+本章在 `POST /api/chat` 打通本地 SSE 协议。Gateway 过载、图代理与持久化回放未纳入本章实现。
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
 

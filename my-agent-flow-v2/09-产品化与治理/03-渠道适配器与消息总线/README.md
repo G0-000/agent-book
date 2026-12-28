@@ -8,7 +8,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
+**前置**：保留第二工程 `my-agent-flow/backend` 在 09.2 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
 **本章结束后你能**：一条飞书文本事件能走完「令牌校验 → 解析 → Agent → 发回」，已确认事件在回执保留期间重投会被忽略。
 
@@ -62,6 +62,11 @@ ChannelService接入标准消息，agent_reply生成回答，保存回复后由C
 跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
 ## 2. 最小实现 {#implementation}
+
+从上一章通过的第二工程开始，先按下面的文件页依次补齐本章使用的模块，再写本节后面的增量。
+
+1. [补齐渠道 Agent 实际调用的工具契约](./01-渠道调用的工具注册表.md)
+
 
 ```mermaid
 flowchart TD
@@ -709,29 +714,25 @@ async def feishu_events(request: Request) -> dict[str, Any]:
     return {"ok": True, "reply_chars": len(reply.text)}
 ```
 
-在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
+在已有应用工厂的对应行之后各追加一行，保留 09.2 装配的 FastAPI lifespan。
 
 `my-agent-flow/backend/app/gateway/main.py`
 
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -5,6 +5,7 @@
- from fastapi import FastAPI
+@@ -5,4 +5,5 @@
 
- from app.gateway.routers.approvals import router as approvals_router
-+from app.gateway.routers.channels import router as channels_router
  from app.gateway.routers.chat import router as chat_router
++from app.gateway.routers.channels import router as channels_router
  from app.gateway.routers.compat import router as compat_router
- from app.gateway.routers.cua import router as cua_router
-@@ -34,6 +35,7 @@
-     app.include_router(cua_router, prefix="/api")
-     app.include_router(approvals_router, prefix="/api")
-     app.include_router(compat_router)
-+    app.include_router(channels_router, prefix="/api")
+
+@@ -30,4 +31,5 @@
+     app.get("/health")(lambda: {"ok": True})
      app.include_router(chat_router, prefix="/api")
-     app.include_router(sessions_router, prefix="/api")
-     app.include_router(shares_router, prefix="/api")
++    app.include_router(channels_router, prefix="/api")
+     app.include_router(compat_router)
+     return app
 ```
 
 ### 按顺序保存本章文件

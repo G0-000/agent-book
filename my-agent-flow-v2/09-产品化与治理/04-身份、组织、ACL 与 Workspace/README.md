@@ -8,7 +8,7 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **先读 EvoFlow。** 在网关 `verify_bearer_token` 中跟到令牌仓储的 `verify_token`，再看 `get_caller_ctx` 如何从校验结果构建调用者。单独读 `can_access_ref` 如何结合资源引用和授权，再读 `workspace_path_visible_to_principal` 如何决定路径可见。这些函数分属不同入口；源码对照不意味着所有 EvoFlow 路由都走同一条链。[网关身份](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/auth.py#L48) · [资源授权](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/authz/acl_store.py#L213) · [工作区可见性](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/authz/workspace_visibility.py#L100)
 
-**再回到仿写项目。** 04.1 的会话目录和消息表以线程 ID 关联，04.2 的检查点用同一 ID 读状态，04.4 学过可撤销的分享快照。09.1–09.3 的本地网关服务单个可信操作者。本章新增一个可独立启动的受保护模式，用 PyJWT 在本地验证事先签发的短期令牌。FastAPI 的 HTTPBearer 只拆出 Bearer 凭证；验证库固定算法、签发者、受众，要求有效期、主体、工作区和动作字段。通过校验后才构造 Principal。09.5 的手写字段练习不参与此入口。
+**再回到仿写项目。** 第二工程 09.1 的会话目录与消息表按线程 ID 关联，检查点用同一 ID 读状态。本章的前置文件页创建可撤销的分享快照。09.1–09.3 的本地网关服务单个可信操作者。本章新增一个可独立启动的受保护模式，用 PyJWT 在本地验证事先签发的短期令牌。FastAPI 的 HTTPBearer 只拆出 Bearer 凭证；验证库固定算法、签发者、受众，要求有效期、主体、工作区和动作字段。通过校验后才构造 Principal。09.5 的手写字段练习不参与此入口。
 
 **读写共有一个判断。** 工作区一致仅说明属于同一资源范围，还要比较会话属主。动作是第二道上限，只读凭证即使属于本人也不能发言。身份无效返回 401；只读凭证写入返回 403；不可见与不存在均返回 404。列表先在 SQL 内连接归属表并限定主体，再排序和分页。否则其他人的记录会挤掉本页条目。
 
@@ -19,6 +19,11 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 以上源码和资料于 2026-12-28 核对。框架、校验库和事务语义分别见 [FastAPI HTTPBearer](https://fastapi.tiangolo.com/reference/security/#fastapi.security.HTTPBearer)、[PyJWT decode](https://pyjwt.readthedocs.io/en/stable/api.html#jwt.decode) 和 [SQLite 事务](https://www.sqlite.org/lang_transaction.html)。
 
 ## 2. 文件和实现顺序 {#implementation}
+
+从上一章通过的第二工程开始，先按下面的文件页依次补齐本章使用的模块，再写本节后面的增量。
+
+1. [准备分享快照和执行器](./01-受保护入口的共享依赖.md)
+
 
 承接 09.3，在 `my-agent-flow/backend` 工作。目录按调用顺序阅读，实际保存按下面的步骤进行。
 

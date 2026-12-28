@@ -10,7 +10,7 @@
 
 ## 0. 前置与目录结构
 
-**前置**：沿用03篇阶段基线与已完成的前序章节，在 `my-agent-flow/backend` 同一工程中按本页目录树新建/修改文件。01–02 的 `AgentFlowBot` 代码不是本工程依赖；尚未学习的后续章节不作前置。
+**前置**：保留第二工程 `my-agent-flow/backend` 在 09.1 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
 **本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
 
@@ -44,7 +44,13 @@ CompatIn处理外部请求形状，completions转换输入并取回结果。相�
 
 ### 2.1 本章实现步骤
 
-在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用03篇阶段基线。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
+从上一章通过的第二工程开始，先按下面的文件页依次补齐本章使用的模块，再写本节后面的增量。
+
+1. [准备记忆库存储和事务](./01-记忆库与事务.md)
+2. [装配可消费的后台线程](./02-归档待办与工作线程.md)
+
+
+在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用第二工程的起步骨架。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
 
 my-agent-flow/backend/app/gateway/routers/compat.py
 
@@ -112,29 +118,25 @@ def completions(body: CompatIn) -> dict:
 
 兼容端点使用 /v1 路径，直接挂载到同一个应用工厂。
 
-在已有应用工厂的对应行之后各追加一行，沿用第五篇注册的 FastAPI lifespan。
+在已有应用工厂的对应行之后各追加一行，沿用本章前置文件页刚接好的 FastAPI lifespan。
 
 `my-agent-flow/backend/app/gateway/main.py`
 
 ```diff
 --- a/app/gateway/main.py
 +++ b/app/gateway/main.py
-@@ -6,6 +6,7 @@
+@@ -5,4 +5,5 @@
 
- from app.gateway.routers.approvals import router as approvals_router
  from app.gateway.routers.chat import router as chat_router
 +from app.gateway.routers.compat import router as compat_router
- from app.gateway.routers.cua import router as cua_router
- from app.gateway.routers.sessions import router as sessions_router
- from app.gateway.routers.shares import router as shares_router
-@@ -32,6 +33,7 @@
+
+
+@@ -29,4 +30,5 @@
      app.get("/health")(lambda: {"ok": True})
-     app.include_router(cua_router, prefix="/api")
-     app.include_router(approvals_router, prefix="/api")
-+    app.include_router(compat_router)
      app.include_router(chat_router, prefix="/api")
-     app.include_router(sessions_router, prefix="/api")
-     app.include_router(shares_router, prefix="/api")
++    app.include_router(compat_router)
+     return app
+
 ```
 
 ### 按顺序保存本章文件
