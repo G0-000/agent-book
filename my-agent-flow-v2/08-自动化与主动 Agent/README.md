@@ -50,3 +50,12 @@ uv run pytest tests/chapters/test_ch08_06_reconciliation.py -q
 - [08-自动化与主动Agent](../../my-agent-flow/08-自动化与主动Agent/README.md)
 - 用法：v1 第 08 部分：自动化、调度、heartbeat、通知。
 - 注意：v1 是实现手册，v2 只借它的源码核对与文件地图；不要把 v1 的章节编号当成 v2 的学习顺序。
+
+## 逐章学习卡
+
+- [08.1　Automation 定义与执行](01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.1.md)
+- [08.2　调度器与重启补偿](02-%E8%B0%83%E5%BA%A6%E5%99%A8%E4%B8%8E%E9%87%8D%E5%90%AF%E8%A1%A5%E5%81%BF/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.2.md)
+- [08.3　Heartbeat 与主动任务](03-Heartbeat%20%E4%B8%8E%E4%B8%BB%E5%8A%A8%E4%BB%BB%E5%8A%A1/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.3.md)
+- [08.4　通知投递与任务管理](04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.4.md)
+- [08.5　有界投递队列与受控退避](05-%E6%9C%89%E7%95%8C%E6%8A%95%E9%80%92%E9%98%9F%E5%88%97%E4%B8%8E%E5%8F%97%E6%8E%A7%E9%80%80%E9%81%BF/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.5.md)
+- [08.6　投递队列人工对账](06-%E6%8A%95%E9%80%92%E9%98%9F%E5%88%97%E4%BA%BA%E5%B7%A5%E5%AF%B9%E8%B4%A6/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.6.md)

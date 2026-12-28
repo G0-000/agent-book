@@ -1,5 +1,7 @@
 # 第 07.3 章　Workflow 与 App Center
 
+[学习卡 07.3](%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.3.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 工作流 DAG 与发布](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_langgraph/06_practice_workflow_agent.md)
 
 **知识点**　定义负责描述节点与依赖，运行负责解析输入、调度节点和保存结果。发布时可以先拒绝无效图。
@@ -7,6 +9,10 @@
 **动手观察**　将 07 篇中两个节点连成回路，验证无节点执行；用仿写 Workflow 测试追运行结果如何关联定义。
 
 [本篇导航](../README.md)
+
+## 产物从哪一条边进入下游
+
+先将步骤 ID 绑定到动作，再从已完成依赖提取该节点的输入。若草稿步骤需要研究结论，显式声明这条边，运行器便可在研究失败时停住草稿。让节点直接访问整份运行历史容易把兄弟节点的私有修改也当成依赖。
 
 ## 0. 前置与目录结构
 

@@ -1,5 +1,7 @@
 # 第 07.4 章　子代理、隔离与结果汇总
 
+[学习卡 07.4](%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.4.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 子代理输入与隔离](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/04_supervisor_vs_decentralized.md)
 
 **知识点**　委派者可以只把子任务需要的输入和工具交给子代理，汇总者把结果映射回原任务。
@@ -7,6 +9,10 @@
 **动手观察**　以 07 篇 research、draft 两步模拟职责边界，记录 draft 收到的依赖结果；再在原仓核对子代理工具范围与运行预算。
 
 [本篇导航](../README.md)
+
+## 从父任务到子协程
+
+原仓 SubagentExecutor._aexecute 通过 _build_initial_state 组装任务消息，并在已配置时转交 sandbox 和 thread_data。旧笔记《Supervisor 模式》的中心协调者负责分配和汇总；在本地先让协调者显式挑选字段和工具，再直接 await 子工作。取消在等待点进入子协程，finally 收尾后向上传播。绑定到 tools 的函数本身也必须是可信实现。 [Supervisor 的职责](../../../agent-learning/chapter_18_multi_agent/04_supervisor_vs_decentralized.md) [Python 3.12 任务取消](https://docs.python.org/3.12/library/asyncio-task.html#task-cancellation) · [EvoFlow 子任务初始状态](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/subagents/executor.py#L507)
 
 ## 0. 前置与目录结构
 
@@ -31,7 +37,7 @@
 
 ### 原理与调用逻辑：隔离包括数据、工具和资源
 
-SubagentSpec定义子任务输入和许可，SubagentRegistry管理角色，summarize只归纳实际返回结果。角色名本身不形成系统边界，需要控制可见上下文、工具以及输出文件范围。
+SubagentSpec 描述名字、标签和执行函数，SubagentRegistry管理角色，summarize只归纳实际返回结果。角色名本身不形成系统边界，需要控制可见上下文、工具以及输出文件范围。
 
 **带着问题实现：** 给子任务一个仅父任务可读的资源，确认不会因委派自动获得权限。父任务取消后检查子任务收尾，汇总时标出失败及缺证据，不把所有回复拼接成成功。
 
@@ -130,6 +136,86 @@ def test_chapter_entry_point():
     assert registry.pick(["unknown"]) is None
 ```
 
+### 验证字段裁剪与父任务取消
+
+用下面的协程入口接收一个受信任的工作函数。先在调用前构造两张新字典，再用等待点观察父任务取消。先保存实现，再保存其测试。
+
+新建 `my-agent-flow/backend/packages/harness/myagentflow/subagents/delegation.py`
+
+```python
+"""为受信任的本地协程装配一次调用所需的字段和工具。"""
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+
+Tool = Callable[[str], str]
+Worker = Callable[[Mapping[str, str], Mapping[str, Tool]], Awaitable[str]]
+
+
+async def delegate(worker: Worker, context: Mapping[str, str], available: Mapping[str, Tool],
+                   *, fields: Sequence[str], tools: Sequence[str]) -> str:
+    """父任务选择输入；缺少任一必需项时，在工作开始前报出其名称。"""
+    # 新字典只包含显式选中的项。值是字符串，子工作修改字典不会污染父上下文。
+    child_context = {key: context[key] for key in fields}
+    child_tools = {name: available[name] for name in tools}
+    # 直接等待使子工作与父协程共享取消路径，子工作的 finally 可在异常上抛前收尾。
+    return await worker(child_context, child_tools)
+```
+
+新建 `my-agent-flow/backend/tests/chapters/test_scoped_delegation.py`
+
+```python
+"""通过父协程真实等待和取消子工作，观察收尾发生在返回之前。"""
+import asyncio
+
+import pytest
+
+
+def test_selected_inputs_and_tool_result():
+    from myagentflow.subagents.delegation import delegate
+
+    async def reader(fields, tools):
+        assert dict(fields) == {"title": "周报"}
+        assert "publish" not in tools
+        return tools["read"](fields["title"])
+
+    result = asyncio.run(delegate(reader, {"title": "周报", "private": "备注"},
+                                  {"read": str.upper, "publish": str}, fields=("title",),
+                                  tools=("read",)))
+    assert result == "周报"
+
+
+def test_parent_cancel_waits_for_cleanup():
+    from myagentflow.subagents.delegation import delegate
+
+    async def exercise():
+        started, cleaned = asyncio.Event(), asyncio.Event()
+
+        async def worker(fields, tools):
+            try:
+                started.set()
+                await asyncio.Future()
+            finally:
+                cleaned.set()
+
+        parent = asyncio.create_task(delegate(worker, {}, {}, fields=(), tools=()))
+        await asyncio.wait_for(started.wait(), 2)
+        parent.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await parent
+        assert cleaned.is_set()
+
+    asyncio.run(exercise())
+
+
+def test_unknown_field_stops_before_dispatch():
+    from myagentflow.subagents.delegation import delegate
+
+    async def unexpected(*args):
+        pytest.fail("缺少必需字段时不应调用子工作")
+
+    with pytest.raises(KeyError, match="title"):
+        asyncio.run(delegate(unexpected, {}, {}, fields=("title",), tools=()))
+```
+
 ## 3. 内嵌测试
 
 本节测试命令均在 `my-agent-flow/backend` 执行。
@@ -158,13 +244,13 @@ PYTHON
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch07_4_entry.py -q
+uv run pytest tests/chapters/test_ch07_4_entry.py tests/chapters/test_scoped_delegation.py -q
 ```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
 
 ## 5. 完整化与边界
 
-仿写仓有独立的注册、适配与摘要函数。这里没有独立的子代理调度集成用例，运行与隔离的验收以原仓入口为准。
+仿写仓有独立的注册、适配与摘要函数。本章 delegate 为受信任协程裁剪输入和工具，父取消时等待子工作收尾。它与父任务共用解释器和操作系统身份；对文件、CPU 和内存的限制仍取决于宿主。
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

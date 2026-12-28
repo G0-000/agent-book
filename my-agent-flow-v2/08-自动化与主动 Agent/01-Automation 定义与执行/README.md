@@ -1,5 +1,7 @@
 # 第 08.1 章　Automation 定义与执行
 
+[学习卡 08.1](%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.1.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md)
 
 **知识点**　任务定义保存时间规则、输入和执行目标。调度器选择时刻，执行器记录该次运行的状态和结果。
@@ -7,6 +9,10 @@
 **动手观察**　从原仓任务创建追到存储和执行器；用仿写用例区分创建任务与主动运行一次各新增了什么记录。
 
 [本篇导航](../README.md)
+
+## 从规则到单次运行
+
+一条“每天检查库存”的规则可以对应很多条运行记录。先存规则，再为本次执行登记开始与结束。停用规则影响今后选中的任务；复盘昨天的运行需要昨天的状态，不能用今天的 enabled 值倒推。
 
 ## 0. 前置与目录结构
 

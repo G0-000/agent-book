@@ -1,5 +1,7 @@
 # 第 07.5 章　多 Agent 通信与 A2A
 
+[学习卡 07.5](%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.5.md)
+
 [章节目录](../README.md#章节) · [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md)
 
 **知识点**　Agent Card 描述对端能力，任务请求和回执需要可关联的 ID。分布式实现还要考虑重试和对端状态。
@@ -7,6 +9,10 @@
 **动手观察**　从原仓 A2A 路由追到编排者，画出发现、发起、回传三步，逐步记录使用的标识；用 07 篇结果映射作本地对照。
 
 [本篇导航](../README.md)
+
+## 发现对端与核对回复
+
+原仓 role_to_agent_card 描述角色能力，send_task 向会议执行器交付消息，get_task 接受角色和任务 ID 查询进度。教学接口 read_receipt 使用简短的本地字段约定。两份报告都来自 reader 时，角色名无法区分报告；调用者用自己发起请求时保存的 ID 验收回执，再生成摘要。
 
 ## 0. 前置与目录结构
 
@@ -73,6 +79,20 @@ def to_summary(agent: ExternalAgent, raw: dict[str, Any]) -> str:
         return summarize(agent.name, str(raw["error"]), ok=False)
     text = raw.get("result") or raw.get("content") or json.dumps(raw, ensure_ascii=False)
     return summarize(agent.name, str(text), ok=True)
+
+
+def read_receipt(agent: ExternalAgent, expected_id: str, raw: dict[str, Any]) -> str:
+    """本地消息契约：先关联原请求，再将明确的成功或失败终态送回父任务。"""
+    if not expected_id or raw.get("id") != expected_id:
+        raise ValueError("回执不属于本次委派")
+    # 进度消息可以携带元数据，不能把它序列化后当作成功正文。
+    if "error" in raw:
+        return to_summary(agent, {"error": raw["error"]})
+    for key in ("result", "content"):
+        text = raw.get(key)
+        if isinstance(text, str) and text.strip():
+            return to_summary(agent, {"result": text})
+    raise ValueError("回执缺少结果")
 ```
 
 用仿写 adapter.to_request 构造一个虚构任务，再用 to_summary 格式化已知结果。画出隔两个进程后需要添加的发现、鉴权、状态查询和取消契约。
@@ -93,6 +113,29 @@ def test_chapter_entry_point():
     assert to_request("读取资料") == {"task": "读取资料", "context": {}}
     assert "完成" in to_summary(agent, {"result": "资料已读"})
     assert "失败" in to_summary(agent, {"error": "示例失败"})
+```
+
+### 核对本次委派的回执
+
+把错序回执交给 read_receipt，验证它先匹配 ID，再读取正文。保留上面的兼容摘要函数供已验证过的本地结果使用。
+
+新建 `my-agent-flow/backend/tests/chapters/test_peer_receipt.py`
+
+```python
+"""用本地回执重现两个委派交错完成，防止另一任务的输出进入本任务。"""
+import pytest
+from myagentflow.subagents.adapter import ExternalAgent
+
+
+def test_receipt_is_for_this_request():
+    from myagentflow.subagents.adapter import read_receipt
+
+    agent = ExternalAgent("reader", "local")
+    assert "完成" in read_receipt(agent, "a", {"id": "a", "result": "已读"})
+    assert "失败" in read_receipt(agent, "a", {"id": "a", "error": "离线"})
+    for raw in ({"id": "b", "result": "其他任务"}, {"id": "a"}, {"id": "a", "result": None}):
+        with pytest.raises(ValueError):
+            read_receipt(agent, "a", raw)
 ```
 
 ## 3. 内嵌测试
@@ -120,7 +163,7 @@ PYTHON
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch07_5_entry.py -q
+uv run pytest tests/chapters/test_ch07_5_entry.py tests/chapters/test_peer_receipt.py -q
 ```
 
 按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。

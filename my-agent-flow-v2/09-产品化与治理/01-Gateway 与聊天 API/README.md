@@ -1,5 +1,7 @@
 # 第 09.1 章　Gateway 与聊天 API
 
+[学习卡 09.1](%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.1.md)
+
 [章节目录](../README.md#章节) · [agent_learning · Gateway 组装与契约](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/02_api_service.md)
 
 **知识点**　应用入口注册路由、组装依赖，再把请求转换成运行时输入。接口级测试可以验证调用是否真正走到能力层。
@@ -9,6 +11,10 @@
 [本篇导航](../README.md)
 
 本章运行本地单用户 SSE 路线。要在入口区分用户和工作区，先完成本章，再学[09.4 会话入口授权](../04-身份、组织、ACL%20与%20Workspace/README.md)。
+
+## 一轮聊天有三个观察位置
+
+HTTP 读者看到流结束、模型拿到的消息序列、数据库保存的一问一答，分别回答三个问题。发第二轮时将第一轮答案设成容易识别的值，检查模型输入是否包含它；若只在历史列表能看见，排查组装下一轮输入的路径。
 
 ## 0. 前置与目录结构
 

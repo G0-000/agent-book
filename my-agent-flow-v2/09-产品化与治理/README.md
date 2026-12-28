@@ -39,3 +39,13 @@ uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_
 - [10-HTTP网关与渠道](../../my-agent-flow/10-HTTP网关与渠道/README.md)
 - 用法：v1 第 09/10/11/12 部分：外部生态、网关、身份、Web/桌面。
 - 注意：v1 是实现手册，v2 只借它的源码核对与文件地图；不要把 v1 的章节编号当成 v2 的学习顺序。
+
+## 逐章学习卡
+
+- [09.1　Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.1.md)
+- [09.2　兼容协议、语音与代理](02-%E5%85%BC%E5%AE%B9%E5%8D%8F%E8%AE%AE%E3%80%81%E8%AF%AD%E9%9F%B3%E4%B8%8E%E4%BB%A3%E7%90%86/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.2.md)
+- [09.3　渠道适配器与消息总线](03-%E6%B8%A0%E9%81%93%E9%80%82%E9%85%8D%E5%99%A8%E4%B8%8E%E6%B6%88%E6%81%AF%E6%80%BB%E7%BA%BF/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.3.md)
+- [09.4　身份、组织、ACL 与 Workspace](04-%E8%BA%AB%E4%BB%BD%E3%80%81%E7%BB%84%E7%BB%87%E3%80%81ACL%20%E4%B8%8E%20Workspace/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.4.md)
+- [09.5　JWT／OIDC 与 Guardrails](05-JWT%EF%BC%8FOIDC%20%E4%B8%8E%20Guardrails/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.5.md)
+- [09.6　Trace、Eval 与成本](06-Trace%E3%80%81Eval%20%E4%B8%8E%E6%88%90%E6%9C%AC/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.6.md)
+- [09.7　Web／桌面与产品体验](07-Web%EF%BC%8F%E6%A1%8C%E9%9D%A2%E4%B8%8E%E4%BA%A7%E5%93%81%E4%BD%93%E9%AA%8C/%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.7.md)

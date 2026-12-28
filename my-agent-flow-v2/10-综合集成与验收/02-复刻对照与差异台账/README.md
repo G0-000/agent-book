@@ -1,5 +1,7 @@
 # 第 10.2 章　复刻对照与差异台账
 
+[学习卡 10.2](%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.2.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md)
 
 **知识点**　按调用轨迹列出已实证的步骤和缺口，下次实现时才能针对未覆盖行为写回归用例。
@@ -7,6 +9,10 @@
 **动手观察**　用相同输入分别记录教学练习、仿写工程与真实服务的结果，并注明证据来自组件测试还是入口任务。
 
 [本篇导航](../README.md)
+
+## 把通过声明写成可追查的一行
+
+以工具演示为例，选择“执行后产生一条审计”作为声明。列出脚本入口、实际执行器、观察到的审计字段和仍缺的外部依赖。对记忆演示另列一行：依据最近一次召回快照，而不是从最终答案中猜测模型读取了哪条记忆。
 
 ## 0. 前置与目录结构
 
@@ -64,7 +70,7 @@ uv run pytest tests/chapters/test_trace_integrity.py tests/chapters/test_ch11_05
 
 沿用 [03 基线准入](../../03-工具与行动/03-stage-baseline.md#request-admission)。`ContextManager.prepare` 输出策略名、候选消息与软估算；例如窗口 100、预留 120、当前轮 600 个英文字符时，滑窗会完整留下最新一轮，软估算仍为 324。演示将摘要候选交给有显式 `RequestBudget(500, 50)` 的图，发送前核对最终消息。预算错误可以区别于普通摘要服务错误，因而不会回退为发送超长的完整历史。实际项目还在图内接入策略、摘要和每次续写；本阶段练习图沿用 03 的工具循环，续写实验在独立工程 02.3。
 
-在 `my-agent-flow/backend` 复跑 03 基线及 05.2 记忆注入的 4 项准入测试，确认前面保留的工具与记忆接线仍经过最终检查。
+在 `my-agent-flow/backend` 复跑第二工程基线的准入测试，确认前面保留的工具与记忆接线仍经过最终检查。
 
 ```bash
 uv run pytest tests/test_stage_admission.py -q

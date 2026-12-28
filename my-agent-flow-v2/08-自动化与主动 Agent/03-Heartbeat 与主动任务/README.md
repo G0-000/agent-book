@@ -1,12 +1,18 @@
 # 第 08.3 章　Heartbeat 与主动任务
 
+[学习卡 08.3](%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.3.md)
+
 [章节目录](../README.md#章节) · [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md)
 
 **知识点**　心跳是给系统一次检查当前状况的机会。当前任务、状态和节流策略决定这次检查是否产生动作。
 
-**动手观察**　用固定时间运行仿写心跳测试，记录有待办与无待办时的结果，再到原仓引擎查每次 tick 的判断顺序。
+**动手观察**　用固定时间运行心跳测试，记录失败、预算耗尽和恢复后的结果，再到原仓引擎查每次 tick 的判断顺序。
 
 [本篇导航](../README.md)
+
+## 把小时预算与完成指纹分开
+
+使用 ProactiveEngine.think 与 execute_initiative 对照“判断”和“执行”两个入口。教学版由串行循环调用 run_if_changed，给它传入同步业务函数；入场先计费，回调正常返回才更新成功指纹。旧 should_run 供只要一次性准入的调用者使用，不向它另行回报执行结果。时间使用同一单调时钟域，状态用有边界的 JSON 编码后再生成指纹。 [Python 3.12 单调时钟](https://docs.python.org/3.12/library/time.html#time.monotonic)
 
 ## 0. 前置与目录结构
 
@@ -47,17 +53,37 @@ fingerprint把关注字段变成稳定摘要，Heartbeat据此决定是否需要
 my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py
 
 ```python
-"""心跳：状态没变就别叫模型。"""
+# my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py
+"""一、文件说明
+    心跳：状态没变就别叫模型。
+    为什么用指纹而不是时间：
+    按时间触发的话，一切正常时也在烧 token；
+    按指纹触发，只有「真的有变化」才动作。
+
+二、目录结构
+    packages/harness/myagentflow/automation/
+    ├── __init__.py
+    ├── heartbeat.py  ← 本文件
+    ├── notify.py  通知投递：多渠道 + 去重 + 失败隔离。
+    ├── scheduler.py  调度器：最小 cron + 重启补偿。
+    └── store.py  自动化：规则 + 执行历史。
+
+三、关键方法
+    fingerprint()  把状态字典排序后哈希成 16 位指纹，用于判断状态有没有变。
+    Heartbeat      心跳节流：状态没变不重复跑，每小时最多 max_per_hour 次。
+"""
 from __future__ import annotations
 
 import hashlib
+import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
 def fingerprint(values: dict[str, str]) -> str:
     """把状态字典排序后哈希成 16 位指纹，用于判断状态有没有变。"""
-    raw = "|".join(f"{k}={values[k]}" for k in sorted(values))
+    raw = json.dumps(values, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -69,15 +95,21 @@ class Heartbeat:
     _events: list[float] = field(default_factory=list)
 
     def should_run(self, state: dict[str, str], now: float | None = None) -> bool:
-        now = now or time.time()
+        """兼容一次性领取。调用者要追踪业务成功时，使用 run_if_changed。"""
+        return self.run_if_changed(state, lambda: None, now)
+
+    def run_if_changed(self, state: dict[str, str], action: Callable[[], None],
+                       now: float | None = None) -> bool:
+        """供串行心跳循环使用。获准尝试即消耗额度，业务成功才确认指纹。"""
+        instant = time.monotonic() if now is None else now
         fp = fingerprint(state)
-        if fp == self._last_fp:
-            return False                     # 没变化：省一次模型调用
-        self._events = [t for t in self._events if now - t < 3600]
-        if len(self._events) >= self.max_per_hour:
-            return False                     # 变化太频繁：节流
+        self._events = [t for t in self._events if instant - t < 3600]
+        if fp == self._last_fp or len(self._events) >= self.max_per_hour:
+            return False
+        # 持续报错的业务也受小时预算限制。错误向调用者传播，保留上次成功指纹。
+        self._events.append(instant)
+        action()
         self._last_fp = fp
-        self._events.append(now)
         return True
 ```
 
@@ -103,6 +135,7 @@ uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q
 `my-agent-flow/backend/tests/chapters/test_ch08_03_heartbeat.py`
 
 ```python
+# my-agent-flow/backend/tests/chapters/test_ch08_03_heartbeat.py
 """一、文件说明
     08/03 心跳：状态去重与每小时上限。
 
@@ -126,6 +159,31 @@ def test_heartbeat():
     for i in range(10):
         h.should_run({"a": str(i)})       # 前 5 次通过，之后被节流
     assert len(h._events) <= 6
+
+
+def test_failure_consumes_budget_but_can_retry():
+    import pytest
+    from myagentflow.automation.heartbeat import Heartbeat
+
+    h = Heartbeat(max_per_hour=1)
+    done = []
+
+    def fail():
+        raise OSError("接收方离线")
+
+    with pytest.raises(OSError):
+        h.run_if_changed({"todo": "A"}, fail, now=0)
+    assert not h.run_if_changed({"todo": "A"}, lambda: done.append("早"), now=3599)
+    assert h.run_if_changed({"todo": "A"}, lambda: done.append("好"), now=3600)
+    assert not h.run_if_changed({"todo": "A"}, lambda: done.append("重复"), now=7200)
+    assert done == ["好"]
+
+
+def test_fingerprint_preserves_field_boundaries():
+    from myagentflow.automation.heartbeat import fingerprint
+
+    assert fingerprint({"a": "1|b=2"}) != fingerprint({"a": "1", "b": "2"})
+    assert fingerprint({"a": "1", "b": "2"}) == fingerprint({"b": "2", "a": "1"})
 ```
 
 ## 4. 验收

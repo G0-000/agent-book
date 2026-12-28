@@ -1,5 +1,7 @@
 # 第 09.5 章　JWT／OIDC 与 Guardrails
 
+[学习卡 09.5](%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.5.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 鉴权与运行时约束](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_21_security/07_guardrails_runtime.md)
 
 **知识点**　JWT/OIDC 建立可验证的身份，运行时防护判断内容或动作是否合规。两处失败的回执需要区分。
@@ -9,6 +11,10 @@
 [本篇导航](../README.md)
 
 承接[09.4 会话入口授权](../04-身份、组织、ACL%20与%20Workspace/README.md)，受保护网关已经用 PyJWT 校验令牌，本章单独拆解声明和 Guardrails。保留下方字段练习作为组件对照，网关继续使用 09.4 的验证库。
+
+## 从身份到动作的两个决定
+
+先从本地令牌提取通过验证的主体，再由 09.4 的资源策略判断该主体能否操作指定会话。记录身份校验拒绝和业务权限拒绝的不同位置。要演示远端 OIDC 还需要发行方及其发现和密钥服务，本地夹具只提供当前测试所需声明。
 
 ## 0. 前置与目录结构
 

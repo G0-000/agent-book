@@ -1,5 +1,7 @@
 # 第 08.2 章　调度器与重启补偿
 
+[学习卡 08.2](%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.2.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md)
 
 **知识点**　时区转换决定两次输入是否同一时刻，唯一键负责认领。重启漏跑后的补偿还需要保留未完成或过期状态。
@@ -7,6 +9,10 @@
 **动手观察**　运行 08 篇，再用日本时间和 UTC 表示同一分钟验证只认领一次；比较原仓 slot claim 与补偿策略走的入口。
 
 [本篇导航](../README.md)
+
+## 同一时隙的两种表述
+
+旧调度笔记把 due 的选时和执行器分开。用两个工作者重放同一分钟时，还要在选时和执行之间增加持久认领。先把时间对齐到同一绝对分钟，再让数据库决定谁取得时隙；若认领后崩溃，是否补做要看业务完成记录。 [选时与执行](../../../my-agent-flow/08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8Agent/02-%E5%AE%9A%E6%97%B6%E8%A7%84%E5%88%99%E8%B0%83%E5%BA%A6%E5%99%A8%E4%B8%8E%E9%87%8D%E5%90%AF%E8%A1%A5%E5%81%BF.md)
 
 ## 0. 前置与目录结构
 

@@ -1,5 +1,7 @@
 # 第 07.2 章　协作账本与任务中心
 
+[学习卡 07.2](%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.2.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 责任人与协作账本](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_18_multi_agent/03_role_assignment.md)
 
 **知识点**　多角色协作需要记录任务、负责人、当前状态与交付物。账本让重启或换执行者后仍能查进度。
@@ -7,6 +9,10 @@
 **动手观察**　运行账本用例，整理派发和状态迁移的字段；沿原仓任务路由查身份在哪里参与授权。
 
 [本篇导航](../README.md)
+
+## 什么时候能把工作交给第二个人
+
+甲领取任务时同时写入负责人和新版本。超时是允许回收的条件；回收还需清空负责人并推进版本。两个相隔很久的请求可能都来自甲，因此只比较名字无法识别旧认领。本节内存账本演练串行状态转移；进程级认领在 08.2 用独立连接检查。
 
 ## 0. 前置与目录结构
 
@@ -51,7 +57,22 @@ Ledger保存任务的责任人、状态和结果，使父任务可以检查谁�
 my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
 
 ```python
-"""协作账本：任务认领与心跳。"""
+# my-agent-flow/backend/packages/harness/myagentflow/collab/ledger.py
+"""一、文件说明
+    协作账本：任务认领与心跳。
+    为什么要版本号：两个人同时点「认领」，后写的那次必须失败，
+    否则同一个任务会被执行两遍。
+
+二、目录结构
+    packages/harness/myagentflow/collab/
+    ├── __init__.py
+    ├── ledger.py  ← 本文件
+    └── shares.py  分享链接：创建、解析、撤销。
+
+三、关键方法
+    Task    协作任务：状态、认领人、版本号（版本号用于防重复认领）。
+    Ledger  内存任务账本：添加、认领、完成，认领时校验版本号。
+"""
 from __future__ import annotations
 
 import time
@@ -79,6 +100,7 @@ class Ledger:
 
     def claim(self, task_id: str, owner: str, expected_version: int) -> Task:
         t = self._tasks[task_id]
+        # 版本号属于认领者读到的那一版任务；若另一人已领取，就不能用旧版本覆盖现有负责人。
         if t.status != "open" or t.version != expected_version:
             raise RuntimeError(f"认领失败：status={t.status} version={t.version}")
         t.owner = owner
@@ -94,7 +116,8 @@ class Ledger:
         t.last_seen = time.time()
 
     def reclaim_stale(self, timeout: float = 120, now: float | None = None) -> list[str]:
-        now = now or time.time()
+        # 显式的 0 是合法测试时间，只有缺省值才读取系统时钟。
+        now = time.time() if now is None else now
         freed = []
         for t in self._tasks.values():
             if t.status == "claimed" and now - t.last_seen > timeout:
@@ -126,6 +149,7 @@ uv run pytest tests/chapters/test_ch07_02_ledger.py -q
 `my-agent-flow/backend/tests/chapters/test_ch07_02_ledger.py`
 
 ```python
+# my-agent-flow/backend/tests/chapters/test_ch07_02_ledger.py
 """一、文件说明
     07/02 协作账本：防双领与超时回收。
 
@@ -159,6 +183,15 @@ def test_double_claim_and_reclaim():
     assert l.reclaim_stale(timeout=10, now=last_seen + 11) == ["t1"]
     assert l._tasks["t1"].status == "open"
     assert l._tasks["t1"].version == 2
+
+
+def test_zero_clock_keeps_fresh_claim():
+    from myagentflow.collab.ledger import Ledger, Task
+
+    ledger = Ledger()
+    ledger.add(Task("zero", "校时", status="claimed", owner="worker", last_seen=0))
+    assert ledger.reclaim_stale(timeout=10, now=0) == []
+    assert ledger.reclaim_stale(timeout=10, now=11) == ["zero"]
 ```
 
 ## 4. 验收

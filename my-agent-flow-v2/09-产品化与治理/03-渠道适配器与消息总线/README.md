@@ -1,10 +1,16 @@
 # 第 09.3 章　渠道适配器与消息总线
 
+[学习卡 09.3](%E5%AD%A6%E4%B9%A0%E5%8D%A1-09.3.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 渠道适配和消息总线](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
 
 **知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。重复消息要在正确作用域内去重。
 
 **动手观察**　在渠道测试跟踪一条归一化消息，看来源 ID 如何影响回发；再从原仓查渠道监听、消息总线和返回路径。
+
+## 回执丢失后查哪份记录
+
+旧渠道笔记用入站归一化、内部处理、按原渠道回发描述消息总线。把发送原文与确认拆开存，恢复器才能只做第三步。若本地记录待发但接收端已有一份原文，先判断是重复生成还是确认丢失，两者应检查不同的调用计数。 [入站与回发](../../../my-agent-flow/10-HTTP%E7%BD%91%E5%85%B3%E4%B8%8E%E6%B8%A0%E9%81%93/03-%E6%B8%A0%E9%81%93%E9%80%82%E9%85%8D%E5%99%A8%E4%B8%8E%E6%B6%88%E6%81%AF%E6%80%BB%E7%BA%BF.md)
 
 ## 0. 前置与目录结构
 
@@ -1241,7 +1247,7 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch09_03_channels.py -q   # 8 passed
+uv run pytest tests/chapters/test_ch09_03_channels.py -q
 uv run pytest -q
 ```
 

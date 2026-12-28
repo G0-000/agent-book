@@ -47,3 +47,13 @@ uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable
 - [06-委派隔离与危险操作治理](../../my-agent-flow/06-委派隔离与危险操作治理/README.md)
 - 用法：v1 第 06/07 部分：委派、权限、计划、ledger、workflow。
 - 注意：v1 是实现手册，v2 只借它的源码核对与文件地图；不要把 v1 的章节编号当成 v2 的学习顺序。
+
+## 逐章学习卡
+
+- [07.1　Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.1.md)
+- [07.2　协作账本与任务中心](02-%E5%8D%8F%E4%BD%9C%E8%B4%A6%E6%9C%AC%E4%B8%8E%E4%BB%BB%E5%8A%A1%E4%B8%AD%E5%BF%83/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.2.md)
+- [07.3　Workflow 与 App Center](03-Workflow%20%E4%B8%8E%20App%20Center/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.3.md)
+- [07.4　子代理、隔离与结果汇总](04-%E5%AD%90%E4%BB%A3%E7%90%86%E3%80%81%E9%9A%94%E7%A6%BB%E4%B8%8E%E7%BB%93%E6%9E%9C%E6%B1%87%E6%80%BB/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.4.md)
+- [07.5　多 Agent 通信与 A2A](05-%E5%A4%9A%20Agent%20%E9%80%9A%E4%BF%A1%E4%B8%8E%20A2A/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.5.md)
+- [07.6　失败恢复与幂等](06-%E5%A4%B1%E8%B4%A5%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B9%82%E7%AD%89/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.6.md)
+- [07.7　跨进程恢复与副作用对账](07-%E8%B7%A8%E8%BF%9B%E7%A8%8B%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%89%AF%E4%BD%9C%E7%94%A8%E5%AF%B9%E8%B4%A6/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.7.md)

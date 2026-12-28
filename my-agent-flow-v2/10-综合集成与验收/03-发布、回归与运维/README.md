@@ -1,5 +1,7 @@
 # 第 10.3 章　发布、回归与运维
 
+[学习卡 10.3](%E5%AD%A6%E4%B9%A0%E5%8D%A1-10.3.md)
+
 [章节目录](../README.md#章节) · [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md)
 
 **知识点**　构建围绕可追溯版本、依赖和输出。回归报告把关键测试、版本来源与可回滚产物一起记录。
@@ -7,6 +9,10 @@
 **动手观察**　把本地构建作为演习，记录版本源、制品与校验和应在哪里产生；沿原仓发布说明对照 CI 与更新清单。
 
 [本篇导航](../README.md)
+
+## 从回归日志到交付判断
+
+子进程测试同时检查脚本退出码和首行输出，前者检查进程状态，后者检查是否走到预期入口。把两项与具体脚本、依赖锁版本记在一起；桌面制品则另记版本源、制品摘要和安装后启动证据。用这些列能指出发布前还缺哪次演练。
 
 ## 0. 前置与目录结构
 
@@ -278,6 +284,82 @@ def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     first_line = proc.stdout.splitlines()[0] if proc.stdout.splitlines() else ""
     assert first_line.startswith(prefix), f"首行={first_line!r} 期望前缀={prefix!r}"
+```
+
+### 核对候选制品的实际字节
+
+原仓 Windows 构建任务在收集安装包时计算摘要并写入校验文件。这里模拟交付后的另一端：读者拿到候选文件和**构建时另存的**摘要，用两者核对文件是否发生变化。若现场对已替换的文件重新生成期望值，两边自然一致，检查便失去意义。这项练习检验本地字节一致性；发行方身份、安装启动和客户端更新分别需要其他证据。[EvoFlow 制品收集](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/.github/workflows/release-windows-public.yml#L161)
+
+先保存核对命令，再保存其进程级测试。测试创建自己的临时制品，准备独立的构建期望值，依次核对原件、同名同长度的替换件和缺失文件。
+
+新建 `my-agent-flow/backend/scripts/check_release_artifact.py`
+
+```python
+"""核对本地候选制品与构建时保存的 SHA-256；只读取指定文件。"""
+import argparse
+import hashlib
+import sys
+from pathlib import Path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifact", type=Path)
+    parser.add_argument("expected", help="来自构建记录的 64 位十六进制摘要")
+    args = parser.parse_args()
+    expected = args.expected.lower()
+    if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+        parser.error("预期摘要需要 64 个十六进制字符")
+    try:
+        # 流式读取，校验安装包时内存占用不随文件大小线性增长。
+        with args.artifact.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as error:
+        print(f"无法读取 {args.artifact.name}：{error.strerror}", file=sys.stderr)
+        return 2
+    if digest != expected:
+        print(f"摘要不一致：{args.artifact.name} {digest}", file=sys.stderr)
+        return 1
+    print(f"{digest}  {args.artifact.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+新建 `my-agent-flow/backend/tests/chapters/test_release_artifact.py`
+
+```python
+"""验证本地候选制品核对入口的输出与进程状态。"""
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+
+def test_release_candidate_changes_after_build(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "scripts/check_release_artifact.py"
+    candidate = tmp_path / "candidate.bin"
+    original = b"local build\n"
+    candidate.write_bytes(original)
+    expected = hashlib.sha256(original).hexdigest()
+    command = [sys.executable, str(script), str(candidate), expected]
+
+    def check():
+        return subprocess.run(command, check=False, capture_output=True, text=True, timeout=10)
+
+    ok = check()
+    assert ok.returncode == 0
+    assert expected in ok.stdout and "candidate.bin" in ok.stdout
+
+    # 保持同名、同长度，只有比较实际字节才能发现替换。
+    candidate.write_bytes(original.upper())
+    changed = check()
+    assert changed.returncode == 1 and "不一致" in changed.stderr
+    candidate.unlink()
+    missing = check()
+    assert missing.returncode == 2 and "无法读取" in missing.stderr
 ```
 
 ## 4. 验收
