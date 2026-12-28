@@ -17,7 +17,7 @@
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
 - `packages/harness/myagentflow/plans/` 中的 `workflow.py`。
-- `tests/chapters/` 中的 `test_ch07_03_workflow.py`。
+- `tests/chapters/` 中的 `test_ch07_03_workflow.py`、`test_workflow_plan_entry.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -31,6 +31,8 @@
 ### 原理与调用逻辑：节点只接收它声明的依赖
 
 先读 EvoFlow：发布时 validate_app_definition 检查流程定义；运行时 resolve_bindings 能把步骤输出引用解析成输入，continue_after_step 在步骤结束后推进依赖。旧笔记《工作流 Agent》的“状态设计原则”用共享状态在节点间传值。这里做一个更小的练习：保留顺序依赖，另把哪些动作要读输入写进绑定表。
+
+把 07.1 的解析结果送进真实动作入口。含重名引用的定义应在绑定前抛错；合法菱形图的根只产生一次结果，每条支路只收到声明的前置。直接传入 Step 时按 ID 接线，from_plan 仍独立检查重复 ID、悬空边、环、动作绑定和签名。
 
 **先在纸上走一遍。** 取数 doc 返回一个含 rows 列表的字典，另一个取数节点 hidden 返回内部备注。草稿 draft 与审阅 review 都只依赖 doc，合并 end 只依赖 draft、review。ID 用来连线，标题允许相同。依赖关系决定谁先运行；input_steps 指明哪些函数按 fn(inputs) 调用。没有标记的旧动作仍按 fn() 调用，标记的根节点收到空字典。
 
@@ -370,15 +372,70 @@ def test_failed_parent_blocks_consumers_across_multiple_retries():
     assert calls == ["parent", "parent", "parent", 0]
 ```
 
+### 同名动作的收据与菱形图的依赖产物
+
+在原测试旁创建以下文件，保留两个入口各自的观测值。
+
+新建 `my-agent-flow/backend/tests/chapters/test_workflow_plan_entry.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_workflow_plan_entry.py
+"""一、文件说明
+    07.3 内存工作流发布的公开契约。
+
+二、覆盖
+    test_publication_never_runs_ambiguous_actions()  把有二义性的文本送入发布路径，验证动作收据为空。
+    test_valid_diamond_supplies_outputs_once()  绑定可观测的动作并执行，核对共享根调用次数与消费者输入。
+
+三、运行
+    uv run pytest tests/chapters/test_workflow_plan_entry.py -q
+"""
+import pytest
+from myagentflow.plans.parser import parse
+from myagentflow.plans.workflow import Workflow
+
+
+def test_publication_never_runs_ambiguous_actions():
+    """把有二义性的文本送入发布路径，验证动作收据为空。"""
+    receipts = []
+    actions = {k: (lambda key=k: receipts.append(key)) for k in ("s1", "s2", "s3")}
+    with pytest.raises(ValueError, match="歧义"):
+        Workflow.from_plan("发布", parse("- [ ] 审阅\n- [ ] 审阅\n- [ ] 发布 depends: 审阅"),
+                           actions).run()
+    assert receipts == []
+
+
+def test_valid_diamond_supplies_outputs_once():
+    """绑定可观测的动作并执行，核对共享根调用次数与消费者输入。"""
+    receipts = []
+    def action(key):
+        """为指定节点绑定收据记录函数，使每份产物都能追溯到生产者。"""
+        def capture(deps):
+            """保存本次实际收到的前置字典，并返回当前节点的产物。"""
+            receipts.append((key, dict(deps)))
+            return key
+        return capture
+
+    plan = parse("- [ ] 合并 depends: 左, s3\n- [ ] 左 depends: 根\n"
+                 "- [ ] 右 depends: s4\n- [ ] 根")
+    actions = {step.id: action(step.id) for step in plan}
+    flow = Workflow.from_plan("合并", plan, actions, input_steps=set(actions))
+    assert receipts == []
+    assert all(r.ok for r in flow.run())
+    assert dict(receipts) == {"s4": {}, "s2": {"s4": "s4"}, "s3": {"s4": "s4"},
+                              "s1": {"s2": "s2", "s3": "s3"}}
+    assert len(receipts) == 4 and receipts[0][0] == "s4" and receipts[-1][0] == "s1"
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch07_03_workflow.py -q
+uv run pytest tests/chapters/test_ch07_03_workflow.py tests/chapters/test_workflow_plan_entry.py -q
 ```
 
-预期 6 项通过。若消费者缺一个位置参数，检查它的 ID 是否在 input_steps；若字典少键，核对 depends 里的直接前置 ID。若重试看到被改过的列表，分别检查发布产物与取入参两处深拷贝。恢复下标是本轮拓扑执行位置，多次尝试后不能用 history 行数计算。
+预期 8 项通过。若消费者缺一个位置参数，检查它的 ID 是否在 input_steps；若字典少键，核对 depends 里的直接前置 ID。若重试看到被改过的列表，分别检查发布产物与取入参两处深拷贝。恢复下标是本轮拓扑执行位置，多次尝试后不能用 history 行数计算。
 
 ## 5. 完整化与边界
 

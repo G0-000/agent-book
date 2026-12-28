@@ -6,7 +6,7 @@
 
 **本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
 
-先走 [06.6 → 07.1 第二工程起点](01-Plan%20解析与目标图/README.md#second-project)。两边分别回归；完成基线后，在 my-agent-flow/backend 逐章累建到 08.6。09.1 的检查点与聊天归档需要额外桥接。
+先走 [06.6 → 07.1 第二工程起点](01-Plan%20解析与目标图/README.md#second-project)。两边分别回归；完成基线后，在 my-agent-flow/backend 逐章累建到 08.6。09.1 接续检查点、聊天归档与恢复。
 
 ## 先学原理，再写代码
 
@@ -14,12 +14,12 @@
 
 ## 运行与验收
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
+1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试，覆盖未知和歧义引用、工作流实际入参及失败恢复（使用替身与测试数据）：
 
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
+uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py tests/chapters/test_workflow_plan_entry.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 07.3 通过 `input_steps` 显式选择接收直接依赖产物的节点；未选中的动作按零参数调用。自动推断哪些函数应接收哪些产物仍属扩展。
@@ -27,7 +27,7 @@ uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_ch07_02_le
 2. 在 `my-agent-flow/backend` 验证持久路线。观察终态重复、参数冲突和未确认写入后的处理。
 
 ```bash
-uv run pytest tests/chapters/test_ch07_07_durable.py -q
+uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable_plan_entry.py -q
 ```
 
 ## 章节

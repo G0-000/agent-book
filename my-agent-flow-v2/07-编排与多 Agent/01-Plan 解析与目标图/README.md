@@ -4,22 +4,23 @@
 
 **知识点**　计划表达任务步骤和依赖，执行层决定何时领取、重试或结束。结构化计划可以先校验再进入图。
 
-**动手观察**　先观察正常标题如何映射到步骤 ID，再让两步互相依赖并观察拒绝。当前解析器保留未识别的依赖字符串；缺失依赖及重复标题的严格校验仍待扩展。
+**动手观察**　两个人都把步骤命名为“审阅”。发布步骤写了 `depends: 审阅`，执行器该用哪一份审阅结果？先让解析器给出两个候选 ID，然后把依赖改成一个明确的 ID，再交给工作流。
 
 [本篇导航](../README.md)
 
 ## 0. 前置与目录结构
 
-**前置**　完成 06.6 的排序实验。第一次进入第二工程时，先按下节从空目录创建骨架并核对导入位置。
+完成第一工程 06.6，再进入第二工程。学完本章，你能把任务列表编译为保留声明顺序的 `list[Step]`，说明每条边由哪个节点提供，并定位一个无法发布的引用。
 
-**本章结束后你能**：完成本章最小实现，并通过 §3 的测试。
-
-**本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
-
-- `packages/harness/myagentflow/plans/` 中的 `parser.py`、`router.py`。
-- `tests/chapters/` 中的 `test_ch07_01_plan.py`。
-
-> **复现起点**　第二工程 4 项基线测试通过后，分别创建本章的计划解析器、预算路由与测试。
+```text
+my-agent-flow/backend/
+├── packages/harness/myagentflow/plans/
+│   ├── parser.py                 读取文本、解析引用、检查图
+│   └── router.py                 独立的预算策略
+└── tests/chapters/
+    ├── test_ch07_01_plan.py       基础依赖和环
+    └── test_plan_references.py   文本语法、同名候选、共享前置与失败原子性
+```
 
 ### 两个工程各从哪里开始 {#second-project}
 
@@ -35,97 +36,167 @@ uv run pytest tests/knowledge/test_ch06_06_fusion.py -q
 uv run python -c "from pathlib import Path; import myagentflow; p = Path(myagentflow.__file__).resolve(); print(p); assert p.is_relative_to(Path.cwd())"
 ```
 
-3. 在同一目录回归基础契约，预期 4 项。随后按 §2、§3 填入三个新文件。定向 2 项验证依赖 ID 与环；再运行全量，预期 6 项。自己试把第二项的 depends 改成第一项标题，检查解析结果里的依赖是否为 s1。
+3. 在第二工程的 backend 运行基线自检，应有 4 项通过。随后依次保存 §2 的实现和 §3 的两个测试文件。
 
 ```bash
 uv run pytest tests/test_stage_baseline.py tests/test_stage_admission.py -q
 ```
 
-## 1. 功能与知识点
+## 1. 先读发布入口，再画依赖图
 
-把可读计划转成依赖图，理解目标 Agent 的停止条件。
+EvoFlow 接收结构化的应用定义。`publish_app_endpoint` 读取草稿，调用 `validate_app_definition`。它先收集 `ref`，报告重复 `ref`，把重名展示为警告，再逐条检查 `depends_on` 是否存在并查环。含阻断错误时入口返回 HTTP 422，只有通过后才写入发布状态。2026-12-28 按提交 `c09c3b8cc` 核对。[发布入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/apps.py#L663) · [结构化校验](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/collab/workflow_validator.py#L70)
 
-- Plan 表达承诺的步骤与依赖。
-- DAG 用边描述前置关系，必须拒绝环。
-- Goal 在运行时评估完成、阻塞或额度边界。
+这里把“执行前识别坏图”这个行为缩成一个本地 Python 接口。文本层负责找出任务、标题和引用词；图校验层负责把每条边接到唯一的已声明节点。Markdown 写法、按标题接线、候选冲突时抛 `ValueError` 都是 my-agent-flow 的教学扩展。读《Plan-and-Execute》的“三个关键设计”，把“规划与执行解耦”应用到这个例子。清单里写了“发布”时，校验器能确定它要读谁的结果；只有后续绑定的动作会产生发布收据。[架构笔记](../../../agent-learning/chapter_planning/07_plan_and_execute.md)
 
-### 原理与调用逻辑：计划是有约束的数据
+| 阅读的 EvoFlow 文件和职责 | 第二工程中的落点 | 本章验证的行为与范围 |
+|---|---|---|
+| `backend/app/gateway/routers/apps.py` 的 `publish_app_endpoint` 在发布前调用校验 | 本地入口 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py` 的 `parse` | 解析失败立即返回调用者。产品 HTTP 422 和发布权限留在 EvoFlow 源码阅读范围 |
+| `backend/packages/harness/evoflow/collab/workflow_validator.py` 的 `validate_app_definition` 检查唯一 ref、缺失前置和环 | 同一教学模块的 `Step.id`、`Step.depends` 与 `check_cycles` | 用集合解析标题或 ID，返回闭合图。上游的参数、输出模式与其他发布检查另有契约 |
+| `backend/app/gateway/routers/plans.py` 的 `resolve_route` 按能力查找供应商绑定 | 练习的 `my-agent-flow/backend/packages/harness/myagentflow/plans/router.py` 提供 `choose(Budget)` | 练习只根据剩余步数和时间选择策略。供应商路由可从 [EvoFlow 的解析入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/plans.py#L94) 单独追踪 |
 
-parse 先生成 Step，再把可识别的标题换成 ID，用递归访问状态检查环。Budget 单独按剩余步数与时间选择策略。读旧笔记《Plan-and-Execute 架构》中的规划器与执行器，区分“得到步骤描述”和“已经产生副作用”；目标运行和停止条件可对照 EvoFlow 的 make_goal_graph 与 evaluate_goal。[架构笔记](../../../agent-learning/chapter_planning/07_plan_and_execute.md) · [EvoFlow Goal 控制器](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/goal/goal_controller.py#L36)（2026-12-28 核对）
+### 手算一次前向引用
 
-**带着问题实现**　互相依赖的两步如何被拒绝？空计划返回什么？标题缺失或重名时哪些输入还需要执行器单独校验？
+第一行写“合并 depends: 左, s3”，接着声明“左 depends: 根”“右 depends: 根”“根”。按出现顺序编号后，合并的直接前置是 `[s2, s3]`，两条支路的直接前置都是 `s4`。所以先收齐全部名字再连边。同一个根可供多个步骤读取。若把“根”改成“根 depends: 合并”，沿一条支路就能回到出发点，整份计划须退回修改。
 
-跨章节原理见[《规划协作与副作用控制》](../../知识进阶/07-规划协作与副作用控制.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+| 输入或冲突 | 本章规则与可观察结果 |
+|---|---|
+| 普通段落、空文档 | 跳过非任务行；没有勾选项就返回 `[]`。勾选项本身必须有标题 |
+| `- [ ]`、`- [x]` 或 `- [X]` 加标题 | 都生成步骤。按声明顺序编号 `s1`、`s2`……。编号在本次定义中稳定，重排文本可能改变编号 |
+| 无声明，或带一个 `depends:` | 无声明表示零前置。小写 `depends:` 是保留分隔符，可紧跟标题。其后按英文逗号切分并去掉首尾空白，元素按全称精确匹配。声明重复、空列表或空元素都报行号 |
+| 名字解析 | 文本引用可用 ID 或完整标题，含空格和斜线的标题也按全称匹配。找不到就报告所属步骤和未知词；指向多个节点就列出候选 ID。ID 与另一节点的标题同形也会冲突 |
+| 同名标题、共享依赖 | 展示名允许重复。可以用唯一 ID 分别引用。若冲突来自某标题占用了另一节点的 ID，可改名消歧。指向同一节点的 ID 和标题同形时仍只有一个候选 |
+| 直接调用 `check_cycles(steps)` | 已构造的 Step 默认为 ID 引用，重复 ID、悬空边与环抛异常。显式传 `by_title=True` 才解析展示名；整图通过后写回，失败保留调用者的原始引用 |
 
-## 2. 最小实现 {#implementation}
+### 图校验和执行各负责什么
 
-原仓从 plans 路由与绑定任务计划读到执行前的数据，再沿 make_goal_graph 和 evaluate_goal 看 Goal 的循环和停止判定。两条链路分别标入口。
+`parse` 返回所有步骤，保持声明顺序，依赖已经换成 ID。`Workflow.from_plan` 在 07.3 绑定动作并安排拓扑执行顺序；`DurableWorkflow` 在 07.7 验证版本和动作，再由 `advance` 取得账本并推进。直接传 Step 的调用者也要经过执行器的定义校验。`plans/router.py` 的 `choose` 只读预算，既不接收计划文本也不调度步骤。Goal 的停止判定可另读 [EvoFlow Goal 控制器](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/goal/goal_controller.py#L36)。
 
-### 2.1 本章实现步骤
+## 2. 按顺序创建计划模块 {#implementation}
 
-在 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py` 新建模块，粘贴下方完整实现：先定义步骤数据类型与 Markdown 解析规则，再把标题依赖转换成步骤 ID 并检查环。之后从新工程的 backend 运行章节测试，确认依赖解析与环拒绝。
+### 2.1 先写步骤对象
 
-my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
+在 backend 下创建上图中的 plans 目录。`Step.id` 是接线用的键，`title` 保留给人看。引用尚未校验时，`depends` 中暂存读到的词。每个 Step 都用独立列表，修改一个节点的依赖不会改动另一个节点。
+
+新建 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py`
 
 ```python
+# my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py
+"""一、文件说明
+    把任务清单转换为闭合的依赖图。引用不唯一时，在任何动作绑定之前退回定义。
+
+二、目录结构
+    myagentflow/plans/
+    ├── parser.py            ← 本文件：分配 ID、解析引用并查环
+    ├── router.py            按剩余时间与步数选择预算策略
+    ├── workflow.py          拓扑排序并绑定内存动作
+    ├── durable_workflow.py  为持久运行冻结动作与依赖
+    └── run_journal.py       记录执行意图与已提交结果
+
+三、关键方法
+    Step            分开保存标识、展示标题与直接前置。
+    check_cycles()  检查唯一 ID、引用目标及环，通过后写回解析结果。
+    parse()         接受 Markdown 文本，返回声明顺序的步骤列表。
+"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 
-_STEP = re.compile(r"^\s*-\s*\[[ xX]\]\s*(.+)$")
-_DEP = re.compile(r"depends:\s*([\w\-, ]+)")
+_STEP = re.compile(r"^\s*-\s*\[[ xX]\]\s*(.*)$")
+
 
 @dataclass
 class Step:
+    """id 用于接线，title 用于展示；depends 保留直接前置的声明顺序。"""
     id: str
     title: str
     depends: list[str] = field(default_factory=list)
 
-def parse(markdown: str) -> list[Step]:
-    """把 Markdown 勾选列表解析成 Step 列表，识别 depends。"""
-    steps: list[Step] = []
-    for line in markdown.splitlines():
-        m = _STEP.match(line)
-        if not m:
-            continue
-        title = m.group(1).strip()
-        dep = _DEP.search(title)
-        deps = [d.strip() for d in dep.group(1).split(",")] if dep else []
-        sid = f"s{len(steps) + 1}"
-        steps.append(Step(id=sid, title=_DEP.sub("", title).strip(), depends=deps))
-    check_cycles(steps, by_title=True)
-    return steps
 
-def check_cycles(steps: list[Step], by_title: bool = False) -> None:
-    if by_title:
-        index = {step.title: step.id for step in steps}
-        for step in steps:
-            step.depends = [index.get(dep, dep) for dep in step.depends]
-    graph = {step.id: step.depends for step in steps}
-    state: dict[str, int] = {}
-
-    def visit(node: str) -> None:
-        if state.get(node) == 1:
-            raise ValueError(f"计划存在环：{node}")
-        if state.get(node) == 2:
-            return
-        state[node] = 1
-        for dep in graph.get(node, []):
-            visit(dep)
-        state[node] = 2
-
-    for node in graph:
-        visit(node)
 ```
 
-用仿写的 parse 把两条 Markdown 待办转成 Step，把依赖写成唯一标识。构造一个环复跑测试。再读原仓的 goal_controller_node，列表记录哪些状态会结束或继续。
+### 2.2 在同一文件末尾追加图校验
 
-仿写代码对照见 [`h:plans/parser.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/parser.py)、[`h:plans/router.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/router.py)、[`t:test_ch07_01_plan.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_01_plan.py)。
+先检查 ID 是否重复，避免字典覆盖旧节点。把每个可引用名字映射到一组 ID，再把每一项引用解析到临时图。标准库拓扑排序允许自动添加前置节点，因此必须先拒绝悬空边；`prepare()` 能在进入执行器前检出环。最后一次性把解析好的列表写回。试想若一边查一边改，第三步报错时第二步会留下一半处理过的数据。
 
-### 按顺序保存本章文件
+追加 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py`
 
-解析得到的步骤可以交给以下入口判断是否需要计划，执行顺序仍由步骤依赖约束。
+```python
+def check_cycles(steps: list[Step], by_title: bool = False) -> None:
+    """验证 ID 唯一、每条边唯一指向已声明节点且无环；成功后才写回标题解析结果。"""
+    ids: set[str] = set()
+    candidates: dict[str, set[str]] = {}
+    for step in steps:
+        if step.id in ids:
+            raise ValueError(f"重复步骤 ID：{step.id}")
+        ids.add(step.id)
+        candidates.setdefault(step.id, set()).add(step.id)
+        if by_title:
+            # 同名步骤允许展示；只有拿这个名字接线时才可能产生歧义。
+            candidates.setdefault(step.title, set()).add(step.id)
+
+    graph: dict[str, list[str]] = {}
+    for step in steps:
+        parents = []
+        for ref in step.depends:
+            choices = candidates.get(ref)
+            if not choices:
+                raise ValueError(f"{step.id} 的未知依赖：{ref}")
+            if len(choices) != 1:
+                raise ValueError(f"{step.id} 的依赖 {ref!r} 有歧义：{sorted(choices)}")
+            parents.append(next(iter(choices)))
+        graph[step.id] = parents
+
+    # TopologicalSorter 接受未声明的前置作为隐式根，因此存在性要先检查。
+    # prepare 检查整张图，不启动动作，也不改变声明或同级节点的执行顺序。
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as exc:
+        raise ValueError("计划存在环：" + " → ".join(exc.args[1])) from exc
+
+    if by_title:
+        for step in steps:
+            step.depends = graph[step.id]
+
+
+```
+
+### 2.3 在同一文件末尾追加文本入口
+
+逐行提取任务，先收集所有 ID，再调用上一步。错误里的行号对应原文，图错误中的 ID 对应声明顺序。成功返回的列表可直接交给 07.3 的 Workflow.from_plan。
+
+追加 `my-agent-flow/backend/packages/harness/myagentflow/plans/parser.py`
+
+```python
+def parse(markdown: str) -> list[Step]:
+    """先按任务行分配 s1、s2……，收齐声明后才解析前向引用。"""
+    steps: list[Step] = []
+    for number, line in enumerate(markdown.splitlines(), 1):
+        match = _STEP.match(line)
+        if not match:
+            continue
+        # 沿用紧贴中文标题的写法；保留整个后缀，避免把「校验/v2」截成「校验」。
+        parts = match[1].split("depends:")
+        title = parts[0].strip()
+        if not title:
+            raise ValueError(f"第 {number} 行缺少步骤标题")
+        refs = []
+        if len(parts) > 1:
+            if len(parts) > 2:
+                raise ValueError(f"第 {number} 行重复声明 depends:")
+            refs = [ref.strip() for ref in parts[1].split(",")]
+            if not all(refs):
+                raise ValueError(f"第 {number} 行有空依赖项")
+        steps.append(Step(f"s{len(steps) + 1}", title, refs))
+
+    check_cycles(steps, by_title=True)
+    return steps
+```
+
+### 2.4 单独创建预算策略
+
+在下面的模块中用步数与耗时中先到达的上限决定策略。它和计划解析器可以独立调用。
 
 `my-agent-flow/backend/packages/harness/myagentflow/plans/router.py`
 
@@ -170,18 +241,9 @@ def spend(b: Budget, steps: int = 1, seconds: int = 0) -> Budget:
     return Budget(b.max_steps, b.max_seconds, b.steps_used + steps, b.seconds_used + seconds)
 ```
 
-## 3. 内嵌测试
+## 3. 保存回归测试
 
-本节测试命令均在 `my-agent-flow/backend` 执行。
-
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch07_01_plan.py -q
-```
-
-第二步依赖第一步，环被拒绝。能在 Goal 图里解释执行节点和控制器分别承担什么职责。
+先保存原有的正常标题引用与两节点环用例，再在另一个文件中写入边界用例。在本章的测试里无需提前引入后续执行器。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -219,27 +281,124 @@ def test_cycle_detected():
         parse("- [ ] A depends: B\n- [ ] B depends: A")
 ```
 
-## 4. 验收
+### 3.2 用能区分错误接线的输入验收
 
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+令“校验/v2”和“原始 数据”参与菱形依赖，逐个核对输出 ID。再验证错误提示、同名步骤和失败后仍能读回的原始引用。
 
-```bash
-uv run pytest tests/chapters/test_ch07_01_plan.py -q
+新建 `my-agent-flow/backend/tests/chapters/test_plan_references.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_plan_references.py
+"""一、文件说明
+    07.1 解析与图校验的公开契约。
+
+二、覆盖
+    test_reject_invalid_markdown()  验证无目标、多目标、语法缺项与环都在解析入口给出可定位的错误。
+    test_forward_refs_in_shared_diamond()  按原文声明顺序核对四条边，根节点可同时供两个消费者读取。
+    test_same_label_remains_addressable_by_id()  验证重名展示可用 ID 分别引用，保留旧文本写法与同节点别名。
+    test_no_task_is_an_empty_plan()  验证没有任务声明的输入可以作为零步骤计划返回。
+    test_structured_ids_and_atomic_resolution()  手写 Step 时验证重复 ID、引用模式和失败后输入的完整性。
+
+三、运行
+    uv run pytest tests/chapters/test_plan_references.py -q
+"""
+import pytest
+from myagentflow.plans.parser import Step, check_cycles, parse
+
+
+@pytest.mark.parametrize(("text", "message"), [
+    ("- [ ] 发布 depends: Missing", "Missing"),
+    ("- [ ] 审阅\n- [ ] 审阅\n- [ ] 发布 depends: 审阅", "歧义"),
+    ("- [ ] 准备\n- [ ] s1\n- [ ] 发布 depends: s1", "歧义"),
+    ("- [ ] 发布 depends:", "空依赖"),
+    ("- [ ] 发布 depends: A,", "空依赖"),
+    ("- [ ] 发布 depends: A,,B", "空依赖"),
+    ("- [ ] 发布 depends: ,A", "空依赖"),
+    ("- [ ] 发布 depends: A depends: B", "重复声明"),
+    ("- [ ] depends: s1", "标题"),
+    ("- [ ] ", "标题"),
+    ("- [ ] 循环 depends: s1", "环"),
+    ("- [ ] A depends: B\n- [ ] B depends: C\n- [ ] C depends: A", "环"),
+])
+def test_reject_invalid_markdown(text, message):
+    """验证无目标、多目标、语法缺项与环都在解析入口给出可定位的错误。"""
+    with pytest.raises(ValueError, match=message):
+        parse(text)
+
+
+def test_forward_refs_in_shared_diamond():
+    """按原文声明顺序核对四条边，根节点可同时供两个消费者读取。"""
+    # 终点先声明；同时覆盖带标点的中文标题和稳定 ID。解析保留声明顺序。
+    steps = parse("- [ ] 汇总 depends: 校验/v2, s3\n- [x] 校验/v2 depends: s4\n"
+                  "- [ ] 归档 depends: 原始 数据\n- [ ] 原始 数据")
+    assert [s.id for s in steps] == ["s1", "s2", "s3", "s4"]
+    assert [s.depends for s in steps] == [["s2", "s3"], ["s4"], ["s4"], []]
+
+
+def test_same_label_remains_addressable_by_id():
+    """验证重名展示可用 ID 分别引用，保留旧文本写法与同节点别名。"""
+    steps = parse("- [ ] 读\n- [ ] 读\n- [ ] 合并 depends: s1, s2")
+    assert steps[2].depends == ["s1", "s2"]
+    assert parse("- [ ] 查\n- [ ] 写depends: 查")[1].depends == ["s1"]
+    # 同一个节点的两个同形名字只算一个候选。
+    assert parse("- [ ] s1\n- [ ] 写 depends: s1")[1].depends == ["s1"]
+
+
+def test_no_task_is_an_empty_plan():
+    """验证没有任务声明的输入可以作为零步骤计划返回。"""
+    assert parse("") == parse("# 今日备注\n普通段落") == []
+
+
+def test_structured_ids_and_atomic_resolution():
+    """手写 Step 时验证重复 ID、引用模式和失败后输入的完整性。"""
+    with pytest.raises(ValueError, match="重复.*ID"):
+        check_cycles([Step("x", "甲"), Step("x", "乙")])
+    steps = [Step("x", "开始"), Step("y", "继续", ["开始"]), Step("z", "结束", ["缺失"])]
+    with pytest.raises(ValueError, match="缺失"):
+        check_cycles(steps, by_title=True)
+    assert steps[1].depends == ["开始"]  # 失败不能留下已改一半的调用方对象。
+    steps[2].depends = ["y"]
+    with pytest.raises(ValueError, match="开始"):
+        check_cycles(steps)  # 默认只接受 ID。
+    assert check_cycles(steps, by_title=True) is None
+    assert [s.depends for s in steps] == [[], ["x"], ["y"]]
 ```
 
-按 §3 的测试全部通过即算验收；再对照 §1 的「最小验收」逐条勾选。
+## 4. 运行与验收
 
-### 4.1 空目录验收命令
+1. 在 `my-agent-flow/backend` 运行两个测试文件，预期 18 项通过。
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch07_01_plan.py -q
+uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py -q
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+2. 用真实解析入口试一次未知引用，再把它改成前向引用。输出应先显示 `s1 的未知依赖：Missing`，然后显示 `['s2']`。
 
-## 5. 完整化与边界
+```bash
+uv run python - <<'PY'
+from myagentflow.plans.parser import parse
 
-仿写覆盖步骤解析和短路由判断。原仓的目标运行、可见状态和预算停止需要连到 Goal 入口验证。
+try:
+    parse("- [ ] 发布 depends: Missing")
+except ValueError as exc:
+    assert "Missing" in str(exc)
+    print(exc)
+else:
+    raise AssertionError("含未知依赖的计划通过了校验")
+steps = parse("- [ ] 发布 depends: 审阅\n- [ ] 审阅")
+assert steps[0].depends == ["s2"]
+print(steps[0].depends)
+PY
+```
 
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+3. 同目录回归，基线 4 项加本章 18 项，共 22 项。若运行时找不到包，回到 §0 检查导入实际路径。
+
+```bash
+uv run pytest -q
+```
+
+## 5. 后续运行与边界
+
+到 [07.3 内存工作流](../03-Workflow%20与%20App%20Center/README.md)观察动作收据和每个消费者实际收到的产物，再到 [07.7 持久工作流](../07-跨进程恢复与副作用对账/README.md)观察首次创建账本的时机。若文本含重名引用，先看错误中列出的 ID 并修正定义。若业务函数已经执行后报错，改走相应章节的恢复流程。本章覆盖本地任务行语法；完整 Markdown 语法、产品发布授权和外部动作幂等各有独立入口。仿写项目本地对照提交 `72aa94d`，从 `backend/packages/harness/myagentflow/plans/parser.py` 的 `check_cycles` 与 `parse` 读起。
+
+早期仿写版本保留了最初的步骤类型、预算路由和两项基础断言，可与本章新增的引用校验对读。仿写代码对照见 [`h:plans/parser.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/parser.py)、[`h:plans/router.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/plans/router.py)、[`t:test_ch07_01_plan.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch07_01_plan.py)。

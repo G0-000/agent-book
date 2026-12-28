@@ -37,7 +37,7 @@
 
 ## 2. 从空文件写到账本与运行入口 {#implementation}
 
-在已有工程中依次创建以下四个文件。第一组只接触 SQLite，第二组才会调用动作。原有 `Workflow.run/resume_from` 仍可用于只在一个对象内恢复的流程。
+在已有工程中依次创建以下五个文件。第一组只接触 SQLite，第二组才会调用动作。原有 `Workflow.run/resume_from` 仍可用于只在一个对象内恢复的流程。
 
 ```text
 my-agent-flow/backend/
@@ -47,7 +47,8 @@ my-agent-flow/backend/
 │   └── durable_workflow.py        新建：校验、推进、对账
 └── tests/chapters/
     ├── durable_worker.py          新建：接收写入与故障退出的独立进程
-    └── test_ch07_07_durable.py    新建：从父进程核对收据和账本
+    ├── test_ch07_07_durable.py    新建：从父进程核对收据和账本
+    └── test_durable_plan_entry.py 新建：无效定义的动作与建库边界
 ```
 
 ### 2.1 创建账本入口，先拿锁再选中这份运行
@@ -200,6 +201,8 @@ uv run python -c 'from myagentflow.plans.run_journal import encode; assert encod
 ```
 
 ### 2.2 创建执行器，先固定图，再处理提交点
+
+解析文本、构造持久工作流、首次访问账本是三个不同的时间点。文本歧义在第一处拒绝；绕过文本层直接传入悬空 Step，会在构造时拒绝。只有通过这两道检查，advance 才可能创建目录、打开账本并调用外部动作。
 
 用显式版本将函数绑定到 07.1 的步骤 ID。构造阶段先检查缺失依赖、环和三个位置参数，输入立即编码。后续无需从函数名、闭包或 Python 对象地址猜测动作版本。
 
@@ -858,12 +861,52 @@ def test_identity_and_graph(tmp_path):
     assert list(map(json.loads, invoked)) == [["A", "one"], ["B", "one"]]
 ```
 
+### 先检查动作计数，再检查账本目录是否存在
+
+在原测试旁创建以下文件，保留两个入口各自的观测值。
+
+新建 `my-agent-flow/backend/tests/chapters/test_durable_plan_entry.py`
+
+```python
+# my-agent-flow/backend/tests/chapters/test_durable_plan_entry.py
+"""一、文件说明
+    07.7 持久工作流入口的公开契约。
+
+二、覆盖
+    test_reject_before_journal_or_action()  验证文本歧义和手写悬空依赖都在建库及执行动作之前被拒绝。
+
+三、运行
+    uv run pytest tests/chapters/test_durable_plan_entry.py -q
+"""
+import pytest
+from myagentflow.plans.durable_workflow import Action, DurableWorkflow
+from myagentflow.plans.parser import Step, parse
+
+
+def test_reject_before_journal_or_action(tmp_path):
+    """验证文本歧义和手写悬空依赖都在建库及执行动作之前被拒绝。"""
+    root = tmp_path / "runs"
+    receipts = []
+    actions = {k: Action("1", lambda key, data, deps: receipts.append(key))
+               for k in ("s1", "s2", "s3")}
+    def advance(steps):
+        """经过正常构造与推进入口，同时覆盖可能写出账本的第一步。"""
+        return DurableWorkflow(root, "发布", steps, actions, plan_version="1", inputs=None).advance()
+
+    with pytest.raises(ValueError, match="歧义"):
+        advance(parse("- [ ] 取数\n- [ ] 取数\n- [ ] 入库 depends: 取数"))
+    # 直接构造 Step 绕过文本层时，持久入口仍会独立拒绝悬空边。
+    with pytest.raises(ValueError, match="依赖"):
+        advance([Step("s1", "取数"), Step("s2", "取数"), Step("s3", "入库", ["Missing"])])
+    assert receipts == [] and not root.exists()
+```
+
 ## 4. 运行与验收
 
-1. 在 `my-agent-flow/backend` 运行定向测试。应出现 16 个通过用例；测试使用临时目录和本地 Python 子进程。
+1. 在 `my-agent-flow/backend` 运行定向测试。应出现 17 个通过用例；测试使用临时目录和本地 Python 子进程。
 
 ```bash
-uv run pytest tests/chapters/test_ch07_07_durable.py -q
+uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable_plan_entry.py -q
 ```
 
 2. 单看动作返回但未落盘的反例，在输出中找到退出码 73、两次被挡住的推进、一次补记成功和摘要产物 `[7, 1]`。观察各行 PID，确认重开使用了新的解释器。
