@@ -50,7 +50,7 @@ my-agent-flow/backend/
 uv run pytest tests/chapters/test_persistent_vector_contract.py -q
 ```
 
-**步骤 2 · 累计回归**　从 10.5 的 258 项到本章 274 项。
+**步骤 2 · 累计回归**　保留 10.5 的逐题比较，再验证重开后的向量和批次回滚。
 
 ```bash
 uv run pytest -q

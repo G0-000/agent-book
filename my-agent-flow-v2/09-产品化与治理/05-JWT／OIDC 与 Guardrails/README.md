@@ -6,13 +6,13 @@
 
 **知识点**　JWT/OIDC 建立可验证的身份，运行时防护判断内容或动作是否合规。两处失败的回执需要区分。
 
-**动手观察**　读 JWT 用例对失效凭证的断言，再从原仓追 guardrails 在运行前后的入口，记录各自拒绝时用户看到什么。
+**动手观察**　读 JWT 用例对失效凭证的断言，再追踪实际图的工具前策略，记录各自拒绝时用户看到什么。
 
 [本篇导航](../README.md)
 
 承接[09.4 会话入口授权](../04-身份、组织、ACL%20与%20Workspace/README.md)，受保护网关已经用 PyJWT 校验令牌，本章单独拆解声明和 Guardrails。保留下方字段练习作为组件对照，网关继续使用 09.4 的验证库。
 
-## 从身份到动作的两个决定
+## 从身份、资源到工具动作
 
 先从本地令牌提取通过验证的主体，再由 09.4 的资源策略判断该主体能否操作指定会话。记录身份校验拒绝和业务权限拒绝的不同位置。要演示远端 OIDC 还需要发行方及其发现和密钥服务，本地夹具只提供当前测试所需声明。
 
@@ -31,17 +31,17 @@
 
 ## 1. 功能与知识点
 
-区分凭证验证、资源授权与执行过程中的内容检查。
+区分凭证验证、资源授权与执行前的工具名单判断。
 
 - JWT 校验签名、发行者、受众与时效。
 - OIDC 管登录与身份声明交换。
-- Guardrails 在请求或输出的处理阶段执行独立策略。
+- 本章 Guardrails 在 ToolExecutor 调用注册工具前执行独立策略。
 
 ### 原理与调用逻辑：令牌字段与运行时权限
 
 签发者和受众界定令牌用途，有效期界定时间范围，验证后仍需映射主体并检查资源权限。教学verify用于理解验证职责，不代表完整OIDC提供方、会话管理或密钥轮换。
 
-**带着问题实现：** 入口只使用经过验证的身份；Guardrails约束内容不能替代真实资源授权。生产接入采用成熟库并验证功能与互通，避免把教学令牌函数作为完整身份基础设施。
+**带着问题实现：** 入口只使用经过验证的身份；工具名单决定该渠道可用的动作，会话访问先由资源授权层判断。生产接入采用成熟库并验证功能与互通，避免把教学令牌函数作为完整身份基础设施。
 
 跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
@@ -95,7 +95,7 @@ def verify(token: str, secret: str, audience: str, issuer: str,
 
 签发夹具输出无填充的 Base64URL；验签时也把期望签名编码成相同格式，再用标准库做常量时间比较。
 
-复跑仿写 verify 的篡改用例，再用本地签发的固定时间样本设定过期与受众不符的期望。用普通合成输入检查护栏返回与审计日志。
+复跑仿写 verify 的篡改用例，再用本地签发的固定时间样本设定过期与受众不符的期望。完成下方 JWT 测试文件后，继续完成[工具调用前的策略](./01-工具调用前的策略.md)的实现和图测试。
 
 仿写代码对照见 [`h:authz/jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/authz/jwt.py)、[`t:test_ch11_02_jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_02_jwt.py)。
 
@@ -147,7 +147,7 @@ def make_token(sub: str = "u1", exp_offset: float = 60,
 uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 ```
 
-篡改 token 拒绝。本章定向结果以 §3 原测试的断言为准；生产发行方、远端发现和护栏策略需另验。
+篡改 token 拒绝。本章定向结果以 §3 原测试的断言为准；生产发行方、远端发现需另验。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -187,12 +187,16 @@ def test_tamper_detected():
         verify(make_token(sub="u1", exp_offset=-10), "k", "myaf", "myaf")
 ```
 
+## 3.2 工具前决策实作
+
+按[工具调用前的策略](./01-工具调用前的策略.md)依次新建策略、修改图节点、装配渠道执行器，并保存可计数工具的图测试。先预测哪些分支产生回执，哪些会把控制权交回运行器。
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch11_02_jwt.py -q
+uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py -v
 ```
 
 用 [学习卡 09.5](./学习卡-09.5.md) 的单章实验对照实际回执，再运行累计测试。
@@ -201,13 +205,13 @@ uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch11_02_jwt.py -q
+uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py -v
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
 
 ## 5. 完整化与边界
 
-仿写仓已有 JWT 验证器和篡改断言。真实 OIDC 登录、角色映射和运行时护栏需要独立集成。
+本地已覆盖 JWT 夹具和渠道工具名前置策略；外部 OIDC 登录、发行方密钥轮换及远端策略服务仍需独立联调。
 
 记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。

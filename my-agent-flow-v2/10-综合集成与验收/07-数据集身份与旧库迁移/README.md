@@ -23,7 +23,7 @@
 
 ## 依次实现 {#implementation}
 
-以第二工程 10.6 的 274 项回归为起点，工作目录为 `my-agent-flow/backend/`。从空目录起步时先走[第二工程基线](../../03-工具与行动/03-stage-baseline.md)，依次完成 07.1 至 10.6。已有的 `owned/db.py` 提供事务，`sqlite_vec.py` 提供 float32 解码和余弦。
+以第二工程 10.6 已通过的持久向量回归为起点，工作目录为 `my-agent-flow/backend/`。从空目录起步时先走[第二工程基线](../../03-工具与行动/03-stage-baseline.md)，依次完成 07.1 至 10.6。已有的 `owned/db.py` 提供事务，`sqlite_vec.py` 提供 float32 解码和余弦。
 
 ```text
 my-agent-flow/backend/
@@ -49,7 +49,7 @@ my-agent-flow/backend/
 uv run pytest tests/chapters/test_vector_dataset_identity.py -q
 ```
 
-2. 从第二工程目录运行累计回归，预期 293 项。
+2. 从第二工程目录运行累计回归，确认身份隔离与前章持久化用例一起通过。
 
 ```bash
 uv run pytest -q

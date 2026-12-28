@@ -24,7 +24,7 @@ EvoFlow 的 `run_db_transaction` 区分最外层和内层。根调用取得写�
 
 ## 顺序实现 {#implementation}
 
-工作目录是第二工程 `my-agent-flow/backend/`。从空目录起步先建[第二工程基线](../../03-工具与行动/03-stage-baseline.md)，再从 07.1 顺序做到 10.7。进入本章已有 293 项测试。
+工作目录是第二工程 `my-agent-flow/backend/`。从空目录起步先建[第二工程基线](../../03-工具与行动/03-stage-baseline.md)，再从 07.1 顺序做到 10.7。先确认 10.7 的数据集身份与旧库迁移用例通过。
 
 ```text
 my-agent-flow/backend/
@@ -46,7 +46,7 @@ my-agent-flow/backend/
 uv run pytest tests/chapters/test_owned_transactions.py -q
 ```
 
-2. 在同一工程累计运行 306 项。
+2. 在同一工程累计验证旧库迁移、嵌套事务和失败回滚。
 
 ```bash
 uv run pytest -q

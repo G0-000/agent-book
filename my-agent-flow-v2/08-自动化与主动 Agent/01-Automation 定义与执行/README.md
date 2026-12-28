@@ -121,7 +121,7 @@ class AutomationStore:
 uv run pytest tests/chapters/test_ch08_01_automation.py -q
 ```
 
-首次运行留下历史、禁用后不会新增执行结果。分别记录手动运行与定时命中应产生的事件。
+首次运行留下历史、停用后遍历 enabled() 得不到候选，旧记录仍为 ok。显式 begin_run(id) 直接新增 running 记录；它只登记开始，不检查启用位或调用任务。
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
@@ -152,6 +152,17 @@ def test_history_and_disable(tmp_path):
 
     s._conn.execute("UPDATE automations SET enabled=0 WHERE id=?", (a,)); s._conn.commit()
     assert s.enabled() == []
+
+    # 候选为空：按候选遍历的调度入口不会登记新运行。逐行核对旧历史。
+    for candidate in s.enabled():
+        s.begin_run(candidate["id"])
+    query = "SELECT id, status FROM runs WHERE automation_id=?"
+    assert s._conn.execute(query, (a,)).fetchall() == [(r, "ok")]
+
+    # 显式调用以任务 ID 为输入，不读取 enabled；登记的是另一个运行实例。
+    manual = s.begin_run(a)
+    assert manual != r
+    assert dict(s._conn.execute(query, (a,))) == {r: "ok", manual: "running"}
 ```
 
 ## 4. 验收

@@ -27,7 +27,7 @@ SQLite 同时只允许一个写事务。根层先申请写者，删除期间另�
 
 ## 顺序实现 {#implementation}
 
-工作目录为 `my-agent-flow/backend/`。第一次学习请从[第二工程基线](../../03-工具与行动/03-stage-baseline.md)建空目录，再按 07.1 至 10.8 累加，进入本章已有 306 项测试。课程精简上传按段落建块，便于用同一篇短文观察删除。实际项目另有 Markdown 标题、token 预算与索引文本。两个实现在活动索引、删除事务和回归断言上采用相同代码。
+工作目录为 `my-agent-flow/backend/`。第一次学习请从[第二工程基线](../../03-工具与行动/03-stage-baseline.md)建空目录，再按 07.1 至 10.8 累加，先确认上一章共享连接的提交与回滚用例通过。课程精简上传按段落建块，便于用同一篇短文观察删除。实际项目另有 Markdown 标题、token 预算与索引文本。两个实现在活动索引、删除事务和回归断言上采用相同代码。
 
 ```text
 my-agent-flow/backend/
@@ -51,7 +51,7 @@ my-agent-flow/backend/
 uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 ```
 
-2. 累计运行 318 项。测试创建临时 SQLite 文件，只使用样本向量。
+2. 累计验证共享连接、旧实例迟到写入和数据集重建。测试创建临时 SQLite 文件，只使用样本向量。
 
 ```bash
 uv run pytest -q
