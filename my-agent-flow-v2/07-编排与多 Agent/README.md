@@ -32,6 +32,12 @@ uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_refer
 uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable_plan_entry.py -q
 ```
 
+3. 在 `my-agent-flow/backend` 核对到期边界、进程退出与同名接管。
+
+```bash
+uv run pytest tests/chapters/test_durable_task_ledger.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -43,6 +49,7 @@ uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable
 | [07.5 多 Agent 通信与 A2A](./05-%E5%A4%9A%20Agent%20%E9%80%9A%E4%BF%A1%E4%B8%8E%20A2A/README.md) | [agent_learning · A2A 消息与任务交换](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/02_a2a_protocol.md) |
 | [07.6 失败恢复与幂等](./06-%E5%A4%B1%E8%B4%A5%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B9%82%E7%AD%89/README.md) | [agent_learning · 幂等键与失败恢复](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
 | [07.7 跨进程恢复与副作用对账](./07-跨进程恢复与副作用对账/README.md) | 调用意图、产物提交、稳定业务键与接收方对账 |
+| [07.8 持久任务账本与认领代次](08-持久任务账本与认领代次/README.md) | 工作进程竞争、认领代次与同库结果 |
 
 ## v1 参考
 
@@ -59,3 +66,4 @@ uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable
 - [07.5　多 Agent 通信与 A2A](05-%E5%A4%9A%20Agent%20%E9%80%9A%E4%BF%A1%E4%B8%8E%20A2A/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.5.md)
 - [07.6　失败恢复与幂等](06-%E5%A4%B1%E8%B4%A5%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%B9%82%E7%AD%89/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.6.md)
 - [07.7　跨进程恢复与副作用对账](07-%E8%B7%A8%E8%BF%9B%E7%A8%8B%E6%81%A2%E5%A4%8D%E4%B8%8E%E5%89%AF%E4%BD%9C%E7%94%A8%E5%AF%B9%E8%B4%A6/%E5%AD%A6%E4%B9%A0%E5%8D%A1-07.7.md)
+- [07.8　持久任务账本与认领代次](08-持久任务账本与认领代次/学习卡-07.8.md)
