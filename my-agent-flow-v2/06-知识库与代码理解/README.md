@@ -4,7 +4,7 @@
 
 **一句话**：先切块再检索：每块带原文位置；离线向量比较词项特征方向，BM25-lite 衡量字面命中，RRF 按名次融合；三元组记事实，ast 索引代码；用标准答案算 Hit@k / MRR。
 
-本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 194 涨到 **228 passed**。
+本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 198 涨到 **241 passed**。
 
 ## 0. 前置与目录结构
 
@@ -33,7 +33,7 @@ AgentFlowBot/backend/
 │   │   └── fusion.py                   06.6 RRF
 │   ├── ⏩ code_index/python_index.py    06.4 ast 符号索引
 │   └── ⏩ eval/retrieval_eval.py        06.5 Hit@k / MRR / Precision@k
-└── tests/{knowledge,code_index,eval}/   9 个测试文件，34 个用例
+└── tests/{knowledge,code_index,eval}/   9 个测试文件，43 个用例
 ```
 
 ## 1. 功能与知识点
@@ -44,12 +44,12 @@ AgentFlowBot/backend/
 | [06.2 Embedding 与向量检索](./02-Embedding%20与向量检索/README.md) | `HashingEmbedder` / `cosine` / `VectorIndex.search` | 查「配置」命中配置段 |
 | [06.3 Owned Knowledge 与知识地图](./03-Owned%20Knowledge%20与知识地图/README.md) | `TripleStore.upsert/query/neighbors` | 三元组可写可查，重复不重复写 |
 | [06.4 Workspace 代码索引](./04-Workspace%20代码索引/README.md) | `CodeIndex.build/lookup/search` | 按符号名查到文件和行号 |
-| [06.5 检索标注与离线评估](./05-检索标注与离线评估/README.md) | `evaluate(qrels, results, k)` | Hit@k / MRR 数值正确 |
+| [06.5 检索标注与离线评估](./05-检索标注与离线评估/README.md) | `evaluate(qrels, results, k)` | 固定排名，分别核对相关性与必要证据 |
 | [06.6 双路召回与名次融合](./06-双路召回与名次融合/README.md) | `LexicalIndex` + `rrf_fuse()` | 两路都在前列的排最前 |
 
 ## 2. 运行与验收
 
-在自己的 `AgentFlowBot/backend/` 运行。完成六章后累计 228 项，代码风格检查应报告 `All checks passed!`。
+在自己的 `AgentFlowBot/backend/` 运行。完成六章后累计 241 项，代码风格检查应报告 `All checks passed!`。
 
 **步骤 1 · 回归当前工程的所有用例**
 
@@ -65,12 +65,12 @@ make lint
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | ✅ 201 passed |
-| 06.2 | 同维有限值；失败替换保留旧原文及排序 | ✅ 211 passed |
-| 06.3 | False；doc-1；各组合条数正确 | ✅ 215 passed |
-| 06.4 | 5 个符号；invoke 是 method 且 parent=Registry；6 个符号；build 同名两条 | ✅ 217 passed |
-| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | ✅ 220 passed |
-| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | ✅ 228 passed |
+| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | ✅ 205 passed |
+| 06.2 | 同维有限值；失败替换保留旧原文及排序 | ✅ 215 passed |
+| 06.3 | False；doc-1；各组合条数正确 | ✅ 219 passed |
+| 06.4 | 5 个符号；invoke 是 method 且 parent=Registry；6 个符号；build 同名两条 | ✅ 221 passed |
+| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | ✅ 233 passed |
+| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | ✅ 241 passed |
 
 ## 3. 与 EvoFlow 的差异（记账）
 

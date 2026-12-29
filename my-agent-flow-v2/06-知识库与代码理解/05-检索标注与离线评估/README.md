@@ -2,13 +2,13 @@
 
 [篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.5](./学习卡-06.5.md)** · 上一章：[06.4 Workspace 代码索引](../04-Workspace%20代码索引/README.md) · 下一章：[06.6 双路召回与名次融合](../06-双路召回与名次融合/README.md)
 
-**一句话**：先写标准答案（哪条文档相关），再给检索结果打分：Hit@k 看找没找到，MRR 看排得多靠前。
+**一句话**：先标注哪些块与题目相关，再给检索结果打分：Hit@k 看找没找到，MRR 看排得多靠前。
 
-本章**新建 1 个包 `eval/`、1 个模块**，收口线从 217 涨到 **220 passed**。
+本章**新建 1 个包 `eval/`、1 个模块**，收口线从 221 涨到 **233 passed**。
 
 ## 0. 前置与目录结构
 
-**前置**：06.2 / 06.6 的检索结果格式 `[(doc_id, score)]`。
+**前置**：读过 06.1 的块 ID 和 06.2 的排序结果。本章只传按名次排好的 ID 列表；06.6 的融合器在下一章实现。
 
 **本章结束后你能**：
 
@@ -23,13 +23,13 @@ packages/harness/agentflowbot/eval/
 ├── ⏩ __init__.py
 └── ⏩ retrieval_eval.py           hit_at_k / mrr / precision_at_k / evaluate
 tests/eval/
-└── ⏩ test_ch06_05_retrieval_eval.py  3 个用例
+└── ⏩ test_ch06_05_retrieval_eval.py  12 个用例
 ```
 
 | # | 文件 | 干什么 | 对应 EvoFlow |
 |---|---|---|---|
 | 01 | `retrieval_eval.py` | Hit@k、MRR、Precision@k 与逐题明细 | EvoFlow 无独立模块；对照总览 06.5 |
-| 2 | `test_ch06_05_retrieval_eval.py` | 3 个用例 | 无 |
+| 2 | `test_ch06_05_retrieval_eval.py` | 12 个用例 | 无 |
 
 ## 1. 功能与知识点
 
@@ -41,7 +41,11 @@ tests/eval/
 | MRR | `1/rank` | 排得越靠前越接近 1 |
 | 无结果按 0 | `results.get(qid, [])` | 没找到不能从分母里消失 |
 
-### 两个取舍
+### 从排名走到证据
+
+[两段必要证据练习](./02-测试-3个用例.md#required-evidence)先比较三个相同的满分报告，再按题目核对缺块。检索报告由 `evaluate` 调用三个评分函数并生成逐题名次；测试在报告旁计算前 k 个位置里不同必要块的覆盖率。
+
+### 标注取舍
 
 | 取舍 | 本章选择 | 代价 | 什么时候换 |
 |---|---|---|---|
@@ -57,26 +61,27 @@ tests/eval/
 | 2 | `mrr` | 第一条命中的倒数 | — |
 | 3 | `precision_at_k` | 相关比例 | — |
 | 4 | `evaluate` 明细 | 每题 rank | — |
-| 5 | 3 个用例 | 220 passed | — |
+| 5 | 12 个用例 | 233 passed | — |
 
 ### 2.2 文件页
 
 | 文件 | 页 | 关键符号 |
 |---|---|---|
 | `retrieval_eval.py` | [01 离线评估](./01-离线评估.md) | `hit_at_k`、`mrr`、`precision_at_k`、`evaluate` |
-| `test_ch06_05_retrieval_eval.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_ch06_05_retrieval_eval.py` | [02 排名指标与必要证据测试](./02-测试-3个用例.md) | 12 个用例 |
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（3 个用例）
+### 3.1 覆盖矩阵（12 个用例）
 
 | # | 用例 | 挡什么错 | 关键断言 |
 |---|---|---|---|
 | 1 | `test_hit_at_k_and_rank_sensitivity` | k 变化不影响结果 | k=1 → 1/3，k=2 → 2/3 |
 | 2 | `test_mrr_and_precision` | MRR 算错 | (0.5+1+0)/3 |
 | 3 | `test_evaluate_gives_per_query_detail` | 无明细 | q1 rank=2；q3 rank=None |
+| 4–12 | `test_required_evidence_in_top_two` | 缺块或重复块误计为齐备 | A,A,B 的前两位缺 B，X,Y,B 的首个相关排名为 3 |
 
-**217 + 3 = 220 passed**。
+**221 + 12 = 233 passed**。
 
 ## 4. 验收
 
@@ -100,13 +105,13 @@ make lint
 | 2 `mrr` | ✅ | 第一条命中的倒数 |
 | 3 `precision_at_k` | ✅ | 相关比例 |
 | 4 `evaluate` 明细 | ✅ | 每题 rank |
-| 5 3 个用例 | ✅ | 220 passed |
+| 5 12 个用例 | ✅ | 233 passed |
 
 ## 5. 完整化与边界
 
 ### 5.1 坑：分母用 results 的长度
 
-q3 没有结果就被排除，指标虚高。**规则**：分母永远是 qrels 的问题数。
+q3 没有结果就被排除，指标虚高。三项指标对问题求平均时，分母都是 qrels 的题数。题内 Precision 用实际返回的前 k 个位置数；必要证据覆盖另用本题必要 ID 数。
 
 ### 5.2 本章不做
 
