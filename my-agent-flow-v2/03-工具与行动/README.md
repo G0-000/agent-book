@@ -4,7 +4,7 @@
 
 **一句话**：注册表是唯一入口：参数先按声明校验再进函数，调用要穿过中间件链，宿主文件只能在工作区内读写，外部工具默认不接，写操作默认要审批。
 
-本篇在 `AgentFlowBot` 新建 **1 个包 `tools/` 的 8 个模块**（`schema` / `middleware` / `host` / `background` / `browser` / `mcp` / `policy` / `discovery`），重写 `tools/registry.py`，改 `agents/lead_agent/graph.py`，收口线从 101 涨到 **132 passed**。
+本篇在 `AgentFlowBot` 新建 **1 个包 `tools/` 的 8 个模块**（`schema` / `middleware` / `host` / `background` / `browser` / `mcp` / `policy` / `discovery`），重写 `tools/registry.py`，改 `agents/lead_agent/graph.py`，收口线从 109 项增至 **143 项**。
 
 ## 0. 前置与目录结构
 
@@ -35,7 +35,7 @@ AgentFlowBot/backend/
 │   │   ├── policy.py                       03.7 策略 / 审批单 / 审批中间件
 │   │   └── discovery.py                    03.8 工具搜索与按轮绑定
 │   └── ✏️ agents/lead_agent/graph.py       03.8 discovery / call_id / PermissionError 回灌
-└── tests/tools/                            8 个测试文件，31 个用例
+└── tests/tools/                            本篇各章的定向用例
 ```
 
 ## 1. 功能与知识点
@@ -45,7 +45,7 @@ AgentFlowBot/backend/
 | [03.1 工具协议与注册](./01-工具协议与注册/README.md) | `validate_args` 在函数执行前拦住不合规参数；`ToolRegistry.invoke` 成唯一入口 | 错误带路径；默认校验在嵌套参数不合规时阻止执行；显式关闭后由调用方承担校验 |
 | [03.2 工具分发与中间件](./02-工具分发与中间件/README.md) | `invoke_chain` 包住核心函数；审计只记元数据 | 外层先入后出；短路时核心函数执行 0 次 |
 | [03.3 宿主边界与直接执行](./03-宿主边界与直接执行/README.md) | `Workspace` 限死根目录，文件工具只返回错误文本 | `../` 与符号链接越界都被拒 |
-| [03.4 后台任务与输出快照](./04-后台任务与输出快照/README.md) | `BackgroundTasks.submit` 返回 task_id，输出按行收集可快照 | 失败是状态不是崩溃；快照是尾部切片 |
+| [03.4 后台任务与输出快照](./04-后台任务与输出快照/README.md) | `BackgroundTasks.submit` 返回 task_id，输出按行收集可快照 | 合作取消检查点、收据清理与线程退出，快照取尾部切片 |
 | [03.5 浏览器与 Computer-Use](./05-浏览器与%20Computer-Use/README.md) | 先 observe 得到元素 id，再 act；每个 action 先落事件再改状态 | 无效 action 状态不变但事件有记录 |
 | [03.6 MCP、插件与 Skills](./06-MCP、插件与%20Skills/README.md) | `assemble_mcp_tools` 按白名单装配；插件声明与实际注册必须一致 | `allow=None` 一个都不接；远端 schema 本地照样校验 |
 | [03.7 权限、沙箱与审批](./07-权限、沙箱与审批/README.md) | `PolicyEngine.decide` → `ApprovalStore` 出票 → 批准后同 call_id 重放执行 | 未批准被拦；批准单只能消费一次 |
@@ -53,22 +53,30 @@ AgentFlowBot/backend/
 
 ## 2. 运行与验收
 
+在 `AgentFlowBot/backend/`，完成 03.8 后运行下列两步。
+
+1. 运行当前阶段的累计测试，预期 143 项通过。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 132 passed（本篇开始时 101）
-make lint      # All checks passed!
+make test
+```
+
+2. 检查代码风格。
+
+```bash
+make lint
 ```
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 03.1 | 返回 `[]`；两条错误都带字段名 | ✅ 108 passed |
-| 03.2 | 记录顺序精确匹配；核心执行 0 次 | ✅ 111 passed |
-| 03.3 | 两种都抛 ValueError，且错误不含真实路径；写后读回一致；列目录含该文件 | ✅ 114 passed |
-| 03.4 | 立刻返回 id；快照只有 last_n 行；status=failed，error 有文本 | ✅ 117 passed |
-| 03.5 | click link 后当前页面 url 变化；状态不变；events 有一条 failed | ✅ 120 passed |
-| 03.6 | `server_of(qualified_tool_name(s, t)) == s`；allow=None → 0；allow=['a'] → 只装 a | ✅ 125 passed |
-| 03.7 | 核心 0 次；pending 1 张；直接 DENY，无票 | ✅ 130 passed |
-| 03.8 | `schemas_for_turn()` 第一次不含、第二次含；处理函数 0 次；回灌含「search_tools」 | ✅ 132 passed |
+| 03.1 | 返回 `[]`；两条错误都带字段名 | ✅ 116 passed |
+| 03.2 | 记录顺序精确匹配；核心执行 0 次 | ✅ 119 passed |
+| 03.3 | 两种都抛 ValueError，且错误不含真实路径；写后读回一致；列目录含该文件 | ✅ 122 passed |
+| 03.4 | 取消后可回读空收据或一行写入；异常保留错误；join 后线程已退出 | ✅ 128 passed |
+| 03.5 | click link 后当前页面 url 变化；状态不变；events 有一条 failed | ✅ 131 passed |
+| 03.6 | `server_of(qualified_tool_name(s, t)) == s`；allow=None → 0；allow=['a'] → 只装 a | ✅ 136 passed |
+| 03.7 | 核心 0 次；pending 1 张；直接 DENY，无票 | ✅ 141 passed |
+| 03.8 | `schemas_for_turn()` 第一次不含、第二次含；处理函数 0 次；回灌含「search_tools」 | ✅ 143 passed |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
