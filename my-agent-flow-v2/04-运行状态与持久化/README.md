@@ -38,7 +38,7 @@ AgentFlowBot/backend/
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
 | [04.1 消息与会话持久化](./01-消息与会话持久化/README.md) | 无新代码：换文件库 + `close_db()` 模拟重启 | seq 接续；内存库关闭即丢 |
-| [04.2 Checkpoint 与恢复](./02-Checkpoint 与恢复/README.md) | `TurnStateStore` + `run_resumable()` | 中断轮次续跑不重复 user 消息；finished 后开新一轮 |
+| [04.2 Checkpoint 与恢复](./02-Checkpoint%20与恢复/README.md) | `TurnStateStore` + `run_resumable()` | 中断轮次续跑不重复 user 消息；finished 后开新一轮 |
 | [04.3 运行生命周期与事件](./03-运行生命周期与事件/README.md) | `RunRegistry` 状态机 + `run_events` | running 可查；终态不可再变 |
 | [04.4 分享、导出与一致性](./04-分享、导出与一致性/README.md) | `export_thread` / `export_digest` / `create_share` / `resolve_share` | 导出幂等；分享是冻结快照 |
 

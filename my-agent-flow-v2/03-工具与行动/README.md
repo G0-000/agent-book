@@ -46,8 +46,8 @@ AgentFlowBot/backend/
 | [03.2 工具分发与中间件](./02-工具分发与中间件/README.md) | `invoke_chain` 包住核心函数；审计只记元数据 | 外层先入后出；短路时核心函数执行 0 次 |
 | [03.3 宿主边界与直接执行](./03-宿主边界与直接执行/README.md) | `Workspace` 限死根目录，文件工具只返回错误文本 | `../` 与符号链接越界都被拒 |
 | [03.4 后台任务与输出快照](./04-后台任务与输出快照/README.md) | `BackgroundTasks.submit` 返回 task_id，输出按行收集可快照 | 失败是状态不是崩溃；快照是尾部切片 |
-| [03.5 浏览器与 Computer-Use](./05-浏览器与 Computer-Use/README.md) | 先 observe 得到元素 id，再 act；每个 action 先落事件再改状态 | 无效 action 状态不变但事件有记录 |
-| [03.6 MCP、插件与 Skills](./06-MCP、插件与 Skills/README.md) | `assemble_mcp_tools` 按白名单装配；插件声明与实际注册必须一致 | `allow=None` 一个都不接；远端 schema 本地照样校验 |
+| [03.5 浏览器与 Computer-Use](./05-浏览器与%20Computer-Use/README.md) | 先 observe 得到元素 id，再 act；每个 action 先落事件再改状态 | 无效 action 状态不变但事件有记录 |
+| [03.6 MCP、插件与 Skills](./06-MCP、插件与%20Skills/README.md) | `assemble_mcp_tools` 按白名单装配；插件声明与实际注册必须一致 | `allow=None` 一个都不接；远端 schema 本地照样校验 |
 | [03.7 权限、沙箱与审批](./07-权限、沙箱与审批/README.md) | `PolicyEngine.decide` → `ApprovalStore` 出票 → 批准后同 call_id 重放执行 | 未批准被拦；批准单只能消费一次 |
 | [03.8 工具搜索与按轮绑定](./08-工具搜索与按轮绑定/README.md) | `ToolDiscovery.search` 命中后 `reveal`，`schemas_for_turn()` 下一轮才绑定 | 猜名调不可见工具 → PermissionError 回灌；处理函数执行 0 次 |
 

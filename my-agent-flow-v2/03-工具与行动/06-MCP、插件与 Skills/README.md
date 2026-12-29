@@ -1,6 +1,6 @@
 # 第 03.6 章　MCP、插件与 Skills
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 03.6](./学习卡-03.6.md)** · 上一章：[03.5 浏览器与 Computer-Use](../05-浏览器与 Computer-Use/README.md) · 下一章：[03.7 权限、沙箱与审批](../07-权限、沙箱与审批/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 03.6](./学习卡-03.6.md)** · 上一章：[03.5 浏览器与 Computer-Use](../05-浏览器与%20Computer-Use/README.md) · 下一章：[03.7 权限、沙箱与审批](../07-权限、沙箱与审批/README.md)
 
 **一句话**：外部工具统一命名 `mcp__server__tool`、按白名单装配、远端 schema 本地照样校验；插件声明的工具必须和实际注册一致。
 
@@ -65,7 +65,7 @@ tests/tools/
 
 | 文件 | 页 | 关键符号 |
 |---|---|---|
-| `mcp.py` | [01 MCP 装配、插件与 Skills](./01-MCP 装配、插件与 Skills.md) | `qualified_tool_name`、`server_of`、`McpToolInfo`、`FakeMcpClient`、`assemble_mcp_tools`、`load_plugin`、`parse_frontmatter`、`load_skill`、`format_skill_section` |
+| `mcp.py` | [01 MCP 装配、插件与 Skills](./01-MCP%20装配、插件与%20Skills.md) | `qualified_tool_name`、`server_of`、`McpToolInfo`、`FakeMcpClient`、`assemble_mcp_tools`、`load_plugin`、`parse_frontmatter`、`load_skill`、`format_skill_section` |
 | `test_ch03_06_mcp_skills.py` | [02 测试-5个用例](./02-测试-5个用例.md) | 5 个用例 |
 
 ## 3. 内嵌测试
