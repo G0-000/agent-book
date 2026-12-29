@@ -24,7 +24,7 @@
 
 - `app/gateway/routers/` 中的 `compat.py`。
 - `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中的 `test_ch09_2_entry.py`。
+- `tests/chapters/` 中的 `test_ch09_2_entry.py`、`test_turn_recovery_tool.py` 与 `test_memory_retry_observation.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -259,10 +259,10 @@ PYTHON
 
 ## 4. 验收
 
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+本章定向回归共 18 项（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch09_2_entry.py -q
+uv run pytest tests/chapters/test_memory_retry_observation.py tests/chapters/test_turn_recovery_tool.py tests/chapters/test_ch09_2_entry.py -q
 ```
 
 用 [学习卡 09.2](./学习卡-09.2.md) 的单章实验对照实际回执，再运行累计测试。
