@@ -22,7 +22,7 @@
 uv run pytest tests/chapters/test_ch08_01_automation.py tests/chapters/test_ch08_02_scheduler.py tests/test_automation_scheduler_slot_claim.py tests/chapters/test_ch08_03_heartbeat.py tests/chapters/test_ch08_04_notify.py -q
 ```
 
-这个实验验证跨时区同一分钟、重复认领和重开数据库。Cron、重启补偿、心跳与通知由对应章节深入。
+这组测试验证跨时区同一分钟、重复认领和重开数据库；通知部分另核对三轮回调、业务键范围及回执中断后的重复落件。Cron、重启补偿、心跳与通知由对应章节深入。
 
 2. 在同一后端目录运行持久投递实验，观察满载拒绝、收据丢失后阻塞以及重启后的到期时刻。
 
@@ -49,7 +49,7 @@ uv run pytest tests/chapters/test_slot_runs.py -q
 | [08.1 Automation 定义与执行](./01-Automation%20%E5%AE%9A%E4%B9%89%E4%B8%8E%E6%89%A7%E8%A1%8C/README.md) | [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md) |
 | [08.2 调度器与重启补偿](./02-%E8%B0%83%E5%BA%A6%E5%99%A8%E4%B8%8E%E9%87%8D%E5%90%AF%E8%A1%A5%E5%81%BF/README.md) | [agent_learning · 时段认领与补偿](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md) |
 | [08.3 Heartbeat 与主动任务](./03-Heartbeat%20%E4%B8%8E%E4%B8%BB%E5%8A%A8%E4%BB%BB%E5%8A%A1/README.md) | [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md) |
-| [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md) |
+| [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning 22.8 · 重试与副作用](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/08_task_queue_cost.md#L1184-L1201) |
 | [08.5 有界投递队列与受控退避](./05-有界投递队列与受控退避/README.md) | 按作用域保存投递，确定未发送后才按时重试 |
 | [08.6 投递队列人工对账](./06-投递队列人工对账/README.md) | 核实回执或授权放弃，在同一事务中审计并释放容量 |
 | [08.7 时隙与持久运行交接](07-%E6%97%B6%E9%9A%99%E4%B8%8E%E6%8C%81%E4%B9%85%E8%BF%90%E8%A1%8C%E4%BA%A4%E6%8E%A5/README.md) | 认领和待计算输入同事务保存，旧代写回受限 |
