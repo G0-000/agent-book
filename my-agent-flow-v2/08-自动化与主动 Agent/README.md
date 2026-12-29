@@ -36,6 +36,12 @@ uv run pytest tests/chapters/test_ch08_05_delivery.py -q
 uv run pytest tests/chapters/test_ch08_06_reconciliation.py -q
 ```
 
+4. 核对提交窗口、到期接管和终态读回。
+
+```bash
+uv run pytest tests/chapters/test_slot_runs.py -q
+```
+
 ## 章节
 
 | 章节 | 对应知识 |
@@ -46,6 +52,7 @@ uv run pytest tests/chapters/test_ch08_06_reconciliation.py -q
 | [08.4 通知投递与任务管理](./04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/README.md) | [agent_learning · 通知投递和收件范围](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md) |
 | [08.5 有界投递队列与受控退避](./05-有界投递队列与受控退避/README.md) | 按作用域保存投递，确定未发送后才按时重试 |
 | [08.6 投递队列人工对账](./06-投递队列人工对账/README.md) | 核实回执或授权放弃，在同一事务中审计并释放容量 |
+| [08.7 时隙与持久运行交接](07-%E6%97%B6%E9%9A%99%E4%B8%8E%E6%8C%81%E4%B9%85%E8%BF%90%E8%A1%8C%E4%BA%A4%E6%8E%A5/README.md) | 认领和待计算输入同事务保存，旧代写回受限 |
 
 ## v1 参考
 
@@ -61,3 +68,4 @@ uv run pytest tests/chapters/test_ch08_06_reconciliation.py -q
 - [08.4　通知投递与任务管理](04-%E9%80%9A%E7%9F%A5%E6%8A%95%E9%80%92%E4%B8%8E%E4%BB%BB%E5%8A%A1%E7%AE%A1%E7%90%86/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.4.md)
 - [08.5　有界投递队列与受控退避](05-%E6%9C%89%E7%95%8C%E6%8A%95%E9%80%92%E9%98%9F%E5%88%97%E4%B8%8E%E5%8F%97%E6%8E%A7%E9%80%80%E9%81%BF/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.5.md)
 - [08.6　投递队列人工对账](06-%E6%8A%95%E9%80%92%E9%98%9F%E5%88%97%E4%BA%BA%E5%B7%A5%E5%AF%B9%E8%B4%A6/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.6.md)
+- [08.7 时隙与持久运行交接](07-%E6%97%B6%E9%9A%99%E4%B8%8E%E6%8C%81%E4%B9%85%E8%BF%90%E8%A1%8C%E4%BA%A4%E6%8E%A5/%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.7.md)
