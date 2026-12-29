@@ -4,7 +4,7 @@
 
 **一句话**：会话留下的不只是聊天记录：产物（文件/链接）登记一次，事项按 open → in_progress → done 流转，反思带来源可回查。
 
-本章**新建 1 个模块**，收口线从 198 涨到 **201 passed**。
+本章**新建 1 个模块**，收口线从 210 涨到 **213 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/memory/
 | 2 | `add_artifact` | 同 thread 同 ref 不重复 | — |
 | 3 | 事项状态机 | 非法转移 ValueError | — |
 | 4 | `add_reflection/reflections` | 按 created_at 倒序 | — |
-| 5 | 3 个用例 | 201 passed | — |
+| 5 | 3 个用例 | 213 passed | — |
 
 ### 2.2 文件页
 
@@ -76,13 +76,13 @@ tests/memory/
 | 2 | `test_item_state_machine` | 非法转移通过 | open → done 抛 ValueError；取消后不计入 open_items |
 | 3 | `test_reflections_keep_source` | 反思丢来源 | source 字段保留；limit 生效 |
 
-**198 + 3 = 201 passed**。
+**210 + 3 = 213 passed**。
 
 ## 4. 验收
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test      # 本章累计 201 项
+make test      # 本章累计 213 项
 make lint
 ```
 
@@ -94,7 +94,7 @@ make lint
 | 2 `add_artifact` | ✅ | 同 thread 同 ref 不重复 |
 | 3 事项状态机 | ✅ | 非法转移 ValueError |
 | 4 `add_reflection/reflections` | ✅ | 按 created_at 倒序 |
-| 5 3 个用例 | ✅ | 201 passed |
+| 5 3 个用例 | ✅ | 213 passed |
 
 ## 5. 完整化与边界
 

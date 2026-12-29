@@ -4,7 +4,7 @@
 
 **一句话**：先切块再检索：每块带原文位置；离线向量比较词项特征方向，BM25-lite 衡量字面命中，RRF 按名次融合；三元组记事实，ast 索引代码；用标准答案算 Hit@k / MRR。
 
-本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 201 涨到 **244 passed**。
+本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 213 涨到 **256 passed**。
 
 ## 0. 前置与目录结构
 
@@ -49,7 +49,7 @@ AgentFlowBot/backend/
 
 ## 2. 运行与验收
 
-在自己的 `AgentFlowBot/backend/` 运行。完成六章后累计 244 项，代码风格检查应报告 `All checks passed!`。
+在自己的 `AgentFlowBot/backend/` 运行。完成六章后累计 256 项，代码风格检查应报告 `All checks passed!`。
 
 **步骤 1 · 回归当前工程的所有用例**
 
@@ -65,12 +65,12 @@ make lint
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | ✅ 208 passed |
-| 06.2 | 同维有限值；失败替换保留旧原文及排序 | ✅ 218 passed |
-| 06.3 | False；doc-1；各组合条数正确 | ✅ 222 passed |
-| 06.4 | 5 个符号；invoke 是 method 且 parent=Registry；6 个符号；build 同名两条 | ✅ 224 passed |
-| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | ✅ 236 passed |
-| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | ✅ 244 passed |
+| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | ✅ 220 passed |
+| 06.2 | 同维有限值；失败替换保留旧原文及排序 | ✅ 230 passed |
+| 06.3 | False；doc-1；各组合条数正确 | ✅ 234 passed |
+| 06.4 | 5 个符号；invoke 是 method 且 parent=Registry；6 个符号；build 同名两条 | ✅ 236 passed |
+| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | ✅ 248 passed |
+| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | ✅ 256 passed |
 
 ## 3. 与 EvoFlow 的差异（记账）
 

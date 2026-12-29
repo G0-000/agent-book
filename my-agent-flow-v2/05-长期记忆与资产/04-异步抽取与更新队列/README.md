@@ -60,7 +60,7 @@ AgentFlowBot/backend/
 uv run pytest tests/memory/test_ch05_04_queue.py tests/memory/test_queue_source.py tests/memory/test_queue_recovery.py -q
 ```
 
-2. 运行累计回归，预期 198 项通过。
+2. 运行累计回归，预期 210 项通过。
 
 ```bash
 make test

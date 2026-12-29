@@ -4,7 +4,7 @@
 
 **一句话**：先标注哪些块与题目相关，再给检索结果打分：Hit@k 看找没找到，MRR 看排得多靠前。
 
-本章**新建 1 个包 `eval/`、1 个模块**，收口线从 224 涨到 **236 passed**。
+本章**新建 1 个包 `eval/`、1 个模块**，收口线从 236 涨到 **248 passed**。
 
 ## 0. 前置与目录结构
 
@@ -61,7 +61,7 @@ tests/eval/
 | 2 | `mrr` | 第一条命中的倒数 | — |
 | 3 | `precision_at_k` | 相关比例 | — |
 | 4 | `evaluate` 明细 | 每题 rank | — |
-| 5 | 12 个用例 | 236 passed | — |
+| 5 | 12 个用例 | 248 passed | — |
 
 ### 2.2 文件页
 
@@ -81,7 +81,7 @@ tests/eval/
 | 3 | `test_evaluate_gives_per_query_detail` | 无明细 | q1 rank=2；q3 rank=None |
 | 4–12 | `test_required_evidence_in_top_two` | 缺块或重复块误计为齐备 | A,A,B 的前两位缺 B，X,Y,B 的首个相关排名为 3 |
 
-**224 + 12 = 236 passed**。
+**236 + 12 = 248 passed**。
 
 ## 4. 验收
 
@@ -105,7 +105,7 @@ make lint
 | 2 `mrr` | ✅ | 第一条命中的倒数 |
 | 3 `precision_at_k` | ✅ | 相关比例 |
 | 4 `evaluate` 明细 | ✅ | 每题 rank |
-| 5 12 个用例 | ✅ | 236 passed |
+| 5 12 个用例 | ✅ | 248 passed |
 
 ## 5. 完整化与边界
 

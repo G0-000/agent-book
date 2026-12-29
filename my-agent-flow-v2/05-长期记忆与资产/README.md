@@ -4,7 +4,7 @@
 
 **一句话**：记忆是一行行带 namespace 的 atom：按关键词召回、按预算裁剪后注入 prompt；重复的合并、冲突的降权、长期不用的衰减归档；抽取放进队列由 worker 消费；产物和事项单独登记。
 
-在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 201 项。
+在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 213 项。
 
 ## 0. 前置与目录结构
 
@@ -46,10 +46,10 @@ AgentFlowBot/backend/
 
 ## 2. 运行与验收
 
-1. 在第一工程 `AgentFlowBot/backend` 运行来源、召回、合并和队列的新增用例，预期 27 项通过。
+1. 在第一工程 `AgentFlowBot/backend` 运行来源、召回、合并和队列的新增用例，预期 39 项通过。
 
 ```bash
-uv run pytest tests/memory/test_memory_source.py tests/memory/test_recall_source.py tests/memory/test_merge_audit.py tests/memory/test_queue_source.py tests/memory/test_queue_recovery.py -q
+uv run pytest tests/memory/test_memory_source.py tests/memory/test_memory_budget.py tests/memory/test_recall_source.py tests/memory/test_merge_audit.py tests/memory/test_queue_source.py tests/memory/test_queue_recovery.py -q
 ```
 
 2. 完成 05.5 后，在同目录回归本工程全部章节。
@@ -67,10 +67,10 @@ make lint
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
 | 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 163 项 |
-| 05.2 | 依次按 pin、分数、priority 排序；未置顶的零分行被排除；块 ≤ 预算；内存快照记录 dropped_ids；seq=1 | ✅ 167 项 |
-| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 181 项 |
-| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 198 项 |
-| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 201 项 |
+| 05.2 | 依次按 pin、分数、priority 排序；未置顶的零分行被排除；软目标，最后一条或剩余置顶可超额；内存快照记录 dropped_ids；seq=1 | ✅ 179 项 |
+| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 193 项 |
+| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 210 项 |
+| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 213 项 |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
@@ -83,3 +83,5 @@ make lint
 
 
 **来源链练习。** 从 [05.1 写事务](./01-长期记忆写入：atom%20与%20namespace/00-写事务与保存点.md)进入，按 [05.3 事件与查询](./03-巩固、冲突与治理/00-合并事件与只读查询.md)观察物理删除，再按 [05.4 队列验收](./04-异步抽取与更新队列/03-从抽取任务回查来源.md)从 drop_before.source 回读任务。这里的 Python 文件均由新版正文生成；已有 AgentFlowBot 仓库以其自身提交为准。
+
+先手算 53/54、77/78，再对照内存、SQLite 和系统提示的结果。[05.2 双层预算练习](./02-召回、快照与注入/02-测试-3个用例.md#budget)
