@@ -31,6 +31,11 @@ function chineseNumSort(a: string, b: string): number {
   return a.localeCompare(b, 'zh-CN')
 }
 
+// 已有书签继续使用原地址，侧栏显示当前练习的主题。
+const sidebarLabels: Record<string, string> = {
+  '/my-agent-flow-v2/03-工具与行动/04-后台任务与输出快照/02-测试-3个用例': '02-输出快照与取消测试',
+}
+
 function docCodeTree(dir: string, linkPrefix: string, sortFn: (a: string, b: string) => number = (a, b) => a.localeCompare(b, 'zh-CN')): DefaultTheme.SidebarItem[] {
   return readdirSync(dir)
     .sort(sortFn)
@@ -63,7 +68,7 @@ function docCodeTree(dir: string, linkPrefix: string, sortFn: (a: string, b: str
         if (statSync(abs).isFile() && existsSync(siblingDir) && statSync(siblingDir).isDirectory()) {
           return []
         }
-        return [{ text: entry.slice(0, -3), link }]
+        return [{ text: sidebarLabels[link] ?? entry.slice(0, -3), link }]
       }
       return []
     })
