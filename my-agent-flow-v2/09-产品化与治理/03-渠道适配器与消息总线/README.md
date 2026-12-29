@@ -23,7 +23,21 @@
 - `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中按原步骤保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。窗口练习沿用本章刚建的 `app/channels/message_bus.py`、`delivery_store.py`、`base.py` 和前置应用库，只新增 `tests/chapters/test_channel_receipt_window.py`。
+- `tests/chapters/` 中按原步骤保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。
+
+**回执窗口练习的目录**　完成本章渠道实现后，在第二工程按下图找到四个沿用文件，再新增测试。
+
+```text
+my-agent-flow/backend/
+├── app/channels/
+│   ├── base.py                   沿用：Channel 定义本地收件器实现的 send 接口
+│   ├── message_bus.py            沿用：MessageBus 认领入站事件，调用生成器和渠道，再确认发送
+│   └── delivery_store.py         沿用：保存待发原文，登记确认并清理超出窗口的回执
+├── packages/harness/myagentflow/persistence/
+│   └── db.py                     沿用：提供应用库连接，测试用 MYAF_DB_PATH 指向临时库
+└── tests/chapters/
+    └── test_channel_receipt_window.py  新增：重投 A，比较调用次数、实际落件和只读查到的回执
+```
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -1232,13 +1246,17 @@ def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypat
 新建 `my-agent-flow/backend/tests/chapters/test_channel_receipt_window.py`
 
 ```python
-"""09.3 练习：两次发送同一事件之间，谁挤出了回执？
+"""一、文件说明
+    09.3 用 A、B 两个会话共用一份临时 SQLite 库，观察同一事件何时会再次送达。
+    本文件提供本地生成器、收件器和只读回查。message_bus 分发入站消息，
+    delivery_store 保存原文与回执。逐步比较返回值、生成次数、发送尝试、落件和库中记录。
 
-在 my-agent-flow/backend 执行 uv run pytest tests/chapters/test_channel_receipt_window.py -v。
-tests/chapters/ 中本文件提供本地生成器、收件器与只读观察；app/channels/ 中沿用
-message_bus.py 分发入站事件、delivery_store.py 保存原文和回执。全部写入临时 SQLite。
-先在 500 条确认内重投，再只改时钟，最后让另一会话增加一次确认。对照返回值、
-生成、发送尝试、落件及库中原文，区分数量淘汰与租约到期。
+二、覆盖
+    test_other_thread_evicts_receipt：全库有 500 条确认时，A 同键重投在原时刻和一年后均跳过。B 的第 500 次确认挤出 A 的旧回执（全库第 501 次）后，A 同键重投重新生成、发送、落件各一次，待发 P 的原文始终保留。
+
+三、运行
+    在 my-agent-flow/backend 目录执行
+    uv run pytest tests/chapters/test_channel_receipt_window.py -q
 """
 
 import sqlite3
