@@ -4,7 +4,7 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 渠道适配和消息总线](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_19_protocol/04_message_passing.md)
 
-**知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。重复消息要在正确作用域内去重。
+**知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。同一会话的稳定事件号标识一次入站；一份确认能留多久，还取决于同库其他会话的发送量。
 
 **动手观察**　在渠道测试跟踪一条归一化消息，看来源 ID 如何影响回发；再从原仓查渠道监听、消息总线和返回路径。
 
@@ -23,7 +23,7 @@
 - `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中的 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。
+- `tests/chapters/` 中按原步骤保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。窗口练习沿用本章刚建的 `app/channels/message_bus.py`、`delivery_store.py`、`base.py` 和前置应用库，只新增 `tests/chapters/test_channel_receipt_window.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -48,7 +48,7 @@
 | 会话映射 | `thread_id = feishu:<chat_id>`，可选 `#topic` | 断言发送目标 `feishu:oc_1` |
 | 回调地址验证 | `url_verification` 原样回 `challenge` | `test_url_verification` |
 | 来源校验 | 配置了预期令牌且收到的令牌不匹配时返回 401 | `test_token_mismatch_401` |
-| 幂等 | 同 `event_id` 第二次 `ignored=duplicate` | `test_duplicate_event_answered_once` |
+| 幂等 | 同一会话的同一 `event_id` 在确认仍保留时返回 `ignored=duplicate` | `test_duplicate_event_answered_once` |
 | 事件类型过滤 | 图片/文件不进 Agent | `test_non_text_ignored` |
 | 提及清洗 | `@_user_xxx` 不进 prompt | `test_mention_stripped` |
 | 凭证缓存 | 两次发送只取一次 token | `test_feishu_api_token_cache_and_payload` |
@@ -61,7 +61,7 @@
 
 ### 原理与调用逻辑：处理成功与投递成功分开
 
-ChannelService接入标准消息，agent_reply生成回答，保存回复后由Channel发送，再确认投递。event_id、thread_id和账号范围共同决定重复事件属于谁。投递失败复用已保存回复，避免模型重算改变内容。
+ChannelService接入标准消息，agent_reply生成回答，保存回复后由Channel发送，再确认投递。第二工程用 `(thread_id, event_id)` 查记录；本例的 `thread_id` 由渠道名和聊天号组成，有话题时再加话题号。账号隔离需另行设计。投递失败复用已保存回复，避免模型重算改变内容。
 
 **带着问题实现：** 检查发送失败重投与启动后主动恢复是两个不同入口；模拟确认丢失，承认对端无去重时可能重复。错误类别应保留，不能把未发送的结果标为已确认。
 
@@ -76,20 +76,20 @@ ChannelService接入标准消息，agent_reply生成回答，保存回复后由C
 
 ```mermaid
 flowchart TD
-    A[飞书 POST /api/channels/feishu/events] --> D[校验 verification token]
-    D --> B{type=url_verification?}
+    A[飞书 POST] --> D[校验 verification token]
+    D --> B{url_verification?}
     B -- 是 --> C[回 challenge]
-    B -- 否 --> E{event_type 是文本消息?}
-    E -- 否 --> F[ignored]
-    E -- 是 --> G{该会话事件已确认?}
-    G -- 是 --> F
-    G -- 否 --> H[parse_message_event]
-    H --> I[MessageBus.publish_inbound]
-    I --> P{已有待发原文?}
-    P -- 否 --> J[agent_reply 生成并保存原文]
-    P -- 是 --> K
-    J --> K[FeishuChannel.send]
-    K --> L[渠道返回成功后记回执]
+    B -- 否 --> E[过滤事件类型并解析文本]
+    E -- 不接收的事件或非文本 --> F[ignored]
+    E -- 归一化入站消息 --> I[MessageBus.publish_inbound]
+    I -- 有稳定事件号 --> G{claim 查到已确认?}
+    G -- 是 --> V[返回旧原文与 duplicate]
+    G -- 否 --> P{已有待发原文?}
+    P -- 否 --> J[生成并保存原文]
+    P -- 是 --> K[渠道 send]
+    J --> K
+    K --> L[confirm 记回执并清理]
+    I -- 无事件号 --> N[直接生成并发送]
 ```
 
 ### 2.1 从入站事件到出站回复
@@ -1210,15 +1210,176 @@ def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypat
         db.reset_db()
 ```
 
+### 谁挤出了 A 的回执？ {#receipt-window}
+
+先看 EvoFlow 飞书入口收到重派消息时查什么。它把账号、消息号、聊天号、正文交给 `is_duplicate`。消息号缓存跨账号戳，还可查询持久入站日志；内容缓存按账号、聊天和归一化正文区分，缓存有时间和数量清理。第二工程在总线内另建一张 SQLite 投递表，便于用一组本地消息观察生成、保存和确认。下面的 500 是第二工程的策略。[飞书入站检查](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L3968) · [去重键与清理](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L134)
+
+**先区分查一条与留多少条。** `claim` 按 `(thread_id, event_id)` 查，故 `(local:A, e0)` 和 `(local:B, e0)` 各能生成一次。新事件沿 `publish_inbound → claim → 生成 → save_reply → send → confirm` 前进；原文已提交但发送失败，`release` 留下 `sent_at IS NULL` 的待发行。遇到已确认键，总线从该行取旧文本并返回 `duplicate=True`。旧笔记“调用逻辑”将入站、调度和回发分开；这里按这三处分别数生成、发送尝试和实际落件，再另开只读连接查确认。[旧笔记的渠道调用逻辑](../../../my-agent-flow/10-HTTP网关与渠道/03-渠道适配器与消息总线.md)
+
+**再区分数量与时间。** 每一次 `confirm` 在全表已确认行中按 `sent_at DESC, rowid DESC` 留前 500 个；同一确认时刻，较大的行号排在前面。这里所有早期行都在同一时刻依次创建、确认，所以最早插入的已确认 A 行先出窗。待发 P 虽然更早插入，清理查询只选 `sent_at IS NOT NULL`。新认领的 60 秒租约决定其他处理者何时可接手尚未确认的事件；实验中 P 发送失败后已经释放租约。确认行没有按天设置的到期点。
+
+先在纸上画四列：A 的回执、P 的待发原文、全库确认数、A 重投产生的调用。让 A 先收到 `e0`，B 再收到 `e0…e498`，合计 500 次确认。以下各步共用一库，P 是 A 会话中另一个事件。
+
+| 本步唯一变化 | A/e0 的库中状态 | 全库确认数 | 本步预期 |
+|---|---|---:|---|
+| 在原时刻重投 A/e0 | 首次回复仍在 | 500 | 返回旧文本，生成、发送、落件各增 0 |
+| 时钟前移 365 天，再重投 A/e0 | 同一行、同一确认时刻 | 500 | 三项仍各增 0 |
+| 时钟停住，B 再收到 e499 | A/e0 消失，B/e0 仍在 | 500 | B 自己第 500 次确认，全库第 501 次 |
+| 再投完全相同的 A/e0 | 新生成文本、新确认时刻 | 500 | 三项各增 1，本地收件器读到新文本 |
+
+每步都核对 P 的键、完整原文和空确认时刻。若一年后 A 就重发，先看是否引入按日期清理；若 B 确认后仍能查到 A，先看确认是否发生、清理是否按会话分组；若 P 丢失，检查删除语句选择了哪些行。这里观察的是同一教学库里的记录及本地收件效果。接入真实渠道时要另查平台重投条件和接收方的去重依据。《Agent 应用的部署架构》“挑战二：工具调用的副作用”解释了为什么请求重试可能重复发送。用它解释这里单独记录落件的理由。[重试与重复发送](../../../agent-learning/chapter_22_deployment/01_deployment_architecture.md)
+
+新建 `my-agent-flow/backend/tests/chapters/test_channel_receipt_window.py`
+
+```python
+"""09.3 练习：两次发送同一事件之间，谁挤出了回执？
+
+在 my-agent-flow/backend 执行 uv run pytest tests/chapters/test_channel_receipt_window.py -v。
+tests/chapters/ 中本文件提供本地生成器、收件器与只读观察；app/channels/ 中沿用
+message_bus.py 分发入站事件、delivery_store.py 保存原文和回执。全部写入临时 SQLite。
+先在 500 条确认内重投，再只改时钟，最后让另一会话增加一次确认。对照返回值、
+生成、发送尝试、落件及库中原文，区分数量淘汰与租约到期。
+"""
+
+import sqlite3
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+from myagentflow.persistence import db
+
+from app.channels import delivery_store
+from app.channels.base import Channel
+from app.channels.message_bus import InboundMessage, MessageBus
+
+
+class LocalInbox(Channel):
+    """本地渠道兼作生成替身。分别记录生成结果、发送尝试与实际落件。"""
+
+    name = "local"
+
+    def __init__(self):
+        """每一轮实验从空记录开始。离线开关只影响发送到落件这一步。"""
+        self.generated = []
+        self.attempts = []
+        self.received = []
+        self.offline = False
+
+    def generate(self, msg):
+        """接收真实总线转来的消息；把生成序号写进回复，以便识别复用与重算。"""
+        text = f"{msg.thread_id}/{msg.text} 第{len(self.generated) + 1}次生成"
+        self.generated.append((msg.thread_id, text))
+        return text
+
+    def send(self, thread_id, text):
+        """按总线传入的目标和原文登记尝试。离线时在落件前报错，在线时保留一份。"""
+        self.attempts.append((thread_id, text))
+        if self.offline:
+            raise OSError("本地收件器离线")
+        self.received.append((thread_id, text))
+
+    def counts(self):
+        """按生成、发送尝试、实际落件的顺序读数，供每次重投前后比较。"""
+        return len(self.generated), len(self.attempts), len(self.received)
+
+
+def read_window(path):
+    """另开只读连接，以复合键回读原文和确认时刻。键缺失与存在但未确认分开观察。"""
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        rows = conn.execute("SELECT thread_id, event_id, reply, sent_at FROM channel_deliveries")
+        return {(thread, event): (reply, sent) for thread, event, reply, sent in rows}
+
+
+@pytest.fixture
+def app_db(tmp_path, monkeypatch):
+    """将真实仓储切到本例新库，测试退出时关闭缓存连接，再由 pytest 恢复环境。"""
+    path = tmp_path / "receipts.sqlite"
+    monkeypatch.setenv("MYAF_DB_PATH", str(path))
+    db.reset_db()
+    try:
+        yield path
+    finally:
+        db.reset_db()
+
+
+async def test_other_thread_evicts_receipt(app_db, monkeypatch):
+    """给 A/B 同号事件、A 的待发 P 和固定时钟；先验两次跳过，再验跨会话淘汰与新落件。"""
+    now = 100
+    monkeypatch.setattr(delivery_store, "time", SimpleNamespace(time=lambda: now))
+    inbox = LocalInbox()
+    bus = MessageBus()
+    bus.register(inbox)
+    bus.set_handler(inbox.generate)
+
+    async def publish(chat, event):
+        """把会话和事件号放入真实入站消息，让总线自行认领、生成或复用、发送并确认。"""
+        msg = InboundMessage("local", chat, event, metadata={"event_id": event})
+        return await bus.publish_inbound(msg)
+
+    pending_key = ("local:A", "P")
+    a_key = ("local:A", "e0")
+    b_key = ("local:B", "e0")
+
+    # P 有落库原文、没有确认。它占一个待发位置，用作每次清理后的旁证。
+    inbox.offline = True
+    with pytest.raises(OSError, match="本地收件器离线"):
+        await publish("A", "P")
+    inbox.offline = False
+    pending = (inbox.generated[0][1], None)
+    assert read_window(app_db) == {pending_key: pending}
+    assert inbox.counts() == (1, 1, 0)
+
+    first = await publish("A", "e0")
+    for i in range(499):
+        await publish("B", f"e{i}")
+    full = read_window(app_db)
+    assert not first.duplicate and full[a_key] == (first.text, now)
+    assert full[b_key] == (inbox.generated[2][1], now)
+    assert full[pending_key] == pending
+    assert sum(sent is not None for _, sent in full.values()) == 500
+    assert inbox.received[0] == ("local:A", first.text)
+    before = inbox.counts()
+    assert before == (501, 501, 500)
+
+    # 先在原时刻重投；再只把仓储时钟向前拨一年，仍无新增调用或落件。
+    same_day = await publish("A", "e0")
+    assert same_day.duplicate and same_day.text == first.text
+    assert inbox.counts() == before and read_window(app_db) == full
+    now += 365 * 86400
+    next_year = await publish("A", "e0")
+    assert next_year.duplicate and next_year.text == first.text
+    assert inbox.counts() == before and read_window(app_db) == full
+
+    # 停住时钟，只增加一次 B 的确认。区分全库第 501 次与 B 自己第 500 次。
+    crossing = await publish("B", "e499")
+    after = read_window(app_db)
+    assert a_key not in after
+    assert after[b_key] == full[b_key]
+    assert after[("local:B", "e499")] == (crossing.text, now)
+    assert after.get(pending_key) == pending
+    assert sum(sent is not None for _, sent in after.values()) == 500
+
+    before_replay = inbox.counts()
+    again = await publish("A", "e0")
+    assert not again.duplicate and again.text != first.text
+    assert inbox.counts() == tuple(count + 1 for count in before_replay)
+    record = ("local:A", again.text)
+    assert inbox.generated[-1] == inbox.attempts[-1] == inbox.received[-1] == record
+    final = read_window(app_db)
+    assert final[a_key] == (again.text, now)
+    assert final.get(pending_key) == pending
+    assert sum(sent is not None for _, sent in final.values()) == 500
+```
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py -q
+uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py -q
 ```
 
-预期 14 项通过。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
+预期 15 项通过。窗口练习单独用一条回归串起四个观察点。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
 
 ### 4.1 空目录验收命令
 
