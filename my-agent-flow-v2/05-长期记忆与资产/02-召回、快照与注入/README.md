@@ -16,7 +16,7 @@
 
 **本章结束后你能**：
 
-- 用 `recall()` 拿到按分数、再按优先级排的命中
+- 用 `recall()` 拿到按置顶、分数和优先级排的命中
 - 说出「零分不召回，置顶例外」
 - 用 `memory_block()` 看到预算裁剪和 `last_snapshot.dropped_ids`
 
@@ -43,7 +43,7 @@ tests/memory/
 | 知识点 | 体现在 | 为什么 |
 |---|---|---|
 | 零分不召回 | `score > 0 or pin` | 和问题无关的记忆不该占预算 |
-| 从末尾丢 | 候选已按分数排好，末尾最不相关 | 预算裁剪不能丢掉最相关的 |
+| 从末尾丢 | 先按置顶、再按分数和优先级排序 | 低分置顶可以留下，高分普通条目可能先被裁掉 |
 | 快照可追溯 | `RecallSnapshot.atom_ids / dropped_ids` | 内存保留本次裁掉的候选，持久历史只供回查当时选中的 ID |
 
 ### 两个取舍
@@ -71,6 +71,7 @@ tests/memory/
 |---|---|---|
 | `recall.py` | [01 召回与快照](./01-召回与快照.md) | `RecallHit`、`RecallSnapshot`、`MemoryRecall.recall`、`memory_block`、`snapshots`、`last_snapshot` |
 | `test_ch05_02_recall.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_memory_budget.py` | [双层预算练习](./02-测试-3个用例.md#budget) | 10 组裁剪对照、候选上限、同线程历史与系统提示 |
 | `test_recall_source.py` | [验证召回与来源隔离](./03-验证召回与来源隔离.md) | 验证召回与来源隔离 |
 
 ## 3. 内嵌测试

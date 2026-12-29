@@ -13,7 +13,7 @@
 **本篇结束后你能**：
 
 - 写入带 namespace 的 atom，并看到同抽屉同内容被去重
-- 用 `memory_block()` 拿到预算内的召回块和快照，说出哪些被丢掉
+- 在同一组候选上调小 `budget_chars`，解释保留末条或置顶时块为何会超额，并从内存快照读出本轮裁掉的 ID
 - 用二元组 Jaccard 合并近似重复，用 `settle_decay()` 做增量衰减
 - 让两个 worker 同时 `claim()` 也不拿到同一个任务
 - 登记产物、走完事项状态机、写下带来源的反思
@@ -31,7 +31,7 @@ AgentFlowBot/backend/
 │   ├── ⏩ consolidate.py                   05.3 合并 / 冲突 / 衰减归档
 │   ├── ⏩ queue.py                         05.4 memory_jobs / MemoryWorker
 │   └── ⏩ assets.py                        05.5 artifacts / items / reflections
-└── tests/memory/                          本篇 11 个测试文件，45 个用例
+└── tests/memory/                          本篇 12 个测试文件，57 个用例
 ```
 
 ## 1. 功能与知识点
@@ -39,7 +39,7 @@ AgentFlowBot/backend/
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
 | [05.1 长期记忆写入：atom 与 namespace](./01-长期记忆写入：atom%20与%20namespace/README.md) | `MemoryStore.upsert_atom()` 同抽屉同内容去重；置顶优先、优先级降序 | atom 带 namespace 落库；重复写只更新 |
-| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 零分不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；内存快照保留裁剪 ID，持久快照记录选中 ID |
+| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 未置顶的零分行不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；内存快照保留裁剪 ID，持久快照记录选中 ID |
 | [05.3 巩固、冲突与治理](./03-巩固、冲突与治理/README.md) | `merge_duplicates` / `resolve_conflict` / `settle_decay` | 合并重复项；降权后用 05.2 对照异分、同分与零分；两轮间被用过不衰减；活力 ≤ 0.25 归档 |
 | [05.4 异步抽取与更新队列](./04-异步抽取与更新队列/README.md) | `MemoryQueue` + `MemoryWorker.tick()` | 两 worker 按租约接管；旧令牌拒写；同任务的 atom 与 done 一次提交 |
 | [05.5 产物、事项与反思](./05-产物、事项与反思/README.md) | `AssetStore` 三张表；事项状态机 | 产物登记一次；open → in_progress → done；反思带来源 |
