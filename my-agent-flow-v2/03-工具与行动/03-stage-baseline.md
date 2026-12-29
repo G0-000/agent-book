@@ -8,7 +8,7 @@
 
 01–06 在 AgentFlowBot 学过 CLI、消息、工具和知识检索。这里重建配置、应用工厂与异步图：导入根是 myagentflow，命令行换成 HTTP 工厂，图状态独立于第一工程的 CLI 历史。07.1 的计划解析只接收 Markdown 字符串；前一工程的 SQLite 或向量索引不需要迁移。
 
-`async def`调用产生协程，`await`等待它完成；同步阻塞操作不会自动变成异步。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。对照 [Python 协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)，先读本页 `history.py` 的 `invoke_for_turn`：`pending` 记录尚未配对的工具调用 ID。再读 `stream_graph`：它在取得图事件后及图耗尽时读取业务取消位。这个函数产出 SSE 帧；提前关闭响应迭代器和释放线程资源属于消费方。资料查阅于2026-12-28。
+调用没有 `yield` 的 `async def` 函数会得到协程，用 `await` 等它完成。本页的 `stream_graph` 含有 `yield`，调用得到异步生成器，用 `async for` 逐帧读取。同步阻塞操作仍会占用事件循环。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。对照 [Python 协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)，先读本页 `history.py` 的 `invoke_for_turn`：`pending` 记录尚未配对的工具调用 ID。再读 `stream_graph`：它在取得图事件后及图耗尽时读取业务取消位。这个函数产出 SSE 帧；提前关闭响应迭代器和释放线程资源属于消费方。资料查阅于2026-12-28。
 
 后续以块前路径为准。完整文件包含该阶段需要的全部导入，整文件替换时一起更新；diff 块只在已有文件的对应上下文增删行，不能把两个阶段的顶部导入拼在一起。注明追加的片段只接在指定文件末尾。六个篇级脚本均用 `uv run python scripts/…` 运行，按普通源码文件创建即可。
 
@@ -751,6 +751,7 @@ async def stream_graph(
         if on_cancel is not None:
             on_cancel()
     except Exception as exc:
+        logger.exception("on_cancel callback failed")
         message = str(exc)
         if preceding_error is not None:
             message = f"{preceding_error}; cancel callback failed: {exc}"
