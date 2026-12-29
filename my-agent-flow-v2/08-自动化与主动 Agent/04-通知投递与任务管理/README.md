@@ -145,7 +145,6 @@ import json
 from unittest.mock import Mock, call
 
 import pytest
-
 from myagentflow.automation.notify import Notifier
 
 
