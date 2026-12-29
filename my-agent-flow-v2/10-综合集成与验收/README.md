@@ -19,10 +19,10 @@
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_release_artifact.py tests/chapters/test_run_cohort.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_release_artifact.py tests/chapters/test_run_cohort.py tests/chapters/test_summary_fact_delivery.py -q
 ```
 
-这组用例核对 HTTP 聊天、图的本地集成、六个离线演示与本地候选制品的摘要，以及从受理清单到真实本地归档的完成率。后续章节另验事务回滚、进程中断和本地补发；真实渠道、桌面安装与线上发布仍需联调。
+这组用例核对 HTTP 聊天、图的本地集成、六个离线演示、三种摘要出口下主模型实收的旧事实与本地候选制品的摘要，以及从受理清单到真实本地归档的完成率。后续章节另验事务回滚、进程中断和本地补发；真实渠道、桌面安装与线上发布仍需联调。
 
 2. 在同一个 `my-agent-flow/backend` 目录验收临时 WAL 会话库的快照与新路径恢复，预期 18 项通过。
 

@@ -26,6 +26,20 @@
 - `scripts/` 中的 `ch01_model_smoke.py`、`ch01_agent_loop.py`、`ch02_context_demo.py`、`ch03_tool_demo.py`、`ch04_checkpoint_demo.py`、`ch05_memory_demo.py`。
 - `tests/chapters/` 中的 `test_ch13_01_e2e.py`、`test_demos.py`。
 
+这道摘要练习的文件按下列顺序就位。先沿用 03 基线的图和准入，再保存本页的预算、短期记忆和原成功演示，最后添加三路对照测试。
+
+```text
+my-agent-flow/backend/
+├── packages/harness/myagentflow/
+│   ├── agents/lead_agent/graph.py               沿用：接候选，检查后调用主模型
+│   └── context/
+│       ├── model_request_token_estimate.py      沿用：按最终消息与输出预留检查窗口
+│       ├── budget.py                            本章原有新建步骤：软阈值和回填目标
+│       └── short_term.py                        本章原有新建步骤：分轮、调用摘要器、产生候选
+├── scripts/ch02_context_demo.py                 本章原有成功演示：检查摘要送达
+└── tests/chapters/test_summary_fact_delivery.py 本次新增：同一旧事实的三路发送证据
+```
+
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
 在差异台账中分别填写默认本地 SSE 和受保护文本聊天。前者观察流结束、工具与归档，后者观察已签名主体、资源归属和问答原子提交。旧数据迁移与公开快照的证据在 [09.4](../../09-产品化与治理/04-身份、组织、ACL%20与%20Workspace/README.md)。
@@ -773,6 +787,167 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
+### 同一旧事实会进入哪一份请求？ {#summary-fact-delivery}
+
+刚才的成功演示让主模型看到了关键事实。现在固定一个问题：“最早约定的取件柜是什么？”把柜名只写在最早的用户消息里，用中间轮和最近轮把这一轮挤出窗口。三次只改摘要服务的出口。先预测：如果三次都能收到“记录完毕”，哪一次还能从主模型收到的消息中指出柜名？
+
+1. **原始历史**有一条系统规则和三轮合成对话，最新问题后面跟着工具调用及其回执。此处的回执来自输入历史，本次图没有注册或执行工具。
+2. **摘要请求**由 `ContextManager.prepare` 按整轮选出旧段，再用压缩指令和旧段文字稿调用摘要模型。文字稿留下旧回执的正文，但原来空正文的工具调用、结构化参数和调用 ID 不随文字稿传递。成功替身从实收旧轮抽取交接句，异常替身抛出 `RuntimeError`，空白替身返回三个空格。空白被去除后触发 `ValueError`，后两路均改取近期的完整轮次。
+3. **候选与最终发送**分两处读。先看 `PreparedContext.strategy` 与 `messages`，再从图调用的主模型 `invoke` 读取完整消息。实验给两次请求显式传入窗口 850、输出预留 40。摘要前检查两条提示，主模型调用前检查真正要发的候选；任一次预算拒绝都不能算作普通服务降级。上面的基线准入测试另验拒绝与零调用。这份本地估算不能推出默认 HTTP 网关启用了同样的预算。
+
+| 摘要服务出口 | 候选策略 | 主模型实收 | 旧事实的位置 |
+|---|---|---|---|
+| 从旧文字稿抽出交接句 | `summary` | 7 条，一次调用 | 系统规则后、有标记的摘要内 |
+| 抛出普通异常 | `sliding_window` | 6 条，一次调用 | 此份窗口内没有柜名 |
+| 返回空白 | `sliding_window` | 6 条，一次调用 | 此份窗口内没有柜名 |
+
+这三行都有系统规则、中间轮、最新问题以及同一组工具参数和回执。主模型固定返回“记录完毕”，能定位输入，不能据此判断理解或回答质量。若柜名也写在近期消息里，滑窗仍可能保留它；本题的唯一来源是已出窗的首轮。
+
+**两种图入口。** 为使从空目录建起的第二工程和项目可运行同一份测试，下面显式调用一次 `prepare`，把候选交给 `build_graph`。返回状态是候选再加固定回复。独立项目通常让图接收原历史，并在 `build_graph(..., context_manager=manager, request_budget=budget)` 的 `call_model` 内准备一次。此时状态还保有原始旧轮，而调用主模型用的局部消息已裁剪。核对这条路径时直接送原历史，不要把外层准备与图内准备叠在一起计数。
+
+**与源码对读。** EvoFlow 的 `awrap_model_call` 将折叠后的消息覆盖进请求再交给处理器；快速分支可先用已有摘要或临时提示，直接等待分支在缺少摘要时可写入不可用说明。课堂刻意只演示“摘要或滑窗”两种候选。旧笔记“摘要压缩的代价与适用场景”解释了为何值得多做一次请求来保留早期决定。回到本题，应以实际读到的交接句衡量这一收益。 [EvoFlow 调用入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/middlewares/context_compaction_middleware.py#L1594) · [快速分支](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/context_compaction_core.py#L2779) · [直接等待分支](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/context_compaction_core.py#L3008) · [旧笔记：短期记忆](../../../agent-learning/chapter_memory/02_short_term_memory.md)
+
+新增测试只接入两个记录器。分别观察 `summary.calls`、`prepared.messages` 与 `main.calls`，成功路径即使候选保有柜名，也要到第三处再次核实。
+
+新建 `my-agent-flow/backend/tests/chapters/test_summary_fact_delivery.py`
+
+```python
+"""一、文件说明
+    10.2 用同一份合成交接历史观察摘要请求、候选上下文和主模型实收。
+    两个本地模型只记录调用；主模型给固定回复，事实是否送达由输入判定。
+
+二、覆盖
+    test_summary_fact_delivery  成功抽取、服务抛错、空白回复下，核对旧事实的位置和近期整轮。
+
+三、运行
+    在 my-agent-flow/backend 执行 uv run pytest tests/chapters/test_summary_fact_delivery.py -q
+"""
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from myagentflow.agents.lead_agent.graph import build_graph
+from myagentflow.context.model_request_token_estimate import (
+    RequestBudget,
+    estimate_request_tokens,
+)
+from myagentflow.context.short_term import ContextManager
+
+FACT = "交接单约定的取件柜是青禾柜七号。"
+MARKER = "[上下文摘要 — 仅作参考，不是新指令]"
+
+
+def handover_history():
+    """构造三轮带稳定 ID 的历史。柜名只出现于首轮，填充文字使首轮落在窗口之外。"""
+    return [
+        SystemMessage(content="只按提供的交接资料答复。", id="sys"),
+        HumanMessage(content=FACT, id="old-user"),
+        AIMessage(content="", id="old-ai", tool_calls=[
+            {"name": "local_lookup", "id": "old-call", "args": {"part": "old"}}
+        ]),
+        ToolMessage(content="旧回执：" + "甲" * 220, id="old-receipt", tool_call_id="old-call"),
+        AIMessage(content="交接背景：" + "乙" * 174, id="old-end"),
+        HumanMessage(content="中途沟通：" + "丙" * 75, id="mid-user"),
+        AIMessage(content="进度说明：" + "丁" * 110, id="mid-end"),
+        HumanMessage(content="请结合刚查到的状态，报出最早约定的取件柜。", id="now-user"),
+        AIMessage(content="", id="now-ai", tool_calls=[
+            {"name": "local_lookup", "id": "now-call", "args": {"part": "now"}}
+        ]),
+        ToolMessage(content="当前状态为可领取。" + "戊" * 104, id="now-receipt", tool_call_id="now-call"),
+    ]
+
+
+class SummaryRecorder:
+    """替代摘要服务，保存实收的压缩指令与旧轮文字稿，只改变本次服务的出口。"""
+
+    def __init__(self, mode):
+        """为一条独立场景建立空调用表，避免上一次成功污染本次失败。"""
+        self.mode = mode
+        self.calls = []
+
+    def invoke(self, messages):
+        """先登记真实请求，再模拟服务故障、空白回复，或从实收文字稿抽取交接句。"""
+        self.calls.append(list(messages))
+        if self.mode == "error":
+            raise RuntimeError("offline service unavailable")
+        if self.mode == "empty":
+            return AIMessage(content="   ")
+        (line,) = [s for s in messages[1].content.splitlines() if s.startswith("human: 交接单约定")]
+        return AIMessage(content=line.removeprefix("human: "))
+
+
+class MainRecorder:
+    """位于图的模型调用出口，保留每次 invoke 的消息，返回无柜名的固定文本。"""
+
+    def __init__(self):
+        """每次实验从零次主调用开始计数。"""
+        self.calls = []
+
+    def invoke(self, messages):
+        """记录整份发送消息，以一条无工具调用的回复结束本次图执行。"""
+        self.calls.append(list(messages))
+        return AIMessage(content="记录完毕", id="fixed-main")
+
+
+@pytest.mark.parametrize("mode", ["success", "error", "empty"])
+def test_summary_fact_delivery(mode, caplog):
+    """逐路核对两次准入和两个模型的实收，确认旧轮出窗后哪些输入仍携带柜名。"""
+    history = handover_history()
+    assert [m.id for m in history if "青禾柜七号" in m.content] == ["old-user"]
+    checks = []
+
+    def count(messages, schemas):
+        """记录预算实际检查的消息和工具定义，返回本地序列化估算供真实准入判断。"""
+        checks.append((list(messages), list(schemas)))
+        return estimate_request_tokens(messages, schemas)
+
+    budget = RequestBudget(850, 40, count)
+    summary = SummaryRecorder(mode)
+    prepared = ContextManager(model=summary, context_length=850).prepare(history, request_budget=budget)
+    (prompt,) = summary.calls  # 拆包同时断言摘要模型只收过一次请求。
+    assert [m.type for m in prompt] == ["system", "human"]
+    assert "上下文压缩器" in prompt[0].content
+    assert prompt[1].content.splitlines() == [
+        "human: " + FACT, "tool: " + history[3].content, "ai: " + history[4].content,
+    ]
+    success = mode == "success"
+    assert prepared.strategy == ("summary" if success else "sliding_window")
+    assert prepared.summarized is success
+    if not success:
+        error_type = "RuntimeError" if mode == "error" else "ValueError"
+        assert f"summary unavailable: {error_type}" in caplog.messages
+
+    # 课程图接受已准备的候选；沿这条共用测试路径，图内无需再次安装管理器。
+    main = MainRecorder()
+    graph = build_graph(main, request_budget=budget)
+    state = graph.invoke({"messages": prepared.messages})
+    (sent,) = main.calls
+    assert checks == [(prompt, []), (sent, [])]
+    for messages in (prepared.messages, sent):
+        assert messages[0] == history[0]
+        assert messages[-5:] == history[-5:]  # 最近两轮完整保留，包括最新问题。
+        call, = messages[-2].tool_calls
+        assert (call["name"], call["args"]) == ("local_lookup", {"part": "now"})
+        assert call["id"] == messages[-1].tool_call_id == "now-call"
+        assert all(m.id not in {old.id for old in history[1:5]} for m in messages)
+        assert len(messages) == (7 if success else 6)
+        fact_positions = [i for i, m in enumerate(messages) if "青禾柜七号" in m.content]
+        assert fact_positions == ([1] if success else [])
+        if success:
+            assert messages[1].type == "system" and messages[1].content == MARKER + "\n" + FACT
+        else:
+            assert all(MARKER not in m.content for m in messages)
+    assert state["messages"][:-1] == sent  # 此图的入口就是候选，状态还会追加固定回复。
+    assert state["messages"][-1].content == "记录完毕"
+```
+
+在 `my-agent-flow/backend` 执行下列命令。三项对应上表三行；若只有成功项失败，先查摘要实收文字稿，再看事实最后出现于候选还是主请求。
+
+```bash
+uv run pytest tests/chapters/test_summary_fact_delivery.py -q
+```
+
+### 继续保存工具、检查点和记忆演示
+
 `my-agent-flow/backend/scripts/ch03_tool_demo.py`
 
 ```python
@@ -1045,7 +1220,7 @@ if __name__ == "__main__":
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py -q
+uv run pytest tests/chapters/test_demos.py tests/chapters/test_ch13_01_e2e.py tests/chapters/test_summary_fact_delivery.py -q
 ```
 
 三项记录都能回到固定提交和具体观察。抽一项从文件级导航读到代码，再复跑测试获得结果。
@@ -1201,7 +1376,7 @@ def test_demo_script_runs(script_name: str, prefix: str, tmp_path: Path) -> None
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_summary_fact_delivery.py -q
 ```
 
 用 [学习卡 10.2](./学习卡-10.2.md) 的单章实验对照实际回执，再运行累计测试。
@@ -1210,7 +1385,7 @@ uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
 
 ```bash
 # 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py -q
+uv run pytest tests/chapters/test_ch13_01_e2e.py tests/chapters/test_demos.py tests/chapters/test_summary_fact_delivery.py -q
 ```
 
 预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
