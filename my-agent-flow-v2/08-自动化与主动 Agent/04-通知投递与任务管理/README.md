@@ -21,7 +21,7 @@
 
 1. 从参数取业务键。省略或传空串时，使用正文。
 2. 按注册顺序遍历。选 `all` 时逐个调用；选一个名字时，只检查那个渠道。
-3. 在当前实例的集合中查字符串 `name:key`。已登记就返回 `skipped`，这次不会进入回调。
+3. 在当前实例的集合中查有序对 `(name, key)`。已登记就返回 `skipped`，这次不会进入回调。
 4. 首次尝试时，回调返回真值才登记并返回 `sent`。返回 `False` 或抛普通异常都会得到 `failed`，保留下一次尝试的机会。异常分支在日志里记录注册名和异常类型，继续处理后继渠道。
 
 三轮都由调用者主动重投同一业务键。先盖住后两行，预测首个发送器从异常恢复后，两个发送器各被调用几次。
@@ -36,7 +36,13 @@
 
 正文可能相同，业务事件却不同。先固定注册名 `desk` 对应收件人 lin，再把“工作区、收件人、事件号”作为有序字符串数组序列化为业务键。两个工作区各尝试两次，预计各有一次进入这个收件箱。删去范围、只传事件号，第二个工作区也会遇到第一条的成功记录。同一显式键下修改正文仍会跳过；换键、换注册名或换一个新建的 Notifier，各有独立的实验对照。
 
-示例的注册名固定且不含冒号。JSON 数组保留了业务字段的边界；运行模块仍然用冒号拼接注册名和键。若注册名也允许任意冒号，拼出的字符串可能相同。接口只接收渠道、正文和可选业务键，无法从这些字段自行推导用户身份或工作区。
+### 为什么登记两个字段
+
+把两张投递单并排写下：一张的注册名是 `x:y`、业务键是 `z`，另一张的注册名是 `x`、业务键是 `y:z`。它们指向不同的回调。若用冒号连成一个字符串，两张单都写成 `x:y:z`，先成功的一张就会挡住另一张。倒过来发送，漏掉的回调也随之交换。
+
+用二元组保存原字段，逐项比较注册名和业务键，两项都相同才跳过。冒号、中文和空注册名都按原值参与比较。空的显式业务键仍先回退到正文。调用者构造业务键时还须保留工作区等业务范围；运行器只看到最终传入的键。
+
+`_sent` 是每个 Notifier 实例自己的集合。dataclass 会在构造签名中列出这个下划线字段，本工程调用方只传发送器，让默认工厂创建空集合。集合没有写入数据库，新实例从空记录开始。以上二元组是第二工程的教学实现；上游源码链接用于追踪真实渠道和目标的解析。
 
 ### 回调失败后，怎样知道是否已经生效
 
@@ -65,7 +71,8 @@
     └── store.py  自动化：规则 + 执行历史。
 
 三、关键方法
-    Notifier.send  按注册名选择回调，在当前实例保存已返回成功的组合键。
+    Notifier.send  按注册名选择回调，在当前实例保存已返回成功的 (注册名, 业务键)。
+    公开入参是渠道、正文和可选业务键；结果按注册名列出 sent、failed 或 skipped。
 """
 from __future__ import annotations
 
@@ -80,7 +87,7 @@ logger = logging.getLogger(__name__)
 class Notifier:
     """每个注册名对应一个发送函数；成功记录随本实例保存。"""
     senders: dict[str, Callable[[str], bool]] = field(default_factory=dict)
-    _sent: set[str] = field(default_factory=set)
+    _sent: set[tuple[str, str]] = field(default_factory=set)
 
     def send(self, channel: str, text: str, dedup_key: str | None = None) -> dict[str, str]:
         """按注册名或 all 选择回调。输入正文与可选业务键，返回所选渠道的本轮状态。"""
@@ -90,7 +97,8 @@ class Notifier:
         for name, fn in self.senders.items():
             if channel not in {"all", name}:
                 continue
-            if f"{name}:{key}" in self._sent:
+            delivery_key = (name, key)  # 保留两个字段的边界，冒号也是普通数据。
+            if delivery_key in self._sent:
                 results[name] = "skipped"
                 continue
             try:
@@ -98,7 +106,7 @@ class Notifier:
                 results[name] = "sent" if ok else "failed"
                 # 这里只能观察回调的返回值；即使抛错，接收端也可能已经产生效果。
                 if ok:
-                    self._sent.add(f"{name}:{key}")
+                    self._sent.add(delivery_key)
             except Exception as exc:
                 logger.warning("notification failed: channel=%s kind=%s", name, type(exc).__name__)
                 results[name] = "failed"      # 单渠道异常不影响别的渠道
@@ -107,7 +115,7 @@ class Notifier:
 
 ## 3. 内嵌测试
 
-在第二工程依次做四组对照。先运行旧例，再记录三轮调用顺序；只改一个键字段，检查调用列表；最后把写入列表放在异常之前，看同一个 `failed` 可以对应多少次效果。测试里的收件箱和异常正文都是合成数据。
+在第二工程依次做下面的对照。先运行旧例，再记录三轮调用顺序；只改一个键字段，检查调用列表；最后把写入列表放在异常之前，看同一个 `failed` 可以对应多少次效果。测试里的收件箱和异常正文都是合成数据。
 
 `my-agent-flow/backend/tests/chapters/test_ch08_04_notify.py`
 
@@ -124,6 +132,8 @@ class Notifier:
     test_caller_scopes()              固定收件箱与调用方按范围生成的业务键。
     test_failure_and_local_effect()   返回 False 与产生效果后抛错的差别。
 
+    test_distinct_delivery_pairs()   两个字段组合正反投递与重试，逐轮核对两个收件箱。
+
 三、运行
     从 my-agent-flow/backend 执行：
     uv run pytest tests/chapters/test_ch08_04_notify.py -q
@@ -133,6 +143,8 @@ from __future__ import annotations
 
 import json
 from unittest.mock import Mock, call
+
+import pytest
 
 from myagentflow.automation.notify import Notifier
 
@@ -223,6 +235,27 @@ def test_failure_and_local_effect():
     assert notifier.send("box", "日报", "r") == {"box": "skipped"}
     assert effects == ["日报", "日报"]
     assert declined.call_args_list == [call("日报"), call("日报")]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+@pytest.mark.parametrize("pairs", [
+    (("x:y", "z"), ("x", "y:z")),
+    (("x:", "z"), ("x", ":z")),
+    (("通:知", "日报"), ("通", "知:日报")),
+    (("", ":r"), (":", "r")),
+], ids=["split", "adjacent", "unicode", "empty-name"])
+def test_distinct_delivery_pairs(pairs, reverse):
+    """把两组注册名、业务键按指定顺序发送并原样重试。每个本地回调应只收到第一轮正文。"""
+    inboxes = {name: Mock(return_value=True) for name, _ in pairs}
+    notifier = Notifier(inboxes)
+    ordered = pairs[::-1] if reverse else pairs
+
+    for expected in ("sent", "skipped"):
+        states = [notifier.send(name, "日报", key) for name, key in ordered]
+        # 分别观察返回值和两只收件箱；少投看首次调用，多投看重试后的次数。
+        calls = [inboxes[name].call_args_list for name, _ in ordered]
+        assert (states, calls) == ([{name: expected} for name, _ in ordered],
+                                   [[call("日报")], [call("日报")]])
 ```
 
 ## 4. 验收与排错
@@ -233,7 +266,7 @@ def test_failure_and_local_effect():
 uv run pytest tests/chapters/test_ch08_04_notify.py -q
 ```
 
-预期 5 项通过。第一轮看不到次渠道时，先查异常处理是否提前返回。第二轮首渠道缺失时，查失败路径是否误写成功键。状态正确却多了一条日报时，查看写入和抛错的先后顺序。用[学习卡](./学习卡-08.4.md)的选例单独核对这个边界，再运行阶段累计回归。
+预期 13 项通过，其中组合键实验占 8 项。若不同组合第二次就被跳过，比较两个原字段，再看查重和登记是否用了同一对字段。第一轮看不到次渠道时，先查异常处理是否提前返回。第二轮首渠道缺失时，查失败路径是否误写成功键。状态正确却多了一条日报时，查看写入和抛错的先后顺序。用[学习卡](./学习卡-08.4.md)的选例单独核对这个边界，再运行阶段累计回归。
 
 ## 5. 下一层需要哪些证据
 
