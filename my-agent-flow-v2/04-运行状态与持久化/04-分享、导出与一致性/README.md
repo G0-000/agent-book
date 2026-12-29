@@ -4,7 +4,7 @@
 
 **一句话**：导出会话得到不含时间戳的字典，算 sha256 摘要可判「内容有没有变」；分享链接存的是冻结快照，后续对话不影响它。
 
-本章**新建 1 个模块**，收口线从 141 涨到 **144 passed**。
+本章**新建 1 个模块**，收口线从 153 涨到 **156 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/persistence/
 | 2 | `export_digest` | 键顺序不同摘要相同 | — |
 | 3 | `create_share` | 空会话 ValueError；token 唯一 | — |
 | 4 | `resolve_share` | 返回冻结时的 snapshot | — |
-| 5 | 3 个用例 | 144 passed | — |
+| 5 | 3 个用例 | 156 passed | — |
 
 ### 2.2 文件页
 
@@ -76,13 +76,13 @@ tests/persistence/
 | 2 | `test_share_is_a_frozen_snapshot` | 分享内容随后续对话变化 | 追加后解析仍是旧内容 |
 | 3 | `test_digest_is_stable_across_key_order` | 键顺序影响摘要 | 两种顺序摘要相同 |
 
-**141 + 3 = 144 passed**。
+**153 + 3 = 156 passed**。
 
 ## 4. 验收
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（04.4 收口时 144）
+make test      # 本章累计 156 项
 make lint
 ```
 
@@ -94,7 +94,7 @@ make lint
 | 2 `export_digest` | ✅ | 键顺序不同摘要相同 |
 | 3 `create_share` | ✅ | 空会话 ValueError；token 唯一 |
 | 4 `resolve_share` | ✅ | 返回冻结时的 snapshot |
-| 5 3 个用例 | ✅ | 144 passed |
+| 5 3 个用例 | ✅ | 156 passed |
 
 ## 5. 完整化与边界
 

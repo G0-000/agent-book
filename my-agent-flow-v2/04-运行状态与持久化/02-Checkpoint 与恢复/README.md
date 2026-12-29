@@ -4,7 +4,7 @@
 
 **一句话**：每轮开始前把「到目前为止的消息」存成 running，跑完存 finished；崩溃后同一线程再来，先续跑这一轮。
 
-本章**新建 1 个模块**，收口线从 134 涨到 **137 passed**。
+本章**新建 1 个模块**，收口线从 146 涨到 **149 passed**。
 
 ## 0. 前置与目录结构
 
@@ -56,7 +56,7 @@ tests/persistence/
 | 1 | 建表 | thread_id 主键、status、messages JSON | `agents/checkpointer/provider.py` |
 | 2 | `save/load` | 还原的消息类型不变 | `thread_state_reader.py` |
 | 3 | `run_resumable` | prompt=None 续跑；没有中断轮次报错 | `agents/checkpointer/provider.py` |
-| 4 | 3 个用例 | 137 passed | — |
+| 4 | 3 个用例 | 149 passed | — |
 
 ### 2.2 文件页
 
@@ -75,13 +75,13 @@ tests/persistence/
 | 2 | `test_next_turn_continues_after_finished_checkpoint` | finished 后开新轮失败 | 新轮正常；状态再次 finished |
 | 3 | `test_resume_without_interrupted_turn_is_an_error` | 没有中断轮却续跑 | 抛 ValueError |
 
-**134 + 3 = 137 passed**。
+**146 + 3 = 149 passed**。
 
 ## 4. 验收
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（04.2 收口时 137）
+make test      # 本章累计 149 项
 make lint
 ```
 
@@ -92,7 +92,7 @@ make lint
 | 1 建表 | ✅ | thread_id 主键、status、messages JSON |
 | 2 `save/load` | ✅ | 还原的消息类型不变 |
 | 3 `run_resumable` | ✅ | prompt=None 续跑；没有中断轮次报错 |
-| 4 3 个用例 | ✅ | 137 passed |
+| 4 3 个用例 | ✅ | 149 passed |
 
 ## 5. 完整化与边界
 

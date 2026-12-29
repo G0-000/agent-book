@@ -4,7 +4,7 @@
 
 **一句话**：一次图运行是一条 `runs` 行：running → finished / failed / cancelled，终态不可再变；过程写成 `run_events`。
 
-本章**新建 1 个模块**，收口线从 137 涨到 **141 passed**。
+本章**新建 1 个模块**，收口线从 149 涨到 **153 passed**。
 
 ## 0. 前置与目录结构
 
@@ -59,7 +59,7 @@ tests/persistence/
 | 2 | `start/finish/fail/cancel` | 终态再变抛 InvalidTransition | `session_execution/` |
 | 3 | `note` + `events` | 事件按 seq 升序 | `runtime/` |
 | 4 | `tracked_run` | 失败先落库再抛 | `cancellation/` |
-| 5 | 4 个用例 | 141 passed | — |
+| 5 | 4 个用例 | 153 passed | — |
 
 ### 2.2 文件页
 
@@ -79,13 +79,13 @@ tests/persistence/
 | 3 | `test_terminal_states_cannot_change` | 终态再转移 | 抛 InvalidTransition |
 | 4 | `test_running_is_visible_while_in_progress` | 运行中查不到 running | `get()` 返回 running |
 
-**137 + 4 = 141 passed**。
+**149 + 4 = 153 passed**。
 
 ## 4. 验收
 
 ```bash
 cd /Users/main/AgentFlowBot/backend
-make test      # 179 passed（04.3 收口时 141）
+make test      # 本章累计 153 项
 make lint
 ```
 
@@ -97,7 +97,7 @@ make lint
 | 2 `start/finish/fail/cancel` | ✅ | 终态再变抛 InvalidTransition |
 | 3 `note` + `events` | ✅ | 事件按 seq 升序 |
 | 4 `tracked_run` | ✅ | 失败先落库再抛 |
-| 5 4 个用例 | ✅ | 141 passed |
+| 5 4 个用例 | ✅ | 153 passed |
 
 ## 5. 完整化与边界
 

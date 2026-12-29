@@ -4,7 +4,7 @@
 
 **一句话**：把「内存里的东西」换成「表里的行」：消息按 seq 接续、轮次状态可续跑、运行有生命周期、会话能冻结成分享快照。
 
-本篇在 `AgentFlowBot` 新建 **3 个模块**（`agents/checkpointer/state_store.py`、`runtime/runs.py`、`persistence/share.py`），不改旧文件，收口线从 132 涨到 **144 passed**。
+本篇在 `AgentFlowBot` 新建 **3 个模块**（`agents/checkpointer/state_store.py`、`runtime/runs.py`、`persistence/share.py`），不改旧文件，收口线从 143 涨到 **156 passed**。
 
 ## 0. 前置与目录结构
 
@@ -12,7 +12,7 @@
 
 **本篇结束后你能**：
 
-- 用环境变量把内存库换成文件库，模拟进程退出再回读
+- 在同一进程重开连接，再用不同 PID 的解释器读回已提交的会话与消息
 - 用 `message_to_dict` / `messages_from_dict` 存取消息，并说出为什么不能 `model_dump`
 - 让一轮被中断的对话续跑且不重复写用户消息
 - 说清检查点是轮次级：崩溃那一轮内部消息会丢、续跑会重做工具
@@ -30,32 +30,40 @@ AgentFlowBot/backend/
 │   ├── ⏩ agents/checkpointer/state_store.py          04.2 轮次检查点 + run_resumable
 │   ├── ⏩ runtime/runs.py                             04.3 运行生命周期与事件
 │   └── ⏩ persistence/share.py                       04.4 导出 / 摘要 / 分享快照
-└── tests/persistence/                                4 个测试文件，12 个用例
+└── tests/persistence/                                4 个测试文件，13 个用例
 ```
 
 ## 1. 功能与知识点
 
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
-| [04.1 消息与会话持久化](./01-消息与会话持久化/README.md) | 无新代码：换文件库 + `close_db()` 模拟重启 | seq 接续；内存库关闭即丢 |
+| [04.1 消息与会话持久化](./01-消息与会话持久化/README.md) | 沿用 01.2 仓储；对照连接重开与独立解释器读回 | seq 接续；内存库关闭即丢 |
 | [04.2 Checkpoint 与恢复](./02-Checkpoint%20与恢复/README.md) | `TurnStateStore` + `run_resumable()` | 中断轮次续跑不重复 user 消息；finished 后开新一轮 |
 | [04.3 运行生命周期与事件](./03-运行生命周期与事件/README.md) | `RunRegistry` 状态机 + `run_events` | running 可查；终态不可再变 |
 | [04.4 分享、导出与一致性](./04-分享、导出与一致性/README.md) | `export_thread` / `export_digest` / `create_share` / `resolve_share` | 导出幂等；分享是冻结快照 |
 
 ## 2. 运行与验收
 
+在读者工程 `AgentFlowBot/backend` 依次运行。
+
+1. 检查篇末累计 156 项。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 144 passed（本篇开始时 132）
-make lint      # All checks passed!
+make test
+```
+
+2. 检查静态规则。
+
+```bash
+make lint
 ```
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 04.1 | 2 条仍在；新写入 seq=3；关闭后 0 条 | ✅ 134 passed |
-| 04.2 | user 消息只有 1 条；新轮正常；状态再次 finished | ✅ 137 passed |
-| 04.3 | status=finished；events 按 seq；status=failed 且异常抛出 | ✅ 141 passed |
-| 04.4 | 两次相同；追加一条后不同；追加后解析仍是旧内容 | ✅ 144 passed |
+| 04.1 | 写方退出 0；异 PID 读回会话和两条消息，续写 seq=3；另一文件为空 | ✅ 146 passed |
+| 04.2 | user 消息只有 1 条；新轮正常；状态再次 finished | ✅ 149 passed |
+| 04.3 | status=finished；events 按 seq；status=failed 且异常抛出 | ✅ 153 passed |
+| 04.4 | 两次相同；追加一条后不同；追加后解析仍是旧内容 | ✅ 156 passed |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
