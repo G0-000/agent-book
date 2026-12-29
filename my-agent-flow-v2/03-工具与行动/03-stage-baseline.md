@@ -8,7 +8,7 @@
 
 01–06 在 AgentFlowBot 学过 CLI、消息、工具和知识检索。这里重建配置、应用工厂与异步图：导入根是 myagentflow，命令行换成 HTTP 工厂，图状态独立于第一工程的 CLI 历史。07.1 的计划解析只接收 Markdown 字符串；前一工程的 SQLite 或向量索引不需要迁移。
 
-`async def`调用产生协程，`await`等待它完成；同步阻塞操作不会自动变成异步。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。按[Python协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)阅读本页`stream_graph`，重点看`pending`、取消回调和关闭迭代器的顺序。资料查阅于2026-12-28。
+`async def`调用产生协程，`await`等待它完成；同步阻塞操作不会自动变成异步。取消通常在等待点传播，应在`finally`中释放资源，并继续传播`CancelledError`。把同步工作放入线程可避免阻塞事件循环，但取消等待不保证线程已经停下。对照 [Python 协程与任务文档](https://docs.python.org/3.12/library/asyncio-task.html)，先读本页 `history.py` 的 `invoke_for_turn`：`pending` 记录尚未配对的工具调用 ID。再读 `stream_graph`：它在取得图事件后及图耗尽时读取业务取消位。这个函数产出 SSE 帧；提前关闭响应迭代器和释放线程资源属于消费方。资料查阅于2026-12-28。
 
 后续以块前路径为准。完整文件包含该阶段需要的全部导入，整文件替换时一起更新；diff 块只在已有文件的对应上下文增删行，不能把两个阶段的顶部导入拼在一起。注明追加的片段只接在指定文件末尾。六个篇级脚本均用 `uv run python scripts/…` 运行，按普通源码文件创建即可。
 
@@ -662,7 +662,9 @@ class EventStream:
         return Event(self._seq, name, data)
 ```
 
-流开始后，响应头已经发送。图或回调抛出的普通异常在流内变成 error 事件；取消分支先检查运行状态，不能随后再发 done。进程中断与协程取消不属于普通 Exception。
+读 `stream_graph` 时分两步。先决定这次图迭代应如何结束，再通知负责落库的调用方。收到业务取消信号时跳出事件循环；即使最后一次等待直接耗尽，也要再看一次取消位。取消回调成功才能发 `cancelled`，归档回调成功才能发 `done`。如果收尾抛错，只通知一次 `on_error`。它也失败时记录第二个异常，响应仍保留触发错误通知的原因。响应头一旦发送，这些信息要从 SSE 终帧读取。
+
+本页的教学策略在普通图异常处复查取消位，同时发生时走取消。项目的 `runtime/streaming.py` 直接报告图错误；两者都让协程的 `CancelledError` 继续传播。到 09.1，HTTP 路由在生成器的 `finally` 中检查尚在运行的 run，并关闭线程租约。项目的审批生产者还在 `_Turn.produce` 的 `finally` 中对传入的流调用 `aclose()`。因此客户端收到错误帧、run 已收尾、回答已归档要分别观察。
 
 `my-agent-flow/backend/packages/harness/myagentflow/runtime/streaming.py`
 
@@ -702,13 +704,23 @@ async def stream_graph(
 ) -> AsyncIterator[str]:
     events = turn_events.get() or EventStream()
     final_message = None
+    cancelled = False
+    preceding_error = None
+
+    def error_frame(message: str) -> str:
+        """只通知一次。收尾钩子出错时记录堆栈，客户端仍收到原来的失败原因。"""
+        if on_error is not None:
+            try:
+                on_error(message)
+            except Exception:
+                logger.exception("on_error callback failed")
+        return events.emit("error", message=message).to_sse()
+
     try:
         async for raw in graph.astream_events(payload, config=config, version="v2"):
             if should_cancel is not None and should_cancel():
-                if on_cancel is not None:
-                    on_cancel()
-                yield events.emit("cancelled").to_sse()
-                return
+                cancelled = True
+                break
             if raw.get("event") == "on_chat_model_stream":
                 chunk = raw.get("data", {}).get("chunk")
                 text = getattr(chunk, "content", "") or ""
@@ -722,27 +734,29 @@ async def stream_graph(
             elif raw.get("event") == "on_tool_end":
                 yield events.emit("tool", name=raw.get("name"),
                                   output=str(raw.get("data", {}).get("output"))[:500]).to_sse()
-        if should_cancel is not None and should_cancel():
-            if on_cancel is not None:
-                on_cancel()
-            yield events.emit("cancelled").to_sse()
+        if not (cancelled or (should_cancel is not None and should_cancel())):
+            final = final_text(final_message)
+            if on_final is not None:
+                on_final(final)
+            yield events.emit("done", text=final).to_sse()
             return
-        final = final_text(final_message)
-        if on_final is not None:
-            on_final(final)
-        yield events.emit("done", text=final).to_sse()
     except Exception as exc:
-        if should_cancel is not None and should_cancel():
-            if on_cancel is not None:
-                on_cancel()
-            yield events.emit("cancelled").to_sse()
+        if should_cancel is None or not should_cancel():
+            yield error_frame(str(exc))
             return
-        if on_error is not None:
-            try:
-                on_error(str(exc))
-            except Exception:
-                logger.exception("on_error callback failed")
-        yield events.emit("error", message=str(exc)).to_sse()
+        preceding_error = str(exc)
+
+    # 决定取消后才调用收尾钩子。它的异常不能再进入上面的取消分支。
+    try:
+        if on_cancel is not None:
+            on_cancel()
+    except Exception as exc:
+        message = str(exc)
+        if preceding_error is not None:
+            message = f"{preceding_error}; cancel callback failed: {exc}"
+        yield error_frame(message)
+        return
+    yield events.emit("cancelled").to_sse()
 ```
 
 ## 5. 工具输出支撑模块
@@ -888,4 +902,35 @@ def test_history_repair():
 
 ```bash
 uv run pytest tests/test_stage_admission.py -q
+```
+
+### 独立验收取消收尾失败
+
+在 `my-agent-flow/backend` 中运行下面的离线实验。图交出第一个事件时取消位已经置起。让取消回调抛错，再检查调用顺序和唯一终帧。预期打印 `cancel → error`，没有成功帧。
+
+```bash
+uv run python - <<'PYTHON'
+import asyncio
+from myagentflow.runtime.streaming import stream_graph
+
+class Graph:
+    async def astream_events(self, *args, **kwargs):
+        yield {"event": "on_tool_end", "data": {}}
+
+async def check():
+    calls = []
+
+    def cancel():
+        calls.append("cancel")
+        raise RuntimeError("cancel cleanup failed")
+
+    frames = [frame async for frame in stream_graph(
+        Graph(), {}, {}, should_cancel=lambda: True, on_cancel=cancel, on_error=calls.append
+    )]
+    assert calls == ["cancel", "cancel cleanup failed"]
+    assert len(frames) == 1 and "event: error" in frames[0] and "cancel cleanup failed" in frames[0]
+    print("cancel → error")
+
+asyncio.run(check())
+PYTHON
 ```
