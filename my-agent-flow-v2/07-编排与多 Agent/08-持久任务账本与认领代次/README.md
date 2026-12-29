@@ -53,7 +53,7 @@
 uv run pytest tests/chapters/test_durable_task_ledger.py -q
 ```
 
-再运行累计回归，07.8 阶段应有 72 项通过。
+再运行累计回归，07.8 阶段应有 76 项通过。
 
 ```bash
 uv run pytest -q

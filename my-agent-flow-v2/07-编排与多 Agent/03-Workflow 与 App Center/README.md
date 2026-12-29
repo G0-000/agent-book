@@ -52,6 +52,22 @@
 
 这里传递普通、可深拷贝的内存数据。两次复制分别隔离生产者与缓存、缓存与消费者；大产物会付出内存和时间成本。文件内容、数据库连接和远端状态无法靠拷贝隔离。可为大对象设计不可变的产物引用和版本，见[规划协作与副作用控制](../../知识进阶/07-规划协作与副作用控制.md)。
 
+### 失败游标停住时，动作已经发生了吗？
+
+先看上游的调度入口。EvoFlow 在步骤到达终态后用 `reason="followup"` 推进就绪节点。监控或 API 把任务重新排入待办后，`retry_wave` 才用 `reason="retry"` 推进。旧笔记《工作流 Agent》的“状态设计原则”把内容与控制循环的元数据分开；在本练习里，产物给下游读，游标给恢复入口读。下面的两次深复制、对象内历史和本地动作是教学实现的契约。[上游两个推进入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/collab/workflow_runtime.py#L40-L66)
+
+设三个节点依次是“前驱 → 登记 → 核对”。`from_plan` 先决定谁读取产物。执行时，`run() → _execute_from()` 在同一个普通异常处理范围内依次经过下列三个位置：
+
+| 失败位置 | 登记动作这次调用几次 | 已有写入与恢复方式 |
+|---|---:|---|
+| 取输入：从成功前驱的缓存深复制给登记 | 0 | 登记还没有拿到参数。修好复制条件后，恢复会从前驱缓存重新取值。 |
+| 调动作：登记在函数体内抛错 | 1 | 写入次数取决于在哪一行抛错。先写后报错，写入已发生；恢复会再次调用登记。 |
+| 发布产物：登记已返回，运行器给下游缓存做深复制 | 1 | 返回成功、发布成功是两个时点。发布失败会留下失败记录，前面的写入仍然有效；恢复会重新调用登记。 |
+
+三处普通错误都将本次尝试以 `StepResult(name, False, error=str(exc))` 追加到历史，游标指向当前步骤。此时核对尚未执行。`resume_from(flow.failed_index)` 在同一个对象上保留成功前驱与此前的失败记录。只有明确读取该产物的后继才会让运行器发布副本；仅声明拓扑依赖的零参数后继也会等前驱成功，但无需复制其返回值。
+
+**怎样选择可重试的动作。** 优先让动作做纯计算，返回列表、字典等能够反复深复制且副本相互独立的数据。对已经写入业务状态的动作，先找能在接收方辨认同一次操作的稳定键，再判断是否可以重试。练习用一份进程内列表分开数“调用”与“有效写入”。这能解释同一对象里两次调用为何可以只有一次写入；远端提交后丢回包的判定、原子去重以及崩溃恢复另需接收方契约。关闭进程后这里的游标、缓存、历史与去重列表都会丢失。
+
 ## 2. 最小实现 {#implementation}
 
 先用 07.1 的 parse 得到 Step 列表，按步骤 ID 绑定可调用函数，再用 Workflow.from_plan 校验并排序。任一依赖缺失、步骤重复或图中存在环时，发布阶段就会报错。run 顺序执行，resume_from 只接受上次失败的位置。这个练习的历史保存在当前对象；跨进程恢复需要持久的运行记录。
@@ -433,6 +449,142 @@ def test_valid_diamond_supplies_outputs_once():
     assert len(receipts) == 4 and receipts[0][0] == "s4" and receipts[-1][0] == "s1"
 ```
 
+### 练习：控制复制失败的时点
+
+1. 保留刚建好的两个测试文件。在 `test_workflow_plan_entry.py` 的最后一个测试之后追加下方代码。沿用文件顶部的 `pytest`、`parse` 和 `Workflow` 导入。
+2. 先读 `InputValue.__deepcopy__`：第一次把前驱原件复制给缓存，第二次消费者取值时报错，第三次恢复时放行。手算登记的调用次数，再看它收到的列表是否出现了历史中的 99。
+3. 再看登记动作的收据。在 `two-writes`、`one-key` 两组中保持同一失败位置，只改变登记时是否按键去重。最后用 `order-only` 保留依赖边，撤去核对节点的输入绑定。核对仍须执行，原产物可以直接从历史读到。
+
+追加 `my-agent-flow/backend/tests/chapters/test_workflow_plan_entry.py`
+
+```python
+
+
+def test_input_copy_fails_before_action():
+    """第一次发布成功，让缓存值仅在消费者第一次取输入时拒绝复制。"""
+    calls, receipts, copies = [], [], []
+
+    class InputValue:
+        """源值和缓存值各持有独立列表，实验共用的计数器只决定故障时点。"""
+
+        def __init__(self, rows):
+            """保存本份数据，便于从后继的真实输出检查缓存是否被改动。"""
+            self.rows = rows
+
+        def __deepcopy__(self, memo):
+            """第 1 次是前驱发布，第 2 次是消费者取值，第 3 次是恢复取值。"""
+            copies.append(tuple(self.rows))
+            if len(copies) == 2:
+                raise TypeError("输入副本暂不可用")
+            return InputValue(self.rows.copy())
+
+    def source():
+        """返回一个可观察复制时点的前驱产物。"""
+        calls.append("前驱")
+        return InputValue([3])
+
+    def write(deps):
+        """收到前驱副本后才登记调用与本地写入，返回普通列表给后继。"""
+        calls.append("登记")
+        receipts.append("业务键 A")
+        return deps["s1"].rows
+
+    def read(deps):
+        """记录后继被放行的时点，读回登记步骤发布的行。"""
+        calls.append("核对")
+        return deps["s2"]
+
+    plan = parse("- [ ] 前驱\n- [ ] 登记 depends: 前驱\n- [ ] 核对 depends: 登记")
+    flow = Workflow.from_plan("取输入", plan, {"s1": source, "s2": write, "s3": read},
+                              input_steps={"s2", "s3"})
+    history = flow.run()
+    assert flow.failed_index == 1 and calls == ["前驱"] and receipts == []
+    assert [(r.name, r.ok, r.error) for r in history] == [
+        ("前驱", True, None), ("登记", False, "输入副本暂不可用")]
+    history[0].output.rows.append(99)  # 改历史里的原件，恢复应仍读到缓存里的 [3]。
+    resumed = flow.resume_from(flow.failed_index)
+    assert [(r.name, r.ok) for r in resumed] == [
+        ("前驱", True), ("登记", False), ("登记", True), ("核对", True)]
+    assert resumed[-1].output == [3] and copies == [(3,), (3,), (3,)]
+    assert flow.failed_index is None and calls == ["前驱", "登记", "核对"]
+    assert receipts == ["业务键 A"]
+
+
+@pytest.mark.parametrize(("consumes", "deduplicate", "writes"), [
+    (True, False, 2), (True, True, 1), (False, False, 1),
+], ids=["two-writes", "one-key", "order-only"])
+def test_publication_after_local_write(consumes, deduplicate, writes):
+    """固定先后顺序，分别改变后继是否取值、登记动作是否按同一键去重。"""
+    calls, receipts, inputs = [], [], []
+
+    class Uncopyable:
+        """让第一次动作返回的对象在真正发布时失败。"""
+
+        def __deepcopy__(self, memo):
+            """只有运行器实际索取副本时才报错。"""
+            raise TypeError("登记产物无法复制")
+
+    def source():
+        """用可变前驱值检验恢复取回的是独立副本。"""
+        calls.append("前驱")
+        return [7]
+
+    def write(deps):
+        """分开记录动作尝试和有效写入，第一次返回不可复制的产物。"""
+        calls.append("登记")
+        inputs.append(tuple(deps["s1"]))
+        deps["s1"].clear()
+        if not deduplicate or "业务键 A" not in receipts:
+            receipts.append("业务键 A")
+        return Uncopyable() if len(inputs) == 1 else "已登记"
+
+    def consumer(deps):
+        """读取已发布的登记结果。"""
+        calls.append("核对")
+        return deps["s2"]
+
+    def order_only():
+        """保留拓扑依赖，不读取登记产物。"""
+        calls.append("核对")
+        return "顺序满足"
+
+    plan = parse("- [ ] 前驱\n- [ ] 登记 depends: 前驱\n- [ ] 核对 depends: 登记")
+    flow = Workflow.from_plan("发布", plan,
+                              {"s1": source, "s2": write, "s3": consumer if consumes else order_only},
+                              input_steps={"s2", "s3"} if consumes else {"s2"})
+    history = flow.run()
+    if consumes:
+        assert flow.failed_index == 1 and calls == ["前驱", "登记"]
+        assert receipts == ["业务键 A"] and inputs == [(7,)]
+        assert [(r.name, r.ok, r.error) for r in history] == [
+            ("前驱", True, None), ("登记", False, "登记产物无法复制")]
+        history = flow.resume_from(flow.failed_index)
+        assert [(r.name, r.ok) for r in history] == [
+            ("前驱", True), ("登记", False), ("登记", True), ("核对", True)]
+        assert calls == ["前驱", "登记", "登记", "核对"] and inputs == [(7,), (7,)]
+        assert history[-1].output == "已登记"
+    else:
+        assert all(r.ok for r in history) and isinstance(history[1].output, Uncopyable)
+        assert calls == ["前驱", "登记", "核对"] and inputs == [(7,)]
+        assert history[-1].output == "顺序满足"
+    assert flow.failed_index is None and receipts == ["业务键 A"] * writes
+```
+
+从 `my-agent-flow/backend` 运行刚追加的四项实验：
+
+```bash
+uv run pytest tests/chapters/test_workflow_plan_entry.py -k 'input_copy or publication_after' -v
+```
+
+| 场景 | 首次停点（从 0 起） | 登记调用 / 有效写入（首次 → 恢复后总计） | 后继看到什么 |
+|---|---|---|---|
+| 取输入复制失败 | 1 | 0/0 → 1/1 | 恢复后取得原始列表 `[3]` |
+| 发布失败，直接追加 | 1 | 1/1 → 2/2 | 恢复后取得“已登记” |
+| 发布失败，同键登记 | 1 | 1/1 → 2/1 | 恢复后取得“已登记” |
+| 后继只要求顺序 | 无 | 1/1，无需恢复 | 第一次即返回“顺序满足” |
+
+若本应取输入失败的用例在前驱就停下，检查抛错是否放在第二次复制。若发布失败的用例一路成功，先查核对节点是否列入 `input_steps`。动作内抛错的对照沿用上一组 `test_plan_inputs_isolate_siblings_history_and_retries`：草稿已收到并修改输入，后继尚未运行，恢复时前驱仍只调用一次。
+
 ## 4. 验收
 
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
@@ -441,7 +593,7 @@ def test_valid_diamond_supplies_outputs_once():
 uv run pytest tests/chapters/test_ch07_03_workflow.py tests/chapters/test_workflow_plan_entry.py -q
 ```
 
-预期 8 项通过。若消费者缺一个位置参数，检查它的 ID 是否在 input_steps；若字典少键，核对 depends 里的直接前置 ID。若重试看到被改过的列表，分别检查发布产物与取入参两处深拷贝。恢复下标是本轮拓扑执行位置，多次尝试后不能用 history 行数计算。
+预期 12 项通过。若消费者缺一个位置参数，检查它的 ID 是否在 input_steps；若字典少键，核对 depends 里的直接前置 ID。若重试看到被改过的列表，分别检查发布产物与取入参两处深拷贝。恢复下标是本轮拓扑执行位置，多次尝试后不能用 history 行数计算。
 
 ## 5. 完整化与边界
 
