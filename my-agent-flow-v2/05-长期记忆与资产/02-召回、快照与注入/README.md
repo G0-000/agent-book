@@ -4,7 +4,7 @@
 
 **一句话**：用本轮问题去记忆里打分，取 top_k；装进预算时从末尾丢非置顶；每一次注入都记一张快照，供事后对照「模型当时看到了什么」。
 
-本章定向 4 项，从空目录累建至此共 163 项。
+本章定向 4 项，从空目录累建至此共 167 项。
 
 从 05.1 读到的 atom 带有来源。召回器用内容、摘要、pin 和优先级选入模型；`format_atoms_block` 只格式化展示字段。`recall_snapshots` 持久记录当轮选中的 ID、查询、时间和序号；被预算裁掉的 ID 只保存在本次 `last_snapshot`。这张表无法代替合并前的原文快照。
 
@@ -62,7 +62,7 @@ tests/memory/
 | 2 | `recall()` | 零分排除，置顶例外；分数相同按 priority | `memory/store.py:178` |
 | 3 | `memory_block` 预算 | 装不下从末尾丢非置顶 | `memory/facade.py:317` |
 | 4 | 快照表 | 记 atom_ids / dropped_ids / seq | `memory/recall_snapshot.py:27` |
-| 5 | 原 3 项与新增 1 项 | 163 passed | — |
+| 5 | 原 3 项与新增 1 项 | 167 passed | — |
 
 ### 2.2 文件页
 
@@ -82,7 +82,7 @@ tests/memory/
 | 2 | `test_block_respects_budget_and_records_snapshot` | 超预算；快照没记 | 块 ≤ 预算；dropped_ids 记录；seq=1 |
 | 3 | `test_no_match_returns_empty_block` | 没命中却注入了东西 | 返回空串 |
 
-原 3 项与新增 1 项一起验收，当前工程累计 163 项。
+原 3 项与新增 1 项一起验收，当前工程累计 167 项。
 
 ## 4. 验收
 
@@ -112,7 +112,7 @@ make lint
 | 2 `recall()` | ✅ | 零分排除，置顶例外；分数相同按 priority |
 | 3 `memory_block` 预算 | ✅ | 装不下从末尾丢非置顶 |
 | 4 快照表 | ✅ | 记 atom_ids / dropped_ids / seq |
-| 5 原 3 项与新增 1 项 | ✅ | 163 passed |
+| 5 原 3 项与新增 1 项 | ✅ | 167 passed |
 
 ## 5. 完整化与边界
 

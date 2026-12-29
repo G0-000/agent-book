@@ -4,7 +4,7 @@
 
 **一句话**：不读全文，用 ast 把「符号名 → 文件 + 行号」建成索引；函数、类、方法、常量各带种类，方法带所属类。
 
-本章**新建 1 个包 `code_index/`、1 个模块**，收口线从 215 涨到 **217 passed**。
+本章**新建 1 个包 `code_index/`、1 个模块**，收口线从 222 涨到 **224 passed**。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/code_index/
 | 1 | `parse_symbols` | 函数/类/方法/常量种类正确 | `code_index/symbols.py:62` |
 | 2 | `CodeIndex.build` | 跳过依赖与坏文件 | `code_index/store.py:244` |
 | 3 | `lookup/search` | 同名全返回、前缀查 | — |
-| 4 | 2 个用例 | 217 passed | — |
+| 4 | 2 个用例 | 224 passed | — |
 
 ### 2.2 文件页
 
@@ -75,7 +75,7 @@ tests/code_index/
 | 1 | `test_parse_symbols_kinds_lines_and_parents` | 种类/行号/所属类错 | 5 个符号；invoke 是 method 且 parent=Registry |
 | 2 | `test_code_index_scans_directory_and_skips_deps` | 扫进 .venv 或被坏文件炸 | 6 个符号；build 同名两条 |
 
-**215 + 2 = 217 passed**。
+**222 + 2 = 224 passed**。
 
 ## 4. 验收
 
@@ -98,7 +98,7 @@ make lint
 | 1 `parse_symbols` | ✅ | 函数/类/方法/常量种类正确 |
 | 2 `CodeIndex.build` | ✅ | 跳过依赖与坏文件 |
 | 3 `lookup/search` | ✅ | 同名全返回、前缀查 |
-| 4 2 个用例 | ✅ | 217 passed |
+| 4 2 个用例 | ✅ | 224 passed |
 
 ## 5. 完整化与边界
 

@@ -33,6 +33,7 @@ function chineseNumSort(a: string, b: string): number {
 
 // 已有书签继续使用原地址，侧栏显示当前练习的主题。
 const sidebarLabels: Record<string, string> = {
+  '/my-agent-flow-v2/05-长期记忆与资产/03-巩固、冲突与治理/02-测试-3个用例': '02-巩固回归与降权后的召回',
   '/my-agent-flow-v2/06-知识库与代码理解/05-检索标注与离线评估/02-测试-3个用例': '02-排名指标与必要证据测试',
   '/my-agent-flow-v2/04-运行状态与持久化/01-消息与会话持久化/04-测试-2个用例': '04-连接重开与跨进程读回测试',
   '/my-agent-flow-v2/03-工具与行动/04-后台任务与输出快照/02-测试-3个用例': '02-输出快照与取消测试',

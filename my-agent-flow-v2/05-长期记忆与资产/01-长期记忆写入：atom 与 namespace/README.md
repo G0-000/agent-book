@@ -4,7 +4,7 @@
 
 **一句话**：一条记忆 = 一行 atom：内容、摘要、抽屉（namespace）、层级、种类、置顶、优先级、活力；同抽屉同内容只存一条。
 
-本章定向 7 项，从空目录累建至此共 159 项。
+本章定向 7 项，从空目录累建至此共 163 项。
 
 先区分三个问题。`layer=user` 回答记忆属于哪一层，`source=message:m1` 回答首次写入依据哪个外部记录，合并事件的 `reason` 将在 05.3 解释保留方如何选出。调用者只应传入自己确实持有的消息或笔记引用。旧行缺证据时保留 SQL NULL，后续重述不会改写首次来源。出处字段本身不能证明内容真实。
 
@@ -65,7 +65,7 @@ tests/memory/
 | 1 | 建表 `atoms` | 含 settled_at | `memory/store.py:85` |
 | 2 | `upsert_atom` | 同 namespace 同内容返回已有 id 并更新字段 | `memory/store.py:178` |
 | 3 | `list_atoms` 排序 + `touch` | pin 优先、priority 降序 | — |
-| 4 | 原 3 项与新增 4 项 | 159 passed | — |
+| 4 | 原 3 项与新增 4 项 | 163 passed | — |
 
 ### 2.2 文件页
 
@@ -86,7 +86,7 @@ tests/memory/
 | 2 | `test_same_content_is_deduplicated_and_updated` | 重复内容堆了两条 | 返回同 id；summary 被更新 |
 | 3 | `test_pin_and_priority_order_and_delete` | 排序错；删除返回值 | 置顶在前；`delete_atom` 返回 True/False |
 
-原 3 项与新增 4 项一起验收，当前工程累计 159 项。
+原 3 项与新增 4 项一起验收，当前工程累计 163 项。
 
 ## 4. 验收
 
@@ -115,7 +115,7 @@ make lint
 | 1 建表 `atoms` | ✅ | 含 settled_at |
 | 2 `upsert_atom` | ✅ | 同 namespace 同内容返回已有 id 并更新字段 |
 | 3 `list_atoms` 排序 + `touch` | ✅ | pin 优先、priority 降序 |
-| 4 原 3 项与新增 4 项 | ✅ | 159 passed |
+| 4 原 3 项与新增 4 项 | ✅ | 163 passed |
 
 ## 5. 完整化与边界
 

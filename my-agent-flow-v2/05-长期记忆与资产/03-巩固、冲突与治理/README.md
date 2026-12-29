@@ -4,7 +4,7 @@
 
 **一句话**：近似重复按优先级合并；冲突时输家降权、取消置顶但不删；每次结算只算「上次结算以来新增的闲置时间」，两轮之间被用过的不衰减；活力不高于 0.25 归档。
 
-本章定向 11 项，从空目录累建至此共 174 项。
+本章定向 14 项，从空目录累建至此共 181 项。
 
 给 A 和 B 填入不同的来源，分别写“用户喜欢蓝色”和“用户喜欢蓝色。”。若直接删除 B，当前表无法再解释它从哪来。现在每次成功合并保存两个端点的旧值、保留方新值和删除结果。同一轮共享 run_id，每条边有独立 event_id。选择次序沿用置顶、优先级、创建时间。相似度只说明本次为何配对。
 
@@ -12,12 +12,12 @@
 
 ## 0. 前置与目录结构
 
-**前置**：05.1 `MemoryStore`；05.2 `touch()`。
+**前置**：05.1 `MemoryStore`；05.2 `MemoryRecall.recall`、`memory_block` 和 SQLite 召回快照。
 
 **本章结束后你能**：
 
 - 用二元组 Jaccard 判断两条记忆是否近似重复
-- 说出 `resolve_conflict` 为什么「降权不删除」
+- 预测降权后的候选顺序，在预算裁剪后用注入文本和持久快照检验预测。[从降权到本次注入](./02-测试-3个用例.md#demotion)
 - 解释 `settled_at` 和 `last_accessed_at` 两个时间戳各管什么
 
 **本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建，✏️ 修改，✅ 已有）
@@ -28,6 +28,7 @@ packages/harness/agentflowbot/memory/
 └── ⏩ consolidate.py              jaccard / merge_duplicates / resolve_conflict / settle_decay / archived_atoms
 tests/memory/
 ├── ⏩ test_ch05_03_consolidate.py 3 个用例
+├── ⏩ test_conflict_recall.py      异分、同分、零分三种输入
 └── ⏩ test_merge_audit.py
 ```
 
@@ -43,7 +44,7 @@ tests/memory/
 | 知识点 | 体现在 | 为什么 |
 |---|---|---|
 | 字符二元组 | 中文没有空格，相邻两字是最小语义单元 | 整段比对太严，单字太松 |
-| 降权不删除 | `resolve_conflict` 只改 priority / pin | 删除会丢信息；降权让它排到后面，仍可追溯 |
+| 降权不删除 | `resolve_conflict` 写回原行，再走 05.2 | 同分时降权可改变次序；高分落败行仍可进入记忆块 |
 | 增量衰减 | 闲置天数 = now − settled_at | 每轮只算新增闲置，不会重复衰减 |
 | 用过不衰减 | `last_accessed_at > settled_at` 则只推进 settled_at | 刚用过的记忆是热的 |
 
@@ -62,9 +63,9 @@ tests/memory/
 |---|---|---|---|
 | 1 | `_bigrams` / `jaccard` | 「用户喜欢极简回复」和加句号的版本相似度 > 0.6 | `memory/consolidate.py:55、62` |
 | 2 | `merge_duplicates` | 保留 priority 高的 | — |
-| 3 | `resolve_conflict` | 输家 priority=0、pin=False，仍可查到 | — |
+| 3 | `resolve_conflict` | 库行保留；正分仍可进入注入块，零分失去置顶后退出候选 | — |
 | 4 | `settle_decay` | 30 天减半；用过不衰减；≤0.25 归档 | — |
-| 5 | 原 3 项与新增 8 项 | 174 passed | — |
+| 5 | 基础 3 项、合并审计 8 项、降权召回 3 项 | 181 passed | — |
 
 ### 2.2 文件页
 
@@ -72,12 +73,13 @@ tests/memory/
 |---|---|---|
 | `merge_audit.py` | [合并事件与只读查询](./00-合并事件与只读查询.md) | 合并事件与只读查询 |
 | `consolidate.py` | [01 巩固与衰减](./01-巩固与衰减.md) | `jaccard`、`merge_duplicates`、`resolve_conflict`、`settle_decay`、`archived_atoms`、`DEFAULT_SIMILARITY`、`DEFAULT_HALF_LIFE_DAYS`、`ARCHIVE_FLOOR` |
-| `test_ch05_03_consolidate.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+| `test_ch05_03_consolidate.py` | [02 巩固回归与降权后的召回](./02-测试-3个用例.md) | 3 个用例 |
+| `test_conflict_recall.py` | [从降权到本次注入](./02-测试-3个用例.md#demotion) | 库行、候选、预算下的注入块和 SQLite 快照 |
 | `test_merge_audit.py` | [验证原子合并与查询](./03-验证原子合并与查询.md) | 验证原子合并与查询 |
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（3 个用例）
+### 3.1 三项基础回归
 
 | # | 用例 | 挡什么错 | 关键断言 |
 |---|---|---|---|
@@ -85,14 +87,14 @@ tests/memory/
 | 2 | `test_conflict_loser_is_demoted_not_deleted` | 冲突直接删除了输家 | 输家仍在，priority=0、pin=False |
 | 3 | `test_decay_settles_incremental_idle_time_and_archives` | 重复衰减；用过仍衰减；归档阈值 | a：0.5 → 归档；b：0.5 保持 |
 
-原 3 项与新增 8 项一起验收，当前工程累计 174 项。
+基础 3 项、合并审计 8 项、降权召回 3 项一起验收，当前工程累计 181 项。
 
 ## 4. 验收
 
 1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
 
 ```bash
-uv run pytest tests/memory/test_ch05_03_consolidate.py tests/memory/test_merge_audit.py -q
+uv run pytest tests/memory/test_ch05_03_consolidate.py tests/memory/test_merge_audit.py tests/memory/test_conflict_recall.py -q
 ```
 
 2. 在同目录运行累计回归。
@@ -113,9 +115,9 @@ make lint
 |---|---|---|
 | 1 `_bigrams` / `jaccard` | ✅ | 「用户喜欢极简回复」和加句号的版本相似度 > 0.6 |
 | 2 `merge_duplicates` | ✅ | 保留 priority 高的 |
-| 3 `resolve_conflict` | ✅ | 输家 priority=0、pin=False，仍可查到 |
+| 3 `resolve_conflict` | ✅ | 库行保留；正分仍可进入注入块，零分失去置顶后退出候选 |
 | 4 `settle_decay` | ✅ | 30 天减半；用过不衰减；≤0.25 归档 |
-| 5 原 3 项与新增 8 项 | ✅ | 174 passed |
+| 5 基础 3 项、合并审计 8 项、降权召回 3 项 | ✅ | 181 passed |
 
 ## 5. 完整化与边界
 

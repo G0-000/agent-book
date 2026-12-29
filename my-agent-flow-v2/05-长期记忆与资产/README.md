@@ -4,7 +4,7 @@
 
 **一句话**：记忆是一行行带 namespace 的 atom：按关键词召回、按预算裁剪后注入 prompt；重复的合并、冲突的降权、长期不用的衰减归档；抽取放进队列由 worker 消费；产物和事项单独登记。
 
-在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 194 项。
+在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 201 项。
 
 ## 0. 前置与目录结构
 
@@ -31,7 +31,7 @@ AgentFlowBot/backend/
 │   ├── ⏩ consolidate.py                   05.3 合并 / 冲突 / 衰减归档
 │   ├── ⏩ queue.py                         05.4 memory_jobs / MemoryWorker
 │   └── ⏩ assets.py                        05.5 artifacts / items / reflections
-└── tests/memory/                          本篇 10 个测试文件，42 个用例
+└── tests/memory/                          本篇 11 个测试文件，45 个用例
 ```
 
 ## 1. 功能与知识点
@@ -40,7 +40,7 @@ AgentFlowBot/backend/
 |---|---|---|
 | [05.1 长期记忆写入：atom 与 namespace](./01-长期记忆写入：atom%20与%20namespace/README.md) | `MemoryStore.upsert_atom()` 同抽屉同内容去重；置顶优先、优先级降序 | atom 带 namespace 落库；重复写只更新 |
 | [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 零分不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；内存快照保留裁剪 ID，持久快照记录选中 ID |
-| [05.3 巩固、冲突与治理](./03-巩固、冲突与治理/README.md) | `merge_duplicates` / `resolve_conflict` / `settle_decay` | 按优先级合并；两轮间被用过不衰减；活力 ≤ 0.25 归档 |
+| [05.3 巩固、冲突与治理](./03-巩固、冲突与治理/README.md) | `merge_duplicates` / `resolve_conflict` / `settle_decay` | 合并重复项；降权后用 05.2 对照异分、同分与零分；两轮间被用过不衰减；活力 ≤ 0.25 归档 |
 | [05.4 异步抽取与更新队列](./04-异步抽取与更新队列/README.md) | `MemoryQueue` + `MemoryWorker.tick()` | 两 worker 按租约接管；旧令牌拒写；同任务的 atom 与 done 一次提交 |
 | [05.5 产物、事项与反思](./05-产物、事项与反思/README.md) | `AssetStore` 三张表；事项状态机 | 产物登记一次；open → in_progress → done；反思带来源 |
 
@@ -66,11 +66,11 @@ make lint
 
 | 章 | 验收看到什么 | 状态 |
 |---|---|---|
-| 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 159 项 |
-| 05.2 | 按 priority 降序；零分不出现；块 ≤ 预算；内存快照记录 dropped_ids；seq=1 | ✅ 163 项 |
-| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 174 项 |
-| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 191 项 |
-| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 194 项 |
+| 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 163 项 |
+| 05.2 | 依次按 pin、分数、priority 排序；未置顶的零分行被排除；块 ≤ 预算；内存快照记录 dropped_ids；seq=1 | ✅ 167 项 |
+| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 181 项 |
+| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 198 项 |
+| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 201 项 |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
