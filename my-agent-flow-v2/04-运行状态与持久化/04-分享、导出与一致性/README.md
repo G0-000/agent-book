@@ -2,113 +2,82 @@
 
 [篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 04.4](./学习卡-04.4.md)** · 上一章：[04.3 运行生命周期与事件](../03-运行生命周期与事件/README.md) · 下一章：[05.1 长期记忆写入：atom 与 namespace](../../05-长期记忆与资产/01-长期记忆写入：atom%20与%20namespace/README.md)
 
-**一句话**：导出会话得到不含时间戳的字典，算 sha256 摘要可判「内容有没有变」；分享链接存的是冻结快照，后续对话不影响它。
-
-本章**新建 1 个模块**，收口线从 153 涨到 **156 passed**。
+**把“导出测试”从侧栏第 20 位挤到第 21 位。** 你没有改它的标题，也没有往里写消息。这时点导出，应当拿到和刚才逐字段相同的结果。接着追加一条消息，新导出应该变，刚才分享出去的内容应该保持原样。
 
 ## 0. 前置与目录结构
 
-**前置**：04.1 的 `list_messages` / `upsert_session_row`。
-
-**本章结束后你能**：
-
-- 用 `export_thread()` 导出并解释为什么去掉时间戳
-- 用 `export_digest()` 判断两份导出是否相同
-- 创建分享后继续对话，解析分享仍是旧内容
-
-**本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建，✏️ 修改，✅ 已有）
+沿用 [04.1 会话表](../01-消息与会话持久化/03-会话表.md) 和 [消息表](../01-消息与会话持久化/02-消息表.md)。先确定查询范围，再决定要冻结的字段。本章沿用 04.3 结束时的工程，无需往运行登记表写数据。
 
 ```text
-packages/harness/agentflowbot/persistence/
-└── ⏩ share.py                    shares 表 / export_thread / export_digest / create_share / resolve_share
-tests/persistence/
-└── ⏩ test_ch04_04_share.py       3 个用例
+AgentFlowBot/backend/
+├── packages/harness/agentflowbot/persistence/
+│   ├── db.py                         沿用连接与写锁
+│   ├── chat_message_repositories.py   沿用按序读消息
+│   ├── session_repositories.py        追加按键读一行
+│   └── share.py                       新建导出、摘要与分享
+└── tests/persistence/
+    └── test_ch04_04_share.py          新建六项回归
 ```
-
-| # | 文件 | 干什么 | 对应 EvoFlow |
-|---|---|---|---|
-| 01 | `share.py` | `shares` 表、导出、摘要、分享创建与解析 | `organizations/export.py` |
-| 2 | `test_ch04_04_share.py` | 3 个用例 | 无 |
 
 ## 1. 功能与知识点
 
-### 知识点
+### 从 EvoFlow 的分享入口读起
 
-| 知识点 | 体现在 | 为什么 |
+1. 从[路由登记](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/router_registry.py#L104)进入 [`POST /api/share`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/share.py#L54-L86)。`create_share` 先检查会话可见性，再传入 `session_key` 读取会话行。缺行时返回 404。
+2. 到[会话仓储](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/session_repositories.py#L1357-L1379)找 `get_session_row_for_ui` 的查询条件。它用键取行，还会排除已删除会话。回到入口，跟读可展示消息的筛选和空结果拒绝。
+3. 在[分享仓储](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_share_repositories.py#L121-L146)找写入时保存的标题、消息，再看[读回时如何检查撤销和过期](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_share_repositories.py#L227-L258)。
+
+### 列表能回答什么
+
+| 要回答的问题 | 第一工程的读取方法 | 查不到意味着什么 |
 |---|---|---|
-| 导出去时间戳 | 只取 role/content/seq | 时间戳每次导出都不同，摘要就失去「内容是否变化」的意义 |
-| 摘要稳定 | `json.dumps(sort_keys=True)` | 字典键顺序不影响 sha256 |
-| 快照冻结 | `snapshot` 存导出结果 | 分享后对话继续，链接内容不变 |
+| 侧栏最近有哪些会话？ | `list_sessions_for_ui` 按更新时间倒排，默认从第 1 条取 20 条 | 目标可能排在下一页 |
+| 要导出的会话叫什么？ | `get_session_row_for_ui` 按主键 `thread_id` 取一行 | 会话元数据缺失，导出标题回退为空串 |
+| 这个会话说过什么？ | `list_messages` 用同一键按 `seq` 升序读全部消息 | 可以导出空列表，创建分享会抛出 `ValueError` |
 
-### 两个取舍
-
-| 取舍 | 本章选择 | 代价 | 什么时候换 |
-|---|---|---|---|
-| 存快照 vs 存 thread_id 引用 | 快照 | 占空间 | 需要「活链接」时改引用 |
-| 连接无 row_factory | 按位置取列 | 列顺序变了会错 | 改为命名索引 |
+第一工程保留已有的缺行回退。即使标题暂缺，已经写入的消息也要导出。只要用第一页寻找标题，插入一条无关会话就可能触发错误回退。把页长调大只会把问题推迟到下一条边界。
 
 ## 2. 最小实现 {#implementation}
 
-### 2.1 步骤
-
-| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
-|---|---|---|---|
-| 1 | `export_thread` | 不含 created_at；空会话返回空 messages | `organizations/export.py` |
-| 2 | `export_digest` | 键顺序不同摘要相同 | — |
-| 3 | `create_share` | 空会话 ValueError；token 唯一 | — |
-| 4 | `resolve_share` | 返回冻结时的 snapshot | — |
-| 5 | 3 个用例 | 156 passed | — |
-
-### 2.2 文件页
-
-| 文件 | 页 | 关键符号 |
-|---|---|---|
-| `share.py` | [01 导出与分享](./01-导出与分享.md) | `export_thread`、`export_digest`、`create_share`、`resolve_share`、`create_share_table` |
-| `test_ch04_04_share.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+1. 在 [01 导出与分享](./01-导出与分享.md#lookup) 中给会话仓储追加单行查询，再写 `share.py`。沿用同一个 `conn` 读取两张表，核对两处传入的 `thread_id`。
+2. 得到导出字典后可以单独调用 `export_digest` 比较内容。创建分享时，`create_share` 调用 `export_thread` 并保存快照和展示名。`resolve_share` 只读分享表。
+3. 按 [02 分页边界与分享快照测试](./02-测试-3个用例.md#boundary) 做对照，先改变别的会话，再改变目标消息。回看 [agent-learning《短期记忆：对话历史管理》](../../../agent-learning/chapter_memory/02_short_term_memory.md) 中的“策略二：滑动窗口”。窗口决定本轮给模型看什么，侧栏页决定屏幕列出什么。导出已指定的会话时，仍要到仓储取完整内容。
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（3 个用例）
-
-| # | 用例 | 挡什么错 | 关键断言 |
-|---|---|---|---|
-| 1 | `test_export_is_idempotent_and_detects_change` | 两次导出摘要不同；内容变了摘要不变 | 两次相同；追加一条后不同 |
-| 2 | `test_share_is_a_frozen_snapshot` | 分享内容随后续对话变化 | 追加后解析仍是旧内容 |
-| 3 | `test_digest_is_stable_across_key_order` | 键顺序影响摘要 | 两种顺序摘要相同 |
-
-**153 + 3 = 156 passed**。
+| 只改变什么 | 应观察到什么 |
+|---|---|
+| 连续读两次，再追加消息 | 前两次摘要相同，追加后改变 |
+| 分享后继续聊 | 旧消息冻结，未知分享返回 `None`，无消息时拒绝分享 |
+| 字典键的插入顺序 | 摘要相同 |
+| 无关会话把目标挤出第一页 | 原行、两条消息、完整导出和摘要都相同 |
+| 第 21 位时指定展示名，再追加目标消息 | 新连接读到三份旧快照，原题相同，只有指定的展示名不同 |
+| 先写消息，分享后再登记标题 | 新导出有标题，旧分享仍是空标题 |
 
 ## 4. 验收
 
+从正文逐章写到这里，在 `AgentFlowBot/backend` 运行。
+
+1. 只测本章，预期 6 项通过。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 本章累计 156 项
+.venv/bin/python3.12 -m pytest tests/persistence/test_ch04_04_share.py -q
+```
+
+2. 检查累计回归，04.3 的 153 项加上本章 6 项，共 159 项。
+
+```bash
+make test
+```
+
+3. 检查静态规则。
+
+```bash
 make lint
 ```
 
-### 4.1 施工进度
-
-| 步 | 状态 | 证据 |
-|---|---|---|
-| 1 `export_thread` | ✅ | 不含 created_at；空会话返回空 messages |
-| 2 `export_digest` | ✅ | 键顺序不同摘要相同 |
-| 3 `create_share` | ✅ | 空会话 ValueError；token 唯一 |
-| 4 `resolve_share` | ✅ | 返回冻结时的 snapshot |
-| 5 3 个用例 | ✅ | 156 passed |
+[第四篇固定版本](../README.md)保留原有 3 项，本篇累计 156 项。要在该版本练习本章，先在自己的练习副本里完成上面三步实现。
 
 ## 5. 完整化与边界
 
-### 5.1 坑：导出里带了 `created_at`
-
-两次导出的摘要永远不同，「幂等」测试直接失败。**规则**：导出的是「内容」，不是「内容 + 发生时间」。
-
-### 5.2 本章不做
-
-| 不做 | 为什么 | 谁做 |
-|---|---|---|
-| 分享过期 | token 永久有效 | 需要时加过期列 |
-| 权限 | 有 token 即可读 | 09 篇 |
-
-### 5.3 下一章依赖
-
-05 篇的表（`atoms` / `recall_snapshots` 等）同样建在 `db.get_db()` 的连接上。
+本章的单会话导出、内容摘要和自选展示名是教学实现。范围限于顺序读写，不保证两次查询之间没有并发修改，不处理权限、过期和历史错误快照迁移。05.1 将继续练习由调用方传入数据库连接。

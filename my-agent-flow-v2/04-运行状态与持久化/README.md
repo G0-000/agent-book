@@ -12,7 +12,7 @@
 git switch 篇04-运行状态与持久化
 ```
 
-2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 156 项通过。
+2. 进入该分支的 `backend` 目录，运行全部离线回归。固定版为 156 项。
 
 ```sh
 uv run --locked pytest -q
@@ -20,7 +20,7 @@ uv run --locked pytest -q
 
 **一句话**：把「内存里的东西」换成「表里的行」：消息按 seq 接续、轮次状态可续跑、运行有生命周期、会话能冻结成分享快照。
 
-本篇在 `AgentFlowBot` 新建 **3 个模块**（`agents/checkpointer/state_store.py`、`runtime/runs.py`、`persistence/share.py`），不改旧文件，收口线从 143 涨到 **156 passed**。
+**当前正文**　在自己的 `AgentFlowBot` 练习副本中，新建轮次检查点、运行登记与分享模块，并在 [04.4](./04-分享、导出与一致性/README.md#implementation) 给会话仓储追加单行查询。第四篇固定版仍从侧栏第一页找标题，保留原有 3 项分享测试。按当前正文新增跨页等 3 项回归后，从第三篇的 143 项累计到 **159 项**。
 
 ## 0. 前置与目录结构
 
@@ -33,7 +33,7 @@ uv run --locked pytest -q
 - 让一轮被中断的对话续跑且不重复写用户消息
 - 说清检查点是轮次级：崩溃那一轮内部消息会丢、续跑会重做工具
 - 用 `RunRegistry` 走完 running → finished / failed / cancelled 并读事件
-- 导出会话算摘要，冻结成分享快照并用 token 解析
+- 让会话掉出侧栏第一页，核对导出原题与摘要，再读回创建时的分享快照
 
 **本篇目录结构**（相对 `AgentFlowBot/`；⏩ 本篇新建，✏️ 本篇修改，✅ 已有）
 
@@ -42,11 +42,11 @@ AgentFlowBot/backend/
 ├── packages/harness/agentflowbot/
 │   ├── ✅ persistence/db.py               04.1 复用：路径优先级
 │   ├── ✅ persistence/chat_message_repositories.py   04.1 复用：append / list
-│   ├── ✅ persistence/session_repositories.py        04.1 复用：upsert_session_row
+│   ├── ✏️ persistence/session_repositories.py       04.1 复用，04.4 追加按键查询
 │   ├── ⏩ agents/checkpointer/state_store.py          04.2 轮次检查点 + run_resumable
 │   ├── ⏩ runtime/runs.py                             04.3 运行生命周期与事件
 │   └── ⏩ persistence/share.py                       04.4 导出 / 摘要 / 分享快照
-└── tests/persistence/                                4 个测试文件，13 个用例
+└── tests/persistence/                                本篇新建 4 个测试文件，16 个用例
 ```
 
 ## 1. 功能与知识点
@@ -56,13 +56,13 @@ AgentFlowBot/backend/
 | [04.1 消息与会话持久化](./01-消息与会话持久化/README.md) | 沿用 01.2 仓储；对照连接重开与独立解释器读回 | seq 接续；内存库关闭即丢 |
 | [04.2 Checkpoint 与恢复](./02-Checkpoint%20与恢复/README.md) | `TurnStateStore` + `run_resumable()` | 中断轮次续跑不重复 user 消息；finished 后开新一轮 |
 | [04.3 运行生命周期与事件](./03-运行生命周期与事件/README.md) | `RunRegistry` 状态机 + `run_events` | running 可查；终态不可再变 |
-| [04.4 分享、导出与一致性](./04-分享、导出与一致性/README.md) | `export_thread` / `export_digest` / `create_share` / `resolve_share` | 导出幂等；分享是冻结快照 |
+| [04.4 分享、导出与一致性](./04-分享、导出与一致性/README.md) | `export_thread` / `export_digest` / `create_share` / `resolve_share` | 按键取标题，跨页不影响导出，分享冻结在创建时 |
 
 ## 2. 运行与验收
 
 在读者工程 `AgentFlowBot/backend` 依次运行。
 
-1. 检查篇末累计 156 项。
+1. 检查当前正文篇末累计 159 项。
 
 ```bash
 make test
@@ -79,7 +79,7 @@ make lint
 | 04.1 | 写方退出 0；异 PID 读回会话和两条消息，续写 seq=3；另一文件为空 | ✅ 146 passed |
 | 04.2 | user 消息只有 1 条；新轮正常；状态再次 finished | ✅ 149 passed |
 | 04.3 | status=finished；events 按 seq；status=failed 且异常抛出 | ✅ 153 passed |
-| 04.4 | 两次相同；追加一条后不同；追加后解析仍是旧内容 | ✅ 156 passed |
+| 04.4 | 第 20→21 位原题与摘要不变，新增消息只改变新导出，展示名独立 | ✅ 159 passed |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
