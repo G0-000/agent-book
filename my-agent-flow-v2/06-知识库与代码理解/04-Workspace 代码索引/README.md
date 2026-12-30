@@ -1,118 +1,79 @@
 # 第 06.4 章　Workspace 代码索引
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 06.4](./学习卡-06.4.md)** · 上一章：[06.3 Owned Knowledge 与知识地图](../03-Owned%20Knowledge%20与知识地图/README.md) · 下一章：[06.5 检索标注与离线评估](../05-检索标注与离线评估/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · [学习卡 06.4](./学习卡-06.4.md) · 上一章 [06.3 Owned Knowledge 与知识地图](../03-Owned%20Knowledge%20与知识地图/README.md) · 下一章 [06.5 检索标注与离线评估](../05-检索标注与离线评估/README.md)
 
-**一句话**：不读全文，用 ast 把「符号名 → 文件 + 行号」建成索引；函数、类、方法、常量各带种类，方法带所属类。
-
-本章**新建 1 个包 `code_index/`、1 个模块**，收口线从 234 涨到 **236 passed**。
+查到 `sample.py` 第 1 行有个函数，能断定现在打开文件还能看到它吗？这取决于最后一次构建和最后一次编辑的先后顺序。学完本章，你能用两个名字、五次查询结果说明何时需要重建。
 
 ## 0. 前置与目录结构
 
-**前置**：06.3 精确查找的思路；03.3 的目录扫描。
-
-**本章结束后你能**：
-
-- 用 `parse_symbols()` 解析一段源码并说出每个符号的种类
-- 用 `CodeIndex(root).build()` 扫描目录并跳过 `.venv`
-- 用 `lookup()` 和 `search()` 查符号
-
-**本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建，✏️ 修改，✅ 已有）
+沿用 06.3 的第一工程和 03.3 的目录概念。以下路径从 `AgentFlowBot/backend/` 算起。先建两个 `code_index/` 目录，分别放入空的 `__init__.py`，已有文件就保留。
 
 ```text
 packages/harness/agentflowbot/code_index/
-├── ⏩ __init__.py
-└── ⏩ python_index.py             Symbol / parse_symbols / CodeIndex / SKIP_DIRS
+├── __init__.py
+└── python_index.py                 提取、构建和查询
 tests/code_index/
-└── ⏩ test_ch06_04_symbols.py     2 个用例
+├── __init__.py
+├── test_ch06_04_symbols.py         原两项
+└── test_ch06_04_freshness.py       当前正文补充一项
 ```
 
-| # | 文件 | 干什么 | 对应 EvoFlow |
-|---|---|---|---|
-| 01 | `python_index.py` | ast 解析、目录扫描、符号查询 | `code_index/symbols.py:62 _ast_python_symbols`、`:47 _line_at`、`code_index/store.py:244 index_db_path` |
-| 2 | `test_ch06_04_symbols.py` | 2 个用例 | 无 |
+**版本提示**　[第六篇固定版](../README.md#本篇对应的代码)保留原两项。使用固定版时，可以直接跑[五时点练习](./01-符号索引.md#freshness)。要跟当前正文一起验收，在自己的练习副本中加上补充测试即可。实现只更新了注释和文档字符串。
 
 ## 1. 功能与知识点
 
-### 知识点
+### 顺着一次查询读 EvoFlow {#source}
 
-| 知识点 | 体现在 | 为什么 |
-|---|---|---|
-| ast 而非正则 | `ast.parse` + `isinstance` 判断节点类型 | 注释、字符串、嵌套同名都不会误报 |
-| 只索引顶层 | `tree.body` 一层 + 类体一层 | 局部变量对外没有「定义位置」意义 |
-| 跳过目录 | `SKIP_DIRS` | 依赖里的符号不是「你的代码」 |
+2026-12-30 对照本地 EvoFlow `c09c3b8c`。从“这个定义在哪”反查行号从哪里来。
 
-### 两个取舍
+1. [get_host_direct_tools](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/tools/host_direct/__init__.py#L15) 把 [search_code_index_hd](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/tools/host_direct/search_code_index.py#L357) 放入工具列表。跟进 `_search_code_index_wallclock` 和 [`_run_search_index_lookup`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/tools/host_direct/search_code_index.py#L94)，找到 `search_index`。
+2. [search_index](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/store.py#L4786) 进入 `_search_index_impl`。只看[符号查询](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/store.py#L5067)这一路，`_search_symbols` 从 SQLite 取出路径、名字、种类和行号。工具拿到结果后还可能[跟读文件](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/tools/host_direct/search_code_index.py#L298)。
+3. 反查 [build_index 的全量写入](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/store.py#L3978-L3997)。读取文件后，[extract_symbols](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/symbols.py#L158) 按配置选择解析器，Python 回退路径可走 [`_ast_python_symbols`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/symbols.py#L62)，随后写入符号表。EvoFlow 另有 [index_file 单文件入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/code_index/store.py#L2863)。
 
-| 取舍 | 本章选择 | 代价 | 什么时候换 |
-|---|---|---|---|
-| 内存 vs 落库 | 内存 | 重启重扫 | 用 SQLite |
-| 多语言 | 仅 Python | TS 等不支持 | 按需加 parser |
+### 缩小到一份内存快照
+
+本章只实现 Python 定义定位。**构建**时，`build()` 清空旧表，扫描目录，读入源码并解析，保存定义位置。**查询**时，`lookup()` 按名查表，`search()` 按前缀找名字，均无需重读源码。多次查询可以共用结果，编辑和删除却不会自动刷新它。想看到新位置就要手动重建，哪怕只改一行也会重扫全部候选文件。
 
 ## 2. 最小实现 {#implementation}
 
-### 2.1 步骤
-
-| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
-|---|---|---|---|
-| 1 | `parse_symbols` | 函数/类/方法/常量种类正确 | `code_index/symbols.py:62` |
-| 2 | `CodeIndex.build` | 跳过依赖与坏文件 | `code_index/store.py:244` |
-| 3 | `lookup/search` | 同名全返回、前缀查 | — |
-| 4 | 2 个用例 | 236 passed | — |
-
-### 2.2 文件页
-
-| 文件 | 页 | 关键符号 |
-|---|---|---|
-| `python_index.py` | [01 符号索引](./01-符号索引.md) | `Symbol`、`parse_symbols`、`CodeIndex`、`SKIP_DIRS` |
-| `test_ch06_04_symbols.py` | [02 测试-2个用例](./02-测试-2个用例.md) | 2 个用例 |
+1. 保存 [01 符号索引](./01-符号索引.md) 的 `python_index.py`。顺着 `parse_symbols → _symbols_in` 看函数、类、方法和大写赋值怎样变成 `Symbol`。
+2. 在[五时点练习](./01-符号索引.md#freshness)里预测第 2、4 步。只改变临时文件，观察同一个对象中哪些位置会保留。
+3. 打开 [02 原两项与补充测试](./02-测试-2个用例.md)，分别保存两个文件。原文件已有就跳到[补充一项](./02-测试-2个用例.md#freshness-test)。
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（2 个用例）
+| 用例 | 应当看到什么 |
+|---|---|
+| `test_parse_symbols_kinds_lines_and_parents` | 五个符号，`invoke` 属于 `Registry`，位于第 11 行 |
+| `test_code_index_scans_directory_and_skips_deps` | 过滤依赖和坏文件后有六个符号，两处 `build` 顺序稳定 |
+| `test_snapshot_changes_only_after_build` | 改写后重建才从旧名第 1 行切到新名第 3 行，删除后重建才清空 |
 
-| # | 用例 | 挡什么错 | 关键断言 |
-|---|---|---|---|
-| 1 | `test_parse_symbols_kinds_lines_and_parents` | 种类/行号/所属类错 | 5 个符号；invoke 是 method 且 parent=Registry |
-| 2 | `test_code_index_scans_directory_and_skips_deps` | 扫进 .venv 或被坏文件炸 | 6 个符号；build 同名两条 |
+## 4. 验收 {#acceptance}
 
-**234 + 2 = 236 passed**。
+在自己的 `AgentFlowBot/backend/` 执行。定向命令只查本章，累计命令运行当前目录里已写完的所有测试。
 
-## 4. 验收
+**步骤 1 · 合跑原两项和补充一项**
 
-**步骤 1 · 回归当前工程的所有用例**
+```bash
+uv run pytest -q tests/code_index
+```
+
+**步骤 2 · 回归当前工程**
 
 ```bash
 make test
 ```
 
-**步骤 2 · 检查代码风格**
+**步骤 3 · 检查代码风格**
 
 ```bash
 make lint
 ```
 
-### 4.1 施工进度
-
-| 步 | 状态 | 证据 |
-|---|---|---|
-| 1 `parse_symbols` | ✅ | 函数/类/方法/常量种类正确 |
-| 2 `CodeIndex.build` | ✅ | 跳过依赖与坏文件 |
-| 3 `lookup/search` | ✅ | 同名全返回、前缀查 |
-| 4 2 个用例 | ✅ | 236 passed |
+按正文从 06.3 的 234 项接续，写到这里应有 237 项，原版在同一进度是 236 项。若已检出完整第六篇，按[篇末口径](../README.md#_2-运行与验收)核对。代码风格检查应显示 `All checks passed!`。
 
 ## 5. 完整化与边界
 
-### 5.1 坑：把 `import os` 和小写变量也当符号
+`import os`、普通小写赋值和函数内部的定义都不在本章收录范围内。`parse_symbols` 遇到语法错误会抛出异常，`build` 捕获后跳过这个文件。重建后找不到旧名也可能是文件解析失败，先查源码再判断是否已经删除。
 
-测试集合直接多出来。**规则**：只认全大写赋值、def/async def/class；`ast.Assign` 的 target 必须是 `ast.Name`。
-
-### 5.2 本章不做
-
-| 不做 | 为什么 | 谁做 |
-|---|---|---|
-| 跨文件引用 | 只索引定义 | 按需 |
-| 增量更新 | 全量重扫 | 按需 |
-
-### 5.3 下一章依赖
-
-06.5 用标准答案评估检索；本章索引可作为检索的一路。
+这里没有跨文件引用分析、持久化或自动监听。下一章 [06.5](../05-检索标注与离线评估/README.md) 使用固定排名做检索评估，运行本章练习不依赖它。

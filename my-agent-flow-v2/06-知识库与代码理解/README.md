@@ -12,15 +12,17 @@
 git switch 篇06-知识库与代码理解
 ```
 
-2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 256 项通过。
+2. 进入该分支的 `backend` 目录，运行全部离线回归。固定版为 256 项。
 
 ```sh
 uv run --locked pytest -q
 ```
 
+**当前正文补充**　[06.4 五时点练习](./04-Workspace%20代码索引/01-符号索引.md#freshness)可以直接在固定版运行。[新增的快照测试](./04-Workspace%20代码索引/02-测试-2个用例.md#freshness-test)只在当前正文中给出，固定分支未收录。在练习副本里保留这项测试，篇末累计为 257 项。
+
 **一句话**：先切块再检索：每块带原文位置；离线向量比较词项特征方向，BM25-lite 衡量字面命中，RRF 按名次融合；三元组记事实，ast 索引代码；用标准答案算 Hit@k / MRR。
 
-本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 213 涨到 **256 passed**。
+本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），从前五篇的 213 项开始，固定版新增 43 项，含补充测试的练习版新增 44 项。
 
 ## 0. 前置与目录结构
 
@@ -31,7 +33,7 @@ uv run --locked pytest -q
 - 切块并验证 `text[char_start:char_end] == chunk`
 - 用特征哈希嵌入 + 余弦相似度做 TopK，并说出它为什么不懂语义
 - 写入三元组并按任意组合查询、扩展邻居
-- 用 ast 按符号名查到定义文件和行号
+- 用 ast 构建符号表，按名查到定义位置，解释编辑后何时需要重建
 - 用 Hit@k / MRR 给检索打分
 - 把词项路和向量路的结果用 RRF 合成一份
 
@@ -49,7 +51,7 @@ AgentFlowBot/backend/
 │   │   └── fusion.py                   06.6 RRF
 │   ├── ⏩ code_index/python_index.py    06.4 ast 符号索引
 │   └── ⏩ eval/retrieval_eval.py        06.5 Hit@k / MRR / Precision@k
-└── tests/{knowledge,code_index,eval}/   9 个测试文件，43 个用例
+└── tests/{knowledge,code_index,eval}/   固定版 9 个文件，另加 1 个快照测试文件
 ```
 
 ## 1. 功能与知识点
@@ -59,13 +61,13 @@ AgentFlowBot/backend/
 | [06.1 文档解析与切块](./01-文档解析与切块/README.md) | `chunk_text()` 段落聚合 + 硬切 overlap | 每块 `char_start/char_end` 可切回原文 |
 | [06.2 Embedding 与向量检索](./02-Embedding%20与向量检索/README.md) | `HashingEmbedder` / `cosine` / `VectorIndex.search` | 查「配置」命中配置段 |
 | [06.3 Owned Knowledge 与知识地图](./03-Owned%20Knowledge%20与知识地图/README.md) | `TripleStore.upsert/query/neighbors` | 三元组可写可查，重复不重复写 |
-| [06.4 Workspace 代码索引](./04-Workspace%20代码索引/README.md) | `CodeIndex.build/lookup/search` | 按符号名查到文件和行号 |
+| [06.4 Workspace 代码索引](./04-Workspace%20代码索引/README.md) | `CodeIndex.build/lookup/search` | 构建读源码，查询读快照，编辑或删除后显式重建 |
 | [06.5 检索标注与离线评估](./05-检索标注与离线评估/README.md) | `evaluate(qrels, results, k)` | 固定排名，分别核对相关性与必要证据 |
 | [06.6 双路召回与名次融合](./06-双路召回与名次融合/README.md) | `LexicalIndex` + `rrf_fuse()` | 两路都在前列的排最前 |
 
 ## 2. 运行与验收
 
-在自己的 `AgentFlowBot/backend/` 运行。完成六章后累计 256 项，代码风格检查应报告 `All checks passed!`。
+在自己的 `AgentFlowBot/backend/` 运行。下表保留固定版的累计数，并列出纳入 06.4 补充测试后的结果。代码风格检查应报告 `All checks passed!`。
 
 **步骤 1 · 回归当前工程的所有用例**
 
@@ -79,14 +81,14 @@ make test
 make lint
 ```
 
-| 章 | 验收看到什么 | 状态 |
-|---|---|---|
-| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | ✅ 220 passed |
-| 06.2 | 同维有限值；失败替换保留旧原文及排序 | ✅ 230 passed |
-| 06.3 | False；doc-1；各组合条数正确 | ✅ 234 passed |
-| 06.4 | 5 个符号；invoke 是 method 且 parent=Registry；6 个符号；build 同名两条 | ✅ 236 passed |
-| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | ✅ 248 passed |
-| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | ✅ 256 passed |
+| 章 | 验收看到什么 | 固定版累计 | 含补充测试的累计 |
+|---|---|---|---|
+| 06.1 | 切片等式成立；字符区间覆盖原文，硬切重叠可复算 | 220 | 220 |
+| 06.2 | 同维有限值；失败替换保留旧原文及排序 | 230 | 230 |
+| 06.3 | False；doc-1；各组合条数正确 | 234 | 234 |
+| 06.4 | 方法带所属类，能查两处同名定义。补充项核对改写和删除前后的快照 | 236 | 237 |
+| 06.5 | k=1 → 1/3，k=2 → 2/3；(0.5+1+0)/3 | 248 | 249 |
+| 06.6 | 同路取首次原始名次；跨路投票后切回原文 | 256 | 257 |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
@@ -95,5 +97,5 @@ make lint
 | 嵌入 | `knowledge/embedding/base.py` 与 `owned/vector_index.py` | 特征哈希 + 纯 Python | 换模型后从原文重建整份索引 |
 | 切块 | `knowledge/chunker.py:37 chunk_text` 按 token 预算组织片段 | 按字符数 | 接分词器后重新定义预算测试 |
 | 三元组抽取 | `knowledge/owned/kg_pipeline.py` 用模型抽取 | 手工 / 规则写入 | 接模型 |
-| 代码索引 | `code_index/symbols.py` 多语言 + `store.py` 落库 | 仅 Python、内存 | 需要时扩 |
+| 代码索引 | `code_index/symbols.py` 多语言 + `store.py` 落库 | Python 内存快照，手动全量重建 | 频繁编辑时再评估增量更新 |
 | 评估 | 无独立模块 | `eval/retrieval_eval.py` | — |
