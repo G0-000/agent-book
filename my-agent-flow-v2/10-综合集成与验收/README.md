@@ -20,7 +20,7 @@ uv run --locked pytest -q
 
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
-**当前正文与固定版**　上面的 816 项对应固定篇分支。当前 [10.4](./04-SQLite备份与恢复/README.md#message-cut) 在固定版 18 项之外增加了同标题备份的末条回复测试。使用固定分支时请配套阅读固定正文。
+**当前正文与固定版**　上面的 816 项对应固定篇分支。当前 [10.4](./04-SQLite备份与恢复/README.md#message-cut) 在固定版 18 项之外增加了同标题备份的末条回复测试。当前 [10.6](./06-持久向量与失败写入/README.md#first-batch) 在固定版 16 项之外增加了首次取数前的维度登记测试。使用固定分支时请配套阅读固定正文。
 
 学习阶段为「接成产品」。先从本地图、HTTP 和渠道恢复入口查实际交付，再按同一份会话或业务登记验证备份、事务、批次额度及崩溃重放。
 
@@ -56,7 +56,7 @@ uv run pytest tests/chapters/test_session_wal_copy.py tests/chapters/test_sessio
 uv run pytest tests/chapters/test_ch11_05_eval.py tests/chapters/test_reservation_eval.py -q
 ```
 
-4. 在第二工程的 backend 核对 float32 BLOB、失败批次、重开和坏行，共 16 项。
+4. 在第二工程的 backend 核对首次登记、float32 BLOB、失败批次、重开和坏行。当前正文预计 17 项，固定版为 16 项。
 
 ```bash
 uv run pytest tests/chapters/test_persistent_vector_contract.py -q
@@ -119,7 +119,7 @@ uv run pytest tests/chapters/test_intent_sealing.py -q
 | [10.3 发布、回归与运维](./03-%E5%8F%91%E5%B8%83%E3%80%81%E5%9B%9E%E5%BD%92%E4%B8%8E%E8%BF%90%E7%BB%B4/README.md) | [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md) |
 | [10.4 SQLite 备份与恢复](./04-SQLite备份与恢复/README.md) | 活动 WAL、快照切点、失败中止、同标题两份包的新进程末条消息核对 |
 | [10.5 离线逐题回归](./05-离线逐题回归/README.md) | 固定题集、逐题对照和进程门槛 |
-| [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、维度登记、整批回滚与遗留数据诊断 |
+| [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、首批取数前的维度登记、行事务回滚与遗留数据诊断 |
 | [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
 | [10.8 共享连接与嵌套事务](08-共享连接与嵌套事务/README.md#implementation) | 根提交、内层保存点、取消、实例复用与进程中断 |
 | [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
