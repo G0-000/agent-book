@@ -20,7 +20,7 @@ uv run --locked pytest -q
 
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
-**当前正文与固定版**　上面的 816 项对应固定篇分支。当前 [10.4](./04-SQLite备份与恢复/README.md#message-cut) 在固定版 18 项之外增加了同标题备份的末条回复测试。当前 [10.6](./06-持久向量与失败写入/README.md#first-batch) 在固定版 16 项之外增加了首次取数前的维度登记测试。使用固定分支时请配套阅读固定正文。
+**当前正文与固定版**　上面的 816 项对应固定篇分支。当前 [10.4](./04-SQLite备份与恢复/README.md#message-cut) 在固定版 18 项之外增加了同标题备份的末条回复测试。当前 [10.6](./06-持久向量与失败写入/README.md#first-batch) 在固定版 16 项之外增加了首次取数前的维度登记测试。当前 [10.10](./10-每个用户请求的工具批次/04-验证写入与恢复.md#legacy-budget) 在固定版 49 项之外增加了 24 项旧检查点对照。使用固定分支时请配套阅读固定正文。
 
 学习阶段为「接成产品」。先从本地图、HTTP 和渠道恢复入口查实际交付，再按同一份会话或业务登记验证备份、事务、批次额度及崩溃重放。
 
@@ -80,7 +80,7 @@ uv run pytest tests/chapters/test_owned_transactions.py -q
 uv run pytest tests/chapters/test_knowledge_lifecycle.py -q
 ```
 
-8. 在第二工程 backend 验证同线程新问题、同批多项和审批恢复。
+8. 在第二工程 backend 验证同线程新问题、同批多项、审批恢复和旧检查点估算。按当前正文预期 73 项通过。
 
 ```bash
 uv run pytest tests/chapters/test_tool_turn_budget.py tests/chapters/test_tool_turn_continuation.py -q
@@ -123,7 +123,7 @@ uv run pytest tests/chapters/test_intent_sealing.py -q
 | [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
 | [10.8 共享连接与嵌套事务](08-共享连接与嵌套事务/README.md#implementation) | 根提交、内层保存点、取消、实例复用与进程中断 |
 | [10.9 知识库删除与活动索引](09-知识库删除与活动索引/README.md#implementation) | 目录所有权、活动向量、归档及迟到写入 |
-| [10.10 每个用户请求的工具批次](10-每个用户请求的工具批次/README.md#implementation) | 单次请求额度、批内恢复与最终回执配对 |
+| [10.10 每个用户请求的工具批次](10-每个用户请求的工具批次/README.md#implementation) | 单次请求额度、批内恢复、旧批数估算与回执配对 |
 | [10.11 业务幂等与崩溃重放](11-业务幂等与崩溃重放/README.md#implementation) | 同库登记、恢复时回放原回执 |
 | [10.12 受信请求与持久恢复](12-受信请求与持久恢复/README.md#implementation) | 请求归属、稳定身份、进程互斥和回执交接 |
 | [10.13 接收方查询与未知结果对账](13-接收方查询与未知结果对账/README.md#implementation) | 两库边界、封存尝试、查询与补记 |
