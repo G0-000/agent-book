@@ -2,6 +2,22 @@
 
 [上一篇](../02-上下文与短期记忆/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../04-运行状态与持久化/README.md)
 
+## 本篇对应的代码
+
+[分支 篇03-工具与行动](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8703-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8) 保存 03.1–03.8 全部 8 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/03-%E5%B7%A5%E5%85%B7%E4%B8%8E%E8%A1%8C%E5%8A%A8) · [固定代码 563e9d6c](https://github.com/G0-000/AgentFlowBot/tree/563e9d6cd5f7550b7f18b2e674191f32718a9d50) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇03-工具与行动
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 143 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 **一句话**：注册表是唯一入口：参数先按声明校验再进函数，调用要穿过中间件链，宿主文件只能在工作区内读写，外部工具默认不接，写操作默认要审批。
 
 本篇在 `AgentFlowBot` 新建 **1 个包 `tools/` 的 8 个模块**（`schema` / `middleware` / `host` / `background` / `browser` / `mcp` / `policy` / `discovery`），重写 `tools/registry.py`，改 `agents/lead_agent/graph.py`，收口线从 109 项增至 **143 项**。

@@ -2,6 +2,24 @@
 
 [上一篇](../06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md)
 
+## 本篇对应的代码
+
+[分支 篇07-编排与多-Agent](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8707-%E7%BC%96%E6%8E%92%E4%B8%8E%E5%A4%9A-Agent) 保存 07.1–07.8 全部 8 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/07-%E7%BC%96%E6%8E%92%E4%B8%8E%E5%A4%9A%20Agent) · [固定代码 676d13fc](https://github.com/G0-000/AgentFlowBot/tree/676d13fcce09ff051ee4d6d0fbaea974bf5e7754) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇07-编排与多-Agent
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 336 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
+正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
+
 学习阶段为「多功能协作」。先把任务拆成有依赖的节点，校验后串行执行；动作默认按零参数调用；在 input_steps 中标记的节点接收按直接前置 ID 分组的产物副本，07.3 的局部恢复复用对象内成功值。07.7 给运行分配稳定 ID，跨进程读取已提交产物，遇到结果未知的外部动作先对账。
 
 **本篇从哪里开始：** 打开 [07.1 Plan 解析与目标图](01-Plan%20%E8%A7%A3%E6%9E%90%E4%B8%8E%E7%9B%AE%E6%A0%87%E5%9B%BE/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。

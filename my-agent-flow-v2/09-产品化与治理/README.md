@@ -2,6 +2,24 @@
 
 [上一篇](../08-%E8%87%AA%E5%8A%A8%E5%8C%96%E4%B8%8E%E4%B8%BB%E5%8A%A8%20Agent/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../10-%E7%BB%BC%E5%90%88%E9%9B%86%E6%88%90%E4%B8%8E%E9%AA%8C%E6%94%B6/README.md)
 
+## 本篇对应的代码
+
+[分支 篇09-产品化与治理](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8709-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86) 保存 09.1–09.7 全部 7 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86) · [固定代码 4d840d29](https://github.com/G0-000/AgentFlowBot/tree/4d840d292a2eae7136e2a103519c2c820b0aa9ac) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇09-产品化与治理
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 602 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
+正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
+
 学习阶段为「接成产品」。给事件读取加工作区与所有者限制，再把事件编码成可从游标继续的 SSE 帧。
 
 **本篇从哪里开始：** 打开 [09.1 Gateway 与聊天 API](01-Gateway%20%E4%B8%8E%E8%81%8A%E5%A4%A9%20API/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。09.1 在开始下一轮前补交旧回答，09.2 用实际工具回执核对恢复只写一次。

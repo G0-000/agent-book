@@ -2,6 +2,22 @@
 
 [上一篇](../05-长期记忆与资产/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../07-编排与多%20Agent/README.md)
 
+## 本篇对应的代码
+
+[分支 篇06-知识库与代码理解](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8706-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3) 保存 06.1–06.6 全部 6 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/06-%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E4%BB%A3%E7%A0%81%E7%90%86%E8%A7%A3) · [固定代码 26523799](https://github.com/G0-000/AgentFlowBot/tree/26523799c34799b8fa6e551d25b5f1dec507c427) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇06-知识库与代码理解
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 256 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 **一句话**：先切块再检索：每块带原文位置；离线向量比较词项特征方向，BM25-lite 衡量字面命中，RRF 按名次融合；三元组记事实，ast 索引代码；用标准答案算 Hit@k / MRR。
 
 本篇在 `AgentFlowBot` 新建 **3 个包**（`knowledge/` 6 个模块、`code_index/`、`eval/`），不改旧文件，收口线从 213 涨到 **256 passed**。

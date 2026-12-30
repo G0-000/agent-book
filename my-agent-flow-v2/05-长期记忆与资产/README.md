@@ -2,6 +2,22 @@
 
 [上一篇](../04-运行状态与持久化/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../06-知识库与代码理解/README.md)
 
+## 本篇对应的代码
+
+[分支 篇05-长期记忆与资产](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8705-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7) 保存 05.1–05.5 全部 5 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/05-%E9%95%BF%E6%9C%9F%E8%AE%B0%E5%BF%86%E4%B8%8E%E8%B5%84%E4%BA%A7) · [固定代码 3a70e180](https://github.com/G0-000/AgentFlowBot/tree/3a70e180940c16da3cc956b12d908c259f4eb4d0) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇05-长期记忆与资产
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 213 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 **一句话**：记忆是一行行带 namespace 的 atom：按关键词召回、按预算裁剪后注入 prompt；重复的合并、冲突的降权、长期不用的衰减归档；抽取放进队列由 worker 消费；产物和事项单独登记。
 
 在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。完成第五篇后累计 213 项。

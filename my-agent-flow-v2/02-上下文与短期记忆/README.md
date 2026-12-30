@@ -2,6 +2,22 @@
 
 [上一篇](../01-最小可运行%20Agent/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../03-工具与行动/README.md)
 
+## 本篇对应的代码
+
+[分支 篇02-上下文与短期记忆](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8702-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86) 保存 02.1–02.4 全部 4 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86) · [固定代码 0ef6768c](https://github.com/G0-000/AgentFlowBot/tree/0ef6768c6bb3dd574b47767a1253d4111e87989c) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇02-上下文与短期记忆
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 109 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 **一句话**：窗口是容量，不是预算。长对话先算账，超了按**整轮**裁，旧轮压成带声明的摘要，被截断的回答自动续写，记忆块永远当数据不当指令。
 
 本篇在 `AgentFlowBot` 新建 **1 个包（`context/`）、1 个记忆模块、2 个工具输出模块**，改 3 个旧文件（`graph.py`、`cli/main.py`、`model_config.py`），原阶段门槛为 48 → 81；另计 01.5 同步 2 项、01.6 流式 10 项、02.3 轮次 5 项和适配器流式 4 项，另计准入 7 项，累计 109 项。

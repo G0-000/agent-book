@@ -2,6 +2,22 @@
 
 [上一篇](../00-%E5%AF%BC%E8%AE%BA%E4%B8%8E%E6%96%B9%E6%B3%95/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../02-%E4%B8%8A%E4%B8%8B%E6%96%87%E4%B8%8E%E7%9F%AD%E6%9C%9F%E8%AE%B0%E5%BF%86/README.md)
 
+## 本篇对应的代码
+
+[分支 篇01-最小可运行-Agent](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8701-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C-Agent) 保存 01.1–01.6 全部 6 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/01-%E6%9C%80%E5%B0%8F%E5%8F%AF%E8%BF%90%E8%A1%8C%20Agent) · [固定代码 75f456bd](https://github.com/G0-000/AgentFlowBot/tree/75f456bde078ee3d7ceae72cfc59901d0198239c) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇01-最小可运行-Agent
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 60 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 学习阶段为「最小闭环」。让助手收到 release 后请求 read_note，应用执行工具并回传，模型拿到结果再回答。
 
 **本篇从哪里开始：** 打开 [01.1 配置与模型调用](01-%E9%85%8D%E7%BD%AE%E4%B8%8E%E6%A8%A1%E5%9E%8B%E8%B0%83%E7%94%A8/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。

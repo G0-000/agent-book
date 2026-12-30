@@ -2,6 +2,24 @@
 
 [上一篇](../09-%E4%BA%A7%E5%93%81%E5%8C%96%E4%B8%8E%E6%B2%BB%E7%90%86/README.md) · [学习路线](../README.md#学习路线)
 
+## 本篇对应的代码
+
+[分支 篇10-综合集成与验收](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8710-%E7%BB%BC%E5%90%88%E9%9B%86%E6%88%90%E4%B8%8E%E9%AA%8C%E6%94%B6) 保存 10.1–10.14 全部 14 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/10-%E7%BB%BC%E5%90%88%E9%9B%86%E6%88%90%E4%B8%8E%E9%AA%8C%E6%94%B6) · [固定代码 18f09262](https://github.com/G0-000/AgentFlowBot/tree/18f0926206bd68cfdd0a18a5291540b8f14bf8c8) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇10-综合集成与验收
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 816 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
+正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
+
 学习阶段为「接成产品」。先从本地图、HTTP 和渠道恢复入口查实际交付，再按同一份会话或业务登记验证备份、事务、批次额度及崩溃重放。
 
 **本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。

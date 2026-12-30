@@ -2,6 +2,22 @@
 
 [上一篇](../03-工具与行动/README.md) · [学习路线](../README.md#学习路线) · [下一篇](../05-长期记忆与资产/README.md)
 
+## 本篇对应的代码
+
+[分支 篇04-运行状态与持久化](https://github.com/G0-000/AgentFlowBot/tree/%E7%AF%8704-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96) 保存 04.1–04.4 全部 4 章完成后的累计代码。[固定正文](https://github.com/G0-000/agent-book/tree/b288eb2c05de61b8f05e8b69d647acf33194da90/my-agent-flow-v2/04-%E8%BF%90%E8%A1%8C%E7%8A%B6%E6%80%81%E4%B8%8E%E6%8C%81%E4%B9%85%E5%8C%96) · [固定代码 8892775b](https://github.com/G0-000/AgentFlowBot/tree/8892775b711f5b199cdf6fef3152e4328cec6575) · [各篇版本总表](../按篇检出代码.md)。
+
+1. 在 AgentFlowBot 仓库切到本篇。
+
+```sh
+git switch 篇04-运行状态与持久化
+```
+
+2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 156 项通过。
+
+```sh
+uv run --locked pytest -q
+```
+
 **一句话**：把「内存里的东西」换成「表里的行」：消息按 seq 接续、轮次状态可续跑、运行有生命周期、会话能冻结成分享快照。
 
 本篇在 `AgentFlowBot` 新建 **3 个模块**（`agents/checkpointer/state_store.py`、`runtime/runs.py`、`persistence/share.py`），不改旧文件，收口线从 143 涨到 **156 passed**。
