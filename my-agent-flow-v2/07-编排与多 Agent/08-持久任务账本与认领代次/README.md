@@ -53,7 +53,7 @@
 uv run pytest tests/chapters/test_durable_task_ledger.py -q
 ```
 
-再运行累计回归，07.8 阶段应有 79 项通过。
+再运行累计回归，按当前正文从第二工程基线累建到 07.8 应有 82 项通过，含 [07.4 新增的 3 项](../04-子代理、隔离与结果汇总/README.md#summary-evidence)。旧版为 79 项。
 
 ```bash
 uv run pytest -q

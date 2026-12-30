@@ -18,6 +18,8 @@ git switch 篇07-编排与多-Agent
 uv run --locked pytest -q
 ```
 
+**当前正文与固定版**　[07.4 摘要与原件](04-子代理、隔离与结果汇总/README.md#summary-evidence)新增 `tests/chapters/test_subagent_summary.py` 中的 3 项。上面的固定版仍为 336 项，不含该文件。按固定版学习时使用对应固定正文。按当前正文手写第二工程时，07.4 章末 46 项，07.8 篇末 82 项，均不计第一工程。
+
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
 学习阶段为「多功能协作」。先把任务拆成有依赖的节点，校验后串行执行；动作默认按零参数调用；在 input_steps 中标记的节点接收按直接前置 ID 分组的产物副本，07.3 的局部恢复复用对象内成功值。07.7 给运行分配稳定 ID，跨进程读取已提交产物，遇到结果未知的外部动作先对账。
@@ -34,12 +36,12 @@ uv run --locked pytest -q
 
 以下为篇末分组练习。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-07-1)。
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试，覆盖未知和歧义引用、工作流实际入参、子任务作用域、异步清理的三种出口和对端回执（使用替身与测试数据）：
+1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试，覆盖未知和歧义引用、工作流实际入参、执行状态与原件核实、子任务作用域、异步清理的三种出口和对端回执（使用替身与测试数据）：
 
 执行目录：`my-agent-flow/backend`
 
 ```bash
-uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py tests/chapters/test_workflow_plan_entry.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_4_entry.py tests/chapters/test_scoped_delegation.py tests/chapters/test_delegation_cleanup.py tests/chapters/test_ch07_5_entry.py tests/chapters/test_peer_receipt.py tests/chapters/test_ch07_05_idempotency.py -q
+uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_references.py tests/chapters/test_workflow_plan_entry.py tests/chapters/test_ch07_02_ledger.py tests/chapters/test_ch07_03_workflow.py tests/chapters/test_ch07_4_entry.py tests/chapters/test_subagent_summary.py tests/chapters/test_scoped_delegation.py tests/chapters/test_delegation_cleanup.py tests/chapters/test_ch07_5_entry.py tests/chapters/test_peer_receipt.py tests/chapters/test_ch07_05_idempotency.py -q
 ```
 
 07.3 通过 `input_steps` 显式选择接收直接依赖产物的节点；未选中的动作按零参数调用。自动推断哪些函数应接收哪些产物仍属扩展。
