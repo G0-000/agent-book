@@ -18,6 +18,8 @@ git switch 篇09-产品化与治理
 uv run --locked pytest -q
 ```
 
+**当前正文与固定版**　以上 602 项属于固定篇分支。按它学习时请配套使用固定正文。当前 [09.3 发送回包](03-渠道适配器与消息总线/README.md#send-receipt) 另有 30 项测试。按第二工程基线手写至 09.3，定向 45 项、累计 235 项，已包含 07.4 新增的 3 项。完整整合工程可在 `AgentFlowBot/backend` 运行 `uv run python -m tests.examples.09_3`。手写时直接复制[交互示例](03-渠道适配器与消息总线/README.md#receipt-lab)，无需另建示例文件。
+
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
 学习阶段为「接成产品」。给事件读取加工作区与所有者限制，再把事件编码成可从游标继续的 SSE 帧。
@@ -32,15 +34,13 @@ uv run --locked pytest -q
 
 以下为篇末分组练习。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-09-1)。
 
-1. 工作目录：现有仿写项目 `my-agent-flow/backend`。运行本篇后端测试（使用替身与测试数据）：
-
-执行目录：`my-agent-flow/backend`
+1. 在当前修订的独立工程 `my-agent-flow/backend` 运行篇末分组测试。使用本地替身与测试数据。
 
 ```bash
-uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
+uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
 ```
 
-09.3 还要在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属、快照以及拒绝前后的下游调用。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
+09.3 先跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属、快照以及拒绝前后的下游调用。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
 
 ## 章节
 

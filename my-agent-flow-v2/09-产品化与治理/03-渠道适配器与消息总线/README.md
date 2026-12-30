@@ -6,7 +6,23 @@
 
 **知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。同一会话的稳定事件号标识一次入站；一份确认能留多久，还取决于同库其他会话的发送量。
 
-**动手观察**　在渠道测试跟踪一条归一化消息，看来源 ID 如何影响回发；再从原仓查渠道监听、消息总线和返回路径。
+**动手观察**　收件器一回没写入，一回已经写入，两回都返回 `{}`。请先预测哪回会留下 `sent_at`，再运行[空回包实验](#receipt-lab)，核对重投后有几份相同的原文。
+
+## 先读发送结果，再决定能否确认 {#send-receipt}
+
+先从 EvoFlow 的 [飞书入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L3768) 跟进 [publish_inbound](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L151)。回程看 [publish_outbound](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L341) 如何[调用渠道回调并处理异常](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L430)。回调抛错会记为 `callback_error`。假如适配器吞掉一个坏回包，总线还能从哪里知道发送有问题？
+
+在第二工程里，`send` 正常返回就允许总线执行下一步。先约定 `FeishuApi.send_text` 在什么情况下能返回，再画投递表的状态变化。
+
+| 发送接口的回包 | 本地判断 | 有稳定事件号时的下一步 |
+|---|---|---|
+| 对象中 `code` 是普通整数 `0` | 满足本章最低成功信号，原样返回该对象 | 总线调用 `confirm`，写入成功后才算本地已确认 |
+| `code` 是非零整数，如 `42` 或 `-1` | 明确拒绝，抛 `FeishuSendRejected` | 保留原文，检查拒绝原因 |
+| `{}`、非对象、缺值、空串、布尔、浮点、字符串或无法解析的响应体 | 无法确认，抛 `FeishuSendUnconfirmed` | 保留原文，接收方可能已有一份 |
+
+这里的 `code` 来自发送接口。入站 Webhook 返回的 HTTP 200 或 503 是我们给调用方的回答。两者与收件器实际写入次数都要分开看。实验只约定普通整数零，不额外要求消息 ID，也不据此判断真人已读。线上飞书接口、重投策略和接收端去重能力需要另行核实。
+
+**当前修订**　固定篇分支和对应旧正文保留当时的判定。沿用当前正文时保存下面的适配器和新增测试。完整整合工程在 `AgentFlowBot/backend` 运行同名文件。独立工程在 `my-agent-flow/backend`，跨进程与确认丢失用例在 `test_ch09_03_channels.py` 内，另见[本篇入口](../README.md)。
 
 ## 回执丢失后查哪份记录
 
@@ -20,10 +36,10 @@
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
+- `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`、`recover.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中按原步骤保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`。
+- `tests/chapters/` 中保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`、`test_channel_send_receipt.py` 和 `test_channel_receipt_window.py`。
 
 **回执窗口练习的目录**　完成本章渠道实现后，在第二工程按下图找到四个沿用文件，再新增测试。
 
@@ -45,11 +61,11 @@ my-agent-flow/backend/
 
 ### 功能
 
-同一套 Agent 要服务 Web 与 IM。若每加一个渠道就在 Agent 里写一遍分支，渠道数 × 能力数会迅速失控。本章把渠道压成两件事：
+同一套 Agent 要服务 Web 与 IM。若每加一个渠道就在 Agent 里写一遍分支，渠道数 × 能力数会迅速失控。从入站、处理和出站三个环节看这条链路。
 
 1. **入站归一**：平台事件 → `InboundMessage(channel_name, chat_id, text, user_id, metadata)`，`thread_id` 由 `channel:chat` 派生。
 2. **出站归一**：Agent 返回纯文本 → `OutboundMessage` → 渠道 `send(thread_id, text)`。
-3. **总线解耦**：`MessageBus.publish_inbound()` 是唯一入口：取 handler → 拿回复 → 调渠道发回。渠道不知道 Agent 存在，Agent 不知道飞书存在。
+3. **总线解耦**：`MessageBus.publish_inbound()` 处理入站，`recover_pending()` 补发已保存的回复。渠道不知道 Agent 存在，Agent 不知道飞书存在。
 4. **飞书最小适配**：`/api/channels/feishu/events` 处理 `url_verification`、校验 `verification token`、按 `event_id` 去重、解析 `im.message.receive_v1` 文本。
 5. **出站真调用**：`FeishuApi.tenant_token()` 缓存 token（提前 60 秒失效），`send_text()` 调 `im/v1/messages?receive_id_type=chat_id`。
 6. **回答复用主链路**：`agent_reply()` 与 `/api/chat` 建同一张图（本章只注册 echo，沿用会话检查点并归档消息），只是把流式换成 `ainvoke`。
@@ -66,6 +82,8 @@ my-agent-flow/backend/
 | 事件类型过滤 | 图片/文件不进 Agent | `test_non_text_ignored` |
 | 提及清洗 | `@_user_xxx` 不进 prompt | `test_mention_stripped` |
 | 凭证缓存 | 两次发送只取一次 token | `test_feishu_api_token_cache_and_payload` |
+| 发送判定 | 真实适配器检查回包，未知结果不能触发确认 | `test_invalid_first_receipt`、`test_invalid_scan_receipt` |
+| 重复风险 | 两次投递复用同一份原文，收件器可能写入两次 | `test_missing_after_landing_can_duplicate` |
 
 **最小验收**：一条飞书文本事件能走完「令牌校验 → 解析 → Agent → 发回」，已确认事件在回执保留期间重投会被忽略。
 
@@ -102,7 +120,16 @@ flowchart TD
     P -- 否 --> J[生成并保存原文]
     P -- 是 --> K[渠道 send]
     J --> K
-    K --> L[confirm 记回执并清理]
+    O[主动扫描] --> Q[认领租约已到期的原文]
+    Q --> K
+    K --> R{发送回包}
+    R -- 普通整数零 --> L[confirm 记回执并清理]
+    R -- 非零整数 --> S[明确拒绝]
+    R -- 缺失或无效 --> T[无法确认]
+    S --> U{哪条路径}
+    T --> U
+    U -- 入站 --> W[保留原文并释放租约 返回 503]
+    U -- 扫描 --> X[保留原文和租约 failed 加一]
     I -- 无事件号 --> N[直接生成并发送]
 ```
 
@@ -196,6 +223,10 @@ class Bus:
         self._channels[event.channel].send(event.thread_id, text)
 ```
 
+**第一步，收紧返回条件。** 从 `FeishuChannel.send` 跳到 `send_text`。旧写法 `int(data.get("code") or 0)` 遇到 `{}` 就补了一个零，还会把 `0.5` 截成零。即便改成 `code == 0`，`False` 和 `0.0` 也会通过。先检查对象形状，再用 `type(...) is int` 排除布尔等值，最后判断数值。
+
+两个新异常都继承 `FeishuApiError`。日志能区分未确认与明确拒绝，发送异常不拼接原始响应、`msg` 或认证头。这里只处理发送响应，取令牌与缓存仍走原来的 `tenant_token` 分支。
+
 `my-agent-flow/backend/app/channels/feishu.py`
 
 ```python
@@ -217,14 +248,22 @@ from app.channels.message_bus import InboundMessage, InboundMessageType
 FEISHU_BASE_URL = "https://open.feishu.cn"
 _MENTION = re.compile(r"@_user_\w+")
 
-HttpPost = Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]]
+HttpPost = Callable[[str, dict[str, Any], dict[str, str]], Any]
 
 
 class FeishuApiError(RuntimeError):
-    """飞书返回非 0 code；带 code 与 msg，便于定位权限/参数问题。"""
+    """调用适配器失败。原调用者仍可统一捕获此异常。"""
 
 
-def _default_http_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+class FeishuSendRejected(FeishuApiError):
+    """收到非零整数状态码，发送被明确拒绝。"""
+
+
+class FeishuSendUnconfirmed(FeishuApiError):
+    """缺少可信的发送回包，接收方可能已经收下消息。"""
+
+
+def _default_http_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> Any:
     """最小 JSON POST；不引入 requests/httpx 依赖。"""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
@@ -252,7 +291,7 @@ class FeishuApi:
         self._token: str = ""
         self._token_expire_at: float = 0.0
 
-    def _post_json(self, path: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    def _post_json(self, path: str, payload: dict[str, Any], headers: dict[str, str]) -> Any:
         return self._post(f"{self.base_url}{path}", payload, headers)
 
     def tenant_token(self, *, now: float | None = None) -> str:
@@ -277,20 +316,27 @@ class FeishuApi:
         """按 chat_id 发纯文本；content 必须是 JSON 字符串，不是对象。"""
         token = self.tenant_token(now=now)
         query = urllib.parse.urlencode({"receive_id_type": "chat_id"})
-        data = self._post_json(
-            f"/open-apis/im/v1/messages?{query}",
-            {
-                "receive_id": chat_id,
-                "msg_type": "text",
-                "content": json.dumps({"text": text}, ensure_ascii=False),
-            },
-            {
-                "Content-Type": "application/json; charset=utf-8",
-                "Authorization": f"Bearer {token}",
-            },
-        )
-        if int(data.get("code") or 0) != 0:
-            raise FeishuApiError(f"发消息失败 code={data.get('code')} msg={data.get('msg')}")
+        try:
+            data = self._post_json(
+                f"/open-apis/im/v1/messages?{query}",
+                {
+                    "receive_id": chat_id,
+                    "msg_type": "text",
+                    "content": json.dumps({"text": text}, ensure_ascii=False),
+                },
+                {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Authorization": f"Bearer {token}",
+                },
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise FeishuSendUnconfirmed("发送回包无法解析") from None
+
+        # 缺字段、非对象和类型错误都不能确认。bool 是 int 的子类，须排除。
+        if not isinstance(data, dict) or type(data.get("code")) is not int:
+            raise FeishuSendUnconfirmed("发送回包缺少有效的整数 code")
+        if data["code"] != 0:
+            raise FeishuSendRejected(f"发送被拒绝 code={data['code']}")
         return data
 
 
@@ -336,7 +382,7 @@ def parse_message_event(payload: dict[str, Any]) -> InboundMessage | None:
     )
 ```
 
-先新建投递记录模块，复用 04.1 的应用 SQLite 库。再建总线，将发送操作放在待发原文提交之后。
+**第二步，查哪次写入已经提交。** 新建投递记录模块，沿用第二工程 09.1 的应用 SQLite 连接。`claim` 以会话和事件号认领一行，`save_reply` 在调用渠道前单独提交原文。`confirm` 检查认领者后写入 `sent_at`。因此即使回包有效，本地确认仍可能失败。
 
 `my-agent-flow/backend/app/channels/delivery_store.py`
 
@@ -470,6 +516,8 @@ def claim_saved(key: tuple[str, str]) -> tuple[str, str] | None:
                              key).fetchone()[0]
         return owner, reply
 ```
+
+**第三步，沿两条路径找异常出口。** 入站的 `publish_inbound` 在发送异常后执行 `release`，已有原文的行会清空认领者和租约，随后由路由返回 503。同键重投可立刻重用原文。主动扫描的 `recover_pending` 先经 `claim_saved` 复查租约，发送失败计 `failed` 并保留这次 60 秒租约，避免同一行马上又被选中。两条路径都要等到 `send` 正常返回，才有机会执行 `confirm`。没有稳定事件号的直发路径不建立这条记录。
 
 `my-agent-flow/backend/app/channels/message_bus.py`
 
@@ -1027,7 +1075,7 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 
 本节测试命令均在 `my-agent-flow/backend` 执行。
 
-用例（`tests/chapters/test_ch09_03_channels.py`，7 个）：
+正文的 `tests/chapters/test_ch09_03_channels.py` 有 8 个用例。
 
 1. `test_url_verification`：回显 challenge。
 2. `test_text_event_to_channel_send`：回复发到 `feishu:oc_1`，内容含原文本。
@@ -1036,12 +1084,13 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 5. `test_mention_stripped`：`@_user_123 帮我总结` → `帮我总结`。
 6. `test_token_mismatch_401`：配了 token 后错误 token 被拒，渠道未发送。
 7. `test_feishu_api_token_cache_and_payload`：假传输断言 token 只取一次、`content` 是 JSON 字符串、Authorization 头正确。
+8. `test_scan_recovers_saved_reply_without_new_inbound_event` 在租约过期后用无模型总线补发，下一轮不再发送。
 
 执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channels.py -q
-# 确认事件校验、路由和实际发送断言均通过。
+# 核对事件校验、路由、本地传输和主动恢复。
 ```
 
 累计回归在 backend 执行 `uv run pytest -q`；定向渠道测试与累计回归分别记录。
@@ -1224,6 +1273,297 @@ def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypat
         db.reset_db()
 ```
 
+### 3.2 让适配器真正读到坏回包 {#receipt-tests}
+
+前面用 `FakeChannel.send` 计数能看到总线发了几次，却跳过了回包判断。现在保留 `create_app → feishu_events → ChannelService.handle_event → MessageBus → FeishuChannel.send → FeishuApi.send_text`。测试控制时钟，只用本地函数代替生成和 HTTP 传输。
+
+1. 先读 `DeliveryLab.post_json`。取令牌的请求单独返回，发送请求才把 `content` 解出的文本记入 `attempts`。让 `landed` 单独控制是否写入 `received`，最后再交出 `response`。真实调用方看不到 `landed`。
+2. 再读 `row` 与 `check`。只读连接按 `(feishu:oc_1, e1)` 回读原文、`sent_at`、`lease_until` 和是否有人占用。若错误地生成了第二次，回复会从“回复1”变为“回复2”，即使落件总数相同也能发现。
+3. 跟进 `test_invalid_first_receipt` 和 `test_invalid_scan_receipt`。每组复用 12 种回包。第一组在首次入站观察 503，第二组先让发送明确被拒，再用没有生成处理器的新总线扫描。两组都要查原文与租约。
+4. 最后看正对照、已经落件的反例、错误类型和解析失败。7 个测试函数经参数化收集 30 项，其中两组各 12 项，成功、拒绝、已落件和异常分类各 1 项，另有 2 项检查无法解析的响应体。
+
+新建 `my-agent-flow/backend/tests/chapters/test_channel_send_receipt.py`
+
+```python
+"""09.3 发送回包实验。只替换生成函数和 HTTP 传输，用独立连接核对已提交的回执。"""
+
+import json
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from myagentflow.persistence import db
+
+from app.channels import delivery_store
+from app.channels.feishu import FeishuApi, FeishuApiError, FeishuChannel
+from app.channels.message_bus import MessageBus
+from app.channels.service import ChannelService
+from app.gateway.main import create_app
+from app.gateway.routers.channels import install_channel_service, reset_channel_service
+from tests.chapters.test_ch09_03_channels import _event
+
+OK = {"code": 0}
+REJECT = {"code": 42, "msg": "private-reply"}
+FAILURE = (503, {"ok": False, "error": "agent_failed"})
+SUCCESS = (200, {"ok": True, "reply_chars": 3})
+DUPLICATE = (200, {"ok": True, "ignored": "duplicate"})
+UNKNOWN = [
+    pytest.param({}, id="missing"),
+    pytest.param({"code": None}, id="null"),
+    pytest.param({"code": ""}, id="blank"),
+    pytest.param({"code": False}, id="false"),
+    pytest.param({"code": True}, id="true"),
+    pytest.param({"code": 0.5}, id="fraction"),
+    pytest.param({"code": 0.0}, id="float-zero"),
+    pytest.param({"code": "0"}, id="string-zero"),
+    pytest.param({"code": "42"}, id="string-error"),
+    pytest.param({"code": [], "msg": "private-reply"}, id="array-code"),
+    pytest.param([], id="array"),
+    pytest.param(None, id="non-object"),
+]
+
+
+class DeliveryLab:
+    """回包由 response 决定，收件器是否写入由 landed 独立决定。"""
+
+    def __init__(self, path):
+        self.path = path
+        self.now = 100
+        self.generated, self.attempts, self.received = [], [], []
+        self.response, self.landed = OK, True
+
+    def generate(self, msg):
+        self.generated.append(msg.text)
+        return f"回复{len(self.generated)}"
+
+    def post_json(self, url, payload, headers):
+        if "tenant_access_token" in url:
+            return {"code": 0, "tenant_access_token": "local-token", "expire": 7200}
+        assert "/im/v1/messages?" in url and payload["receive_id"] == "oc_1"
+        text = json.loads(payload["content"])["text"]
+        self.attempts.append(text)
+        if self.landed:
+            self.received.append(text)
+        return self.response
+
+    def bus(self):
+        api = FeishuApi(app_id="local", app_secret="local-secret", http_post=self.post_json)
+        bus = MessageBus()
+        bus.register(FeishuChannel(api))
+        return bus
+
+    def inbound(self, response, landed):
+        self.response, self.landed = response, landed
+        result = self.client.post("/api/channels/feishu/events", json=_event("问题", event_id="e1"))
+        return result.status_code, result.json()
+
+    def scan(self, response, landed):
+        self.response, self.landed = response, landed
+        db.reset_db()
+        return self.bus().recover_pending()  # 新总线没有生成处理器。
+
+    def row(self):
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as conn:
+            (row,) = conn.execute(
+                "SELECT reply, sent_at, lease_until, owner <> '' FROM channel_deliveries "
+                "WHERE thread_id=? AND event_id=?", ("feishu:oc_1", "e1")
+            ).fetchall()
+        return row
+
+    def check(self, attempts, received, sent_at, lease=0):
+        assert self.generated == ["问题"]
+        assert self.attempts == ["回复1"] * attempts
+        assert self.received == ["回复1"] * received
+        assert self.row() == ("回复1", sent_at, lease, int(lease != 0))
+
+
+@contextmanager
+def delivery_lab():
+    with TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        lab = DeliveryLab(Path(folder) / "app.sqlite")
+        patch.setenv("MYAF_DB_PATH", str(lab.path))
+        patch.setenv("MYAF_MEMORY_DB", str(Path(folder) / "memory.sqlite"))
+        patch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
+        patch.setattr(delivery_store, "time", SimpleNamespace(time=lambda: lab.now))
+        db.reset_db()
+        bus = lab.bus()
+        bus.set_handler(lab.generate)
+        install_channel_service(ChannelService(bus))
+        try:
+            with TestClient(create_app()) as lab.client:
+                yield lab
+        finally:
+            reset_channel_service()
+            db.reset_db()
+
+
+@pytest.fixture
+def lab():
+    with delivery_lab() as instance:
+        yield instance
+
+
+def test_success_skips_replay(lab):
+    assert lab.inbound(OK, True) == SUCCESS
+    lab.check(1, 1, 100)
+    assert lab.inbound(OK, True) == DUPLICATE
+    assert lab.scan(OK, True) == {"sent": 0, "failed": 0}
+    lab.check(1, 1, 100)
+
+
+def test_rejection_reuses_original(lab, caplog):
+    assert lab.inbound(REJECT, False) == FAILURE
+    lab.check(1, 0, None)
+    assert "FeishuSendRejected" in caplog.text
+    assert "private-reply" not in caplog.text
+    assert lab.inbound(OK, True) == SUCCESS
+    lab.check(2, 1, 100)
+
+
+@pytest.mark.parametrize("response", UNKNOWN)
+def test_invalid_first_receipt(lab, response, caplog):
+    assert lab.inbound(response, False) == FAILURE
+    assert "FeishuSendUnconfirmed" in caplog.text
+    lab.check(1, 0, None)
+    assert lab.inbound(OK, True) == SUCCESS
+    lab.check(2, 1, 100)
+    assert lab.inbound(OK, True) == DUPLICATE
+    lab.check(2, 1, 100)
+
+
+def test_missing_after_landing_can_duplicate(lab):
+    assert lab.inbound({}, True) == FAILURE
+    lab.check(1, 1, None)
+    assert lab.inbound(OK, True) == SUCCESS
+    lab.check(2, 2, 100)
+
+
+@pytest.mark.parametrize("response", UNKNOWN)
+def test_invalid_scan_receipt(lab, response, caplog):
+    assert lab.inbound(REJECT, False) == FAILURE
+    lab.check(1, 0, None)
+    assert lab.scan(response, False) == {"sent": 0, "failed": 1}
+    lab.check(2, 0, None, lease=160)
+    assert "FeishuSendUnconfirmed" in caplog.text
+    assert all(word not in caplog.text for word in ("private-reply", "local-token", "local-secret"))
+    lab.now = 159
+    assert lab.scan(OK, True) == {"sent": 0, "failed": 0}
+    lab.check(2, 0, None, lease=160)
+    lab.now = 161
+    assert lab.scan(OK, True) == {"sent": 1, "failed": 0}
+    lab.check(3, 1, 161)
+    assert lab.inbound(OK, True) == DUPLICATE
+    lab.check(3, 1, 161)
+
+
+def test_api_distinguishes_rejection_from_uncertainty():
+    from app.channels.feishu import FeishuSendRejected, FeishuSendUnconfirmed
+
+    lab = DeliveryLab(None)
+    api = FeishuApi(app_id="local", app_secret="local-secret", http_post=lab.post_json)
+    assert api.send_text("oc_1", "问题") is OK
+    lab.landed = False
+    lab.response = {"code": -1, "msg": "private-reply"}
+    with pytest.raises(FeishuApiError, match="code=-1") as rejected:
+        api.send_text("oc_1", "问题")
+    assert isinstance(rejected.value, FeishuSendRejected)
+    assert "private-reply" not in str(rejected.value)
+    lab.response = {"code": "private-reply"}
+    with pytest.raises(FeishuApiError) as unknown:
+        api.send_text("oc_1", "问题")
+    assert isinstance(unknown.value, FeishuSendUnconfirmed)
+    assert "private-reply" not in str(unknown.value)
+
+
+@pytest.mark.parametrize("body", [b"", b"\xff"])
+def test_unreadable_response(body):
+    from app.channels.feishu import FeishuSendUnconfirmed
+
+    def post(url, payload, headers):
+        if "tenant_access_token" in url:
+            return {"code": 0, "tenant_access_token": "local-token"}
+        return json.loads(body.decode("utf-8"))
+
+    api = FeishuApi(app_id="local", app_secret="local-secret", http_post=post)
+    with pytest.raises(FeishuSendUnconfirmed):
+        api.send_text("oc_1", "问题")
+```
+
+在 `my-agent-flow/backend` 先跑新增文件。预期 30 项通过。若首次就返回 200，先查 `send_text` 是否给缺失的字段补零。若补发报告成功但没有落件，先查 `sent_at` 是否被过早写入。
+
+```bash
+uv run pytest tests/chapters/test_channel_send_receipt.py -q
+```
+
+### 3.3 交互练习　同一个空对象，两种收件结果 {#receipt-lab}
+
+在同一个 backend 复制整块运行。每次 `delivery_lab()` 都新开临时库。在读输出之前，先遮住下面表格的落件列。只看 `503` 和空确认，能判断对方收到几份吗？
+
+```bash
+uv run python - <<'PYTHON'
+"""在 backend 用 uv run python -m tests.examples.09_3 观察本地回包与落件。"""
+from tests.chapters.test_channel_send_receipt import FAILURE, OK, REJECT, SUCCESS, delivery_lab
+
+
+def show(label, result, lab):
+    print(label, lab.now, result, "生成", len(lab.generated), "发送", lab.attempts,
+          "落件", lab.received, "原文/确认/租约/占用", lab.row())
+
+
+for first_landed in (False, True):
+    with delivery_lab() as lab:
+        first = lab.inbound({}, first_landed)
+        show("初发", first, lab)
+        assert first == FAILURE
+        lab.check(1, int(first_landed), None)
+        replay = lab.inbound(OK, True)
+        show("重投", replay, lab)
+        assert replay == SUCCESS
+        lab.check(2, 1 + int(first_landed), 100)
+
+with delivery_lab() as lab:
+    rejected = lab.inbound(REJECT, False)
+    show("拒绝", rejected, lab)
+    assert rejected == FAILURE
+    lab.check(1, 0, None)
+    failed = lab.scan({}, False)
+    show("补发", failed, lab)
+    assert failed == {"sent": 0, "failed": 1}
+    lab.check(2, 0, None, lease=160)
+    lab.now = 159
+    skipped = lab.scan(OK, True)
+    show("租约内", skipped, lab)
+    assert skipped == {"sent": 0, "failed": 0}
+    lab.check(2, 0, None, lease=160)
+    lab.now = 161
+    recovered = lab.scan(OK, True)
+    show("再补发", recovered, lab)
+    assert recovered == {"sent": 1, "failed": 0}
+    lab.check(3, 1, 161)
+PYTHON
+```
+
+故意失败的步骤会在标准错误里显示 `FeishuSendRejected` 或 `FeishuSendUnconfirmed`。对照打印出的八行，计数从每个新库重新开始。表中每次尝试发送的都是库中保存的“回复1”。
+
+| 路径与时刻 | 入站应答或扫描结果 | 生成 | 发送尝试 | 实际落件 | 确认时刻 | 租约截止 / 占用 |
+|---|---|---:|---:|---:|---|---|
+| 未落件，初发收到 `{}` | 503 | 1 | 1 | 0 | 空 | 0 / 否 |
+| 同键重投，有效成功 | 200 | 1 | 2 | 1 | 100 | 0 / 否 |
+| 已落件，初发收到 `{}` | 503 | 1 | 1 | 1 | 空 | 0 / 否 |
+| 同键重投，有效成功 | 200 | 1 | 2 | 2 | 100 | 0 / 否 |
+| 100，初发明确拒绝 | 503 | 1 | 1 | 0 | 空 | 0 / 否 |
+| 100，补发收到 `{}` | sent=0 failed=1 | 1 | 2 | 0 | 空 | 160 / 是 |
+| 159，仍在租约内 | sent=0 failed=0 | 1 | 2 | 0 | 空 | 160 / 是 |
+| 161，补发有效成功 | sent=1 failed=0 | 1 | 3 | 1 | 161 | 0 / 否 |
+
+**改一处验证。** 临时把 `lab.now = 159` 改成 `160`，再跑一遍。`lease_until <= now` 在相等时已经成立，原先预期跳过的那条断言会失败，输出应为 `sent=1 failed=0`。改回 159 再跑通。
+
+**为什么还要查收件器？** [《Agent 应用的部署架构》“挑战二：工具调用的副作用”](../../../agent-learning/chapter_22_deployment/01_deployment_architecture.md) 提醒我们，重试请求可能重复外部操作。两次空回包留下相同的本地行，却可能对应零份或一份已收消息。复用原文省掉重新生成，无法撤销第一次写入。本例不保证恰好一次送达。实际补发前还应核对接收端记录及其去重能力。
+
 ### 谁挤出了 A 的回执？ {#receipt-window}
 
 先看 EvoFlow 飞书入口收到重派消息时查什么。它把账号、消息号、聊天号、正文交给 `is_duplicate`。消息号缓存跨账号戳，还可查询持久入站日志；内容缓存按账号、聊天和归一化正文区分，缓存有时间和数量清理。第二工程在总线内另建一张 SQLite 投递表，便于用一组本地消息观察生成、保存和确认。下面的 500 是第二工程的策略。[飞书入站检查](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L3968) · [去重键与清理](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L134)
@@ -1394,19 +1734,18 @@ async def test_other_thread_evicts_receipt(app_db, monkeypatch):
 本章定向回归（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py -q
+uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py -q
 ```
 
-预期 15 项通过。窗口练习单独用一条回归串起四个观察点。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
+预期 45 项通过，含 6 项集成、8 项渠道基础、1 项窗口和 30 项回包测试。窗口练习单独用一条回归串起四个观察点。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
 
-### 4.1 空目录验收命令
+### 4.1 从第二工程基线累建到本章
 
 ```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch09_03_channels.py -q
+uv run pytest -q
 ```
 
-预期：全部通过。失败先看 §3 的断言对应 §2 哪一行。
+按当前正文从第二工程基线逐章写到 09.3，预计累计 235 项。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
 
 ## 5. 完整化与边界
 
@@ -1422,21 +1761,13 @@ uv run pytest tests/chapters/test_ch09_03_channels.py -q
 
 **本章不做**：真实凭证联调、加密事件、卡片/文件、流式分段、多平台、生产多账号隔离、渠道管理后台。
 
-**验收命令与预期**：执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
-
-```bash
-# 运行本节给出的正文测试，确认当前步骤的行为。
-uv run pytest tests/chapters/test_ch09_03_channels.py -q
-uv run pytest -q
-```
-
 **常见失败定位**：
 
 - `401 verification token 不匹配`：环境里的 `FEISHU_VERIFICATION_TOKEN` 与飞书后台不一致。
 - `{"ignored": "non_text"}`：事件不是文本；查 `message_type`。
-- `{"ok": false, "error": "agent_failed"}`：Agent 侧异常，看 `feishu handle failed` 日志与模型/DB 配置。
+- `{"ok": false, "error": "agent_failed"}`：生成、存储或渠道异常都可能触发。先读异常类型，再查原文、确认和租约。若是 `FeishuSendUnconfirmed`，还要单独核对收件情况。
 - `FeishuApiError: 缺少 FEISHU_APP_ID`：凭证未注入；真实联调前必须设置。
-- 发出去但飞书报 `invalid content`：`content` 被当对象传了，必须是 `json.dumps` 后的字符串。
+- `FeishuSendRejected` 保留整数状态码。检查请求构造时先在本地验证 `content` 是 `json.dumps` 后的字符串，避免记录完整回包和凭证。
 
 **结论**：渠道层从「只有抽象类」推进到「飞书一条消息能进能出」，并且回答走的是只注册 echo 的阶段主图。它不是「IM 全平台接入完成」，只是第一个可运行渠道；微信/企微等按第3节逐项扩展。
 
