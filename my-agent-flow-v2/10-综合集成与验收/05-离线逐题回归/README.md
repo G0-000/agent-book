@@ -12,13 +12,19 @@
 
 ## 从评估入口读到对照表
 
-以下路径于 2026-12-28 核对。EvoFlow 的 CLI 注册 run 命令，`_run` 传入模式和题号。引擎列题，按 mode 或 ID 选择用例，建立 run 记录，然后同步或后台执行。`_execute_run` 对每题调用 `_run_case`，由白名单选择具体处理器，再写逐题结果并汇总。比较入口读取各次运行，对案例 ID 取并集，缺项标为 `not_run`。[CLI 入口](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/cli/commands/eval_cmd.py#L66) · [用例定义](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/eval/case_spec.py#L35) · [选题与执行](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/eval/eval_engine.py#L549) · [单题循环](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/eval/eval_engine.py#L425) · [按 ID 对照](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/eval/eval_engine.py#L838)
+EvoFlow 的评估引擎从哪里拿到题号？（2026-12-30 核对）
+
+- **命令行启动（CLI）**　[`evoflow eval run`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/cli/commands/eval_cmd.py#L27-L43) 用 `--mode` 指定模式，默认是 `smoke`。[`_run`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/cli/commands/eval_cmd.py#L66-L78) 把名称、模式、回看天数和异步开关传给 `run_eval`。这个命令没有题号选项，也不传 `case_ids`。
+- **引擎选题**　[`run_eval`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L549-L576) 列出当前用例，交给 [`_select_cases_for_mode`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L130-L173) 筛选。`case_ids` 非空时优先按题号筛选，否则按模式选题。
+- **按题重跑**　[Gateway 重跑入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/eval.py#L348-L355) 把运行 ID 交给 [`rerun_eval`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L819-L835)。它从指定运行的逐题结果中提取 `case_id`，组成 `case_ids` 传给 `run_eval`。如果原运行没有逐题结果，就传 `None`，按模式选题。
+
+选题后，引擎[创建运行记录并同步或后台执行](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L578-L636)。[`_execute_run`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L425-L508) 逐题调用 [`_run_case`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L181-L220)，由白名单选择处理器，再写入逐题结果并汇总。
 
 | 职责 | 上游位置 | 本章落点 |
 |---|---|---|
-| 数据定义 | case_spec.py 的 CaseSpec | 合成预约清单固定输入、期望、分组和类别 |
+| 数据定义 | case_spec.py 的 [`CaseSpec`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/case_spec.py#L35-L44) | 合成预约清单固定输入、期望、分组和类别 |
 | 执行与判定 | eval_engine.py 的 _execute_run、_run_case | experiment 将 prompt 交给 fixture，evaluate_one 隔离异常，再由 judge 核对返回 |
-| 版本比较 | eval_engine.py 的 compare_evals | compare 要求题集、拆分、判定版本相同；阈值与非零退出属于教学扩展 |
+| 版本比较 | eval_engine.py 的 [`compare_evals`](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/eval/eval_engine.py#L838-L863) 取各次结果的题号并集，缺项标为 `not_run` | `compare` 要求题集、拆分和判定版本相同，按题号逐一匹配，缺题就拒绝比较。阈值与非零退出属于教学扩展 |
 
 旧笔记要求固定输入、保存失败清单并提出成本对照。09.6 已实现片段约束；本节实现其中的业务判定与对照部分。旧图中的成本、生产 CI、人工及模型评分需要各自的数据来源。[旧评估笔记](../../../my-agent-flow/11-身份组织与运维治理/05-Eval质量评估与回归.md)
 
