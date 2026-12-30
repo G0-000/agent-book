@@ -6,15 +6,20 @@
 
 如果应用刚保存的会话在恢复后消失，操作者要回答两件事：最后一条能找回的提交是哪一条，多久可以重新提供服务？**RPO** 是业务能接受的数据损失窗口，**RTO** 是中断后恢复服务的目标用时。例如每小时成功备份一次，10:00 的副本在 10:45 故障时可能缺少 45 分钟数据；这只是演算。要验证 RTO，还要计入找包、校验、恢复、业务验收和切流。本练习只观察其中的本地恢复环节。
 
-## 恢复后的第一个业务查询
+## 两份包都能恢复，该选哪一份？ {#message-cut}
 
-主文件复制件可能结构健康，却缺失仍在 WAL 中的已提交数据。创建快照时记录预期会话和最后一条消息，把恢复目标放到新路径。先确认能打开数据库，再用新连接执行这两个业务查询，才能发现“能读但过旧”的备份。
+用户在会话 A 问“何时出发”，助手答“十点出发”。两份备份都能打开，标题都叫“起航”。如果用户要找回这句回答，应该先查什么？
+
+1. **包有效吗？** 恢复时核对清单、摘要、库结构和会话数。早一分钟生成的包也可能全部通过。
+2. **要回到哪次提交？** 在目标备份前把指定会话和已提交的末条 `(seq, role, content)` 单独记下。序号限定位置，角色区分提问与回复，正文确认答了什么。
+3. **恢复后真能读到吗？** 在新进程用只读连接按键读会话和末条消息，与包外记录比较。只查标题会把两份包都判成成功。
 
 ## 从产品会话追到磁盘
 
 1. EvoFlow 的 `patch_session_context` 先检查访问权限，普通写路径调用 `upsert_session_row`，然后 `get_session_row_for_ui` 回读。无外部连接时仓储通过 `run_db_transaction` 执行写入；读路径查询 `evoflow_chat_sessions`。教学 04.1 用 `sessions` 表的键、标题和时间戳保留最小会话行为。[Gateway 入口](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/app/gateway/routers/chat_sessions.py#L2039) · [写仓储](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/session_repositories.py#L1038) · [读仓储](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/session_repositories.py#L1357)
 2. 在 `get_db` 里跟到 `_open_shared_connection`。它配置连接、打开 WAL 并调用 `ensure_app_schema`。上游读取 `user_version`，按已有库状态应用基线、补表或补列。04.1 教学库只有本课所需的精简契约；直接用上游库做练习会走出该范围。[连接](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/db.py#L763) · [打开](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/db.py#L558) · [WAL](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/db.py#L303) · [上游建表与版本处理](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/schema.py#L2943)
-3. 上游 `_vacuum_observability_rebuild` 对观测库执行 `VACUUM INTO` 压缩，协调写入者、尝试替换文件，失败有回退处理。数据库启动预检也有完整性检查。核对固定提交的后端持久化、Gateway 和脚本后，本章的“会话快照包 → 校验 → 恢复到新路径”作为**教学扩展**实现。[观测库压缩](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/data_retention.py#L318) · [启动预检](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/db.py#L895)
+3. 再看消息表。上游 [`append_message`](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L889) 接收 `session_key` 和可选的 `thread_id`，[`list_messages`](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L1146) 按 `session_key` 取最近的消息。[09.1 教学仓储](../../09-产品化与治理/01-Gateway%20与聊天%20API/01-会话表与消息顺序.md) 用 `sessions.session_key` 查标题，用 `chat_messages.thread_id` 查消息。本例约定两者都填 `"A"`，只比较这个线程内的序号。教学版 `list_messages("A", limit=1, conn=conn)` 按序号降序取一条，允许指定恢复库连接。
+4. 上游 `_vacuum_observability_rebuild` 对观测库执行 `VACUUM INTO` 压缩，协调写入者、尝试替换文件，失败有回退处理。数据库启动预检也有完整性检查。核对固定提交的后端持久化、Gateway 和脚本后，本章的“会话快照包 → 校验 → 恢复到新路径”作为**教学扩展**实现。[观测库压缩](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/data_retention.py#L318) · [启动预检](https://github.com/EvovexAI/EvoFlow/blob/400459d13ae1f0bde71dcb71276be983ffd59fbf/backend/packages/harness/evoflow/persistence/db.py#L895)
 
 | 上游文件与用途 | 仿写工程中的落点（相对 backend） | 这次核对的边界 |
 |---|---|---|
@@ -28,17 +33,18 @@
 
 备份保存一个可回到的时间点，持续复制会继续传播之后的修改和误删。本章只取一个 `main` 数据库快照。先开启读事务并执行第一次读，固定可见的提交，再分批调用 `Connection.backup`。设置页数只控制批次；未固定读视图时，其他连接的写入可让增量备份重新开始。读事务越长，写入频繁时 WAL 可能越大。[SQLite 在线备份与锁](https://www.sqlite.org/backup.html) · [Python sqlite3.backup](https://docs.python.org/3.12/library/sqlite3.html#sqlite3.Connection.backup)
 
-旧笔记“部署检查清单”的备份项提醒我们追问持久化位置。本章把它变成能被反例推翻的验收：先写一条再恢复，启动新的解释器，用原仓储按键读标题。来源于 2026-12-28 核对，以上源码固定在 EvoFlow `400459d13`。[部署检查清单](../../../agent-learning/chapter_22_deployment/05_practice_production_agent.md#部署检查清单)
+旧笔记“部署检查清单”的备份项提醒我们追问持久化位置。本章把它变成能被反例推翻的验收：让标题相同、末条不同的两个包都通过结构检查，再以回复区分恢复时点。以上源码固定在 EvoFlow `400459d13`。[部署检查清单](../../../agent-learning/chapter_22_deployment/05_practice_production_agent.md#部署检查清单)
 
 ## 在临时会话库中实作 {#implementation}
 
-**前置工程。** 按 [03 篇阶段基线](../../03-工具与行动/03-stage-baseline.md) 从空目录创建 `my-agent-flow/backend`，按正文顺序保存 07.1 至 [10.3](../03-发布、回归与运维/README.md) 的文件并通过已有累计测试。直接复验已有工程时，先确认 [09.1](../../09-产品化与治理/01-Gateway%20与聊天%20API/README.md) 创建的应用库、会话仓储和测试已就位。操作需要 Python 3.12 及以上、uv、支持硬链接的本地文件系统。下列命令在同一终端的 `my-agent-flow/backend` 执行。
+**前置工程。** 按 [03 篇阶段基线](../../03-工具与行动/03-stage-baseline.md) 从空目录创建 `my-agent-flow/backend`，按正文顺序保存 07.1 至 [10.3](../03-发布、回归与运维/README.md) 的文件并通过已有累计测试。直接复验已有工程时，先确认 [09.1](../../09-产品化与治理/01-Gateway%20与聊天%20API/README.md) 创建的应用库、会话仓储、消息仓储和测试已就位。操作需要 Python 3.12 及以上、uv、支持硬链接的本地文件系统。下列命令在同一终端的 `my-agent-flow/backend` 执行。
 
 ```text
 my-agent-flow/backend/
 ├── packages/harness/myagentflow/persistence/
-│   ├── db.py                       04.1 的应用连接
-│   ├── session_repositories.py     04.1 的会话读写
+│   ├── db.py                       09.1 承接的应用连接
+│   ├── session_repositories.py     09.1 承接的会话读写
+│   ├── chat_message_repositories.py  09.1 的消息追加与回读
 │   └── session_snapshot.py         第二步新建，第三步追加
 └── tests/chapters/
     ├── test_session_wal_copy.py    第一步的反例
@@ -47,7 +53,7 @@ my-agent-flow/backend/
 
 ### 一　先保存漏拷反例
 
-输入是 pytest 建立的新临时目录。把表结构检查点写回主文件，关闭自动检查点，提交 A，保持写连接打开，只复制主文件。这里的检查点只为了稳定重现旧副本；正确备份流程无需操作源库的检查点。
+新建并完整保存下面的测试文件。输入是 pytest 建立的新临时目录。把表结构检查点写回主文件，关闭自动检查点，提交 A，保持写连接打开，只复制主文件。这里的检查点只为了稳定重现旧副本；正确备份流程无需操作源库的检查点。
 
 my-agent-flow/backend/tests/chapters/test_session_wal_copy.py
 
@@ -275,16 +281,68 @@ def backup(
 export LAB="$(mktemp -d "${TMPDIR:-/tmp}/session-drill.XXXXXXXX")"
 ```
 
-2. 通过应用仓储写入会话 A。此处显式指定临时文件。
+2. 在新目录写入会话 A。先提交问题，立刻做旧包。再提交回复，核实源库末条，把会话和回复的预期单独写到 `expected.json`。演练只使用合成文本，真实会话内容不应复制到操作日志。填充表让复制分成多批，便于观察下一步。
 
 ```bash
-MYAF_DB_PATH="$LAB/live.sqlite" uv run python -c 'from myagentflow.persistence.session_repositories import upsert_session_row; upsert_session_row("A", title="起航")'
+MYAF_DB_PATH="$LAB/live.sqlite" uv run python - <<'PYTHON'
+import json
+import os
+from pathlib import Path
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import append_message, list_messages
+from myagentflow.persistence.session_repositories import upsert_session_row
+from myagentflow.persistence.session_snapshot import backup
+
+lab = Path(os.environ["LAB"])
+key = thread_id = "A"
+writer = db.get_db()
+page_size = writer.execute("PRAGMA page_size").fetchone()[0]
+writer.execute("CREATE TABLE padding(value BLOB)")
+writer.execute("INSERT INTO padding VALUES (zeroblob(?))", (32 * page_size,))
+writer.commit()
+upsert_session_row(key, title="起航", conn=writer)
+assert append_message(thread_id, "user", "何时出发", conn=writer) == 1
+backup(lab / "live.sqlite", lab / "old.zip")
+
+# 把已提交的第 2 条与输入核对，趁目标备份还没开始，留下包外记录。
+seq = append_message(thread_id, "assistant", "十点出发", conn=writer)
+assert seq == 2 and not writer.in_transaction
+reply, = list_messages(thread_id, limit=1, conn=writer)
+expected = [seq, "assistant", "十点出发"]
+assert [reply["seq"], reply["role"], reply["content"]] == expected
+with (lab / "expected.json").open("x", encoding="utf-8") as record:
+    json.dump({"session": [key, "起航"], "thread_id": thread_id, "last": expected},
+              record, ensure_ascii=False)
+db.reset_db()
+print(expected)
+PYTHON
 ```
 
-3. 只用刚完成的函数生成包，打印清单里的会话数。预期为 `1`。
+3. 制作目标包。先预测第 3 条会落在哪里。`backup` 已在第一次读时固定视图，另一个连接在复制部分页后才写入第 3 条。回调只写一次，未触发就让练习失败。预期打印会话数 `1` 和复制中写入的序号 `[3]`。
 
 ```bash
-uv run python -c 'import os; from pathlib import Path; from myagentflow.persistence.session_snapshot import backup; p=Path(os.environ["LAB"]); print(backup(p/"live.sqlite", p/"checkpoint.zip")["sessions"])'
+MYAF_DB_PATH="$LAB/live.sqlite" uv run python - <<'PYTHON'
+import os
+from pathlib import Path
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import append_message
+from myagentflow.persistence.session_snapshot import backup
+
+lab = Path(os.environ["LAB"])
+writer = db.get_db()
+during = []
+
+def write_during(status, remaining, total):
+    # 至少复制过一批，且还有页未复制。
+    if not during and 0 < remaining < total:
+        during.append(append_message("A", "user", "复制中", conn=writer))
+        assert not writer.in_transaction
+
+meta = backup(lab / "live.sqlite", lab / "target.zip", progress=write_during)
+assert meta["sessions"] == 1 and during == [3]
+db.reset_db()
+print(meta["sessions"], during)
+PYTHON
 ```
 
 ### 三　先验包，再把恢复库交到新路径
@@ -360,50 +418,95 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-4. 备份成功后，再把在线临时库的 A 改为“靠岸”。
+4. 目标备份已返回。只在临时源库提交第 4 条并修改 A 的标题。预测两份恢复库的标题是否相同，再写下三份库各自的末条序号。
 
 ```bash
-MYAF_DB_PATH="$LAB/live.sqlite" uv run python -c 'from myagentflow.persistence.session_repositories import upsert_session_row; upsert_session_row("A", title="靠岸")'
+MYAF_DB_PATH="$LAB/live.sqlite" uv run python - <<'PYTHON'
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import append_message
+from myagentflow.persistence.session_repositories import upsert_session_row
+
+writer = db.get_db()
+assert append_message("A", "assistant", "复制后", conn=writer) == 4
+upsert_session_row("A", title="靠岸", conn=writer)
+assert not writer.in_transaction
+db.reset_db()
+PYTHON
 ```
 
-5. 通过命令行入口把包恢复到新库。预期退出 0，输出的 JSON 中 `sessions` 为 1。也可在新目录用同一模块的 `backup SOURCE NEW_ZIP` 子命令制作备份。
+5. 分别恢复到两个新路径。两次都应退出 0，清单里 `sessions` 都是 1。先恢复旧包。
 
 ```bash
-uv run python -m myagentflow.persistence.session_snapshot restore "$LAB/checkpoint.zip" "$LAB/recovered.sqlite"
+uv run python -m myagentflow.persistence.session_snapshot restore "$LAB/old.zip" "$LAB/old.sqlite"
 ```
 
-6. 用新 Python 进程分别只读打开两库，沿原仓储按键核对。预期输出 `['起航', '靠岸']`，两者相反会让命令失败。
+再恢复目标包。命令成功只说明各自通过了包与数据库检查。
+
+```bash
+uv run python -m myagentflow.persistence.session_snapshot restore "$LAB/target.zip" "$LAB/target.sqlite"
+```
+
+6. 启动新解释器。先读第 2 步的包外记录，再用 `mode=ro` 打开每个文件。两个仓储都显式传入同一个 `conn`，省略时可能读到默认应用库。这里额外列出 A 的序号，检查第 3、4 条确实留在源库。
 
 ```bash
 uv run python - <<'PYTHON'
+import json
 import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from myagentflow.persistence.chat_message_repositories import list_messages
 from myagentflow.persistence.session_repositories import get_session_row_for_ui
 
-titles = []
-for name in ("recovered.sqlite", "live.sqlite"):
-    uri = (Path(os.environ["LAB"]) / name).resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        titles.append(get_session_row_for_ui("A", conn=db)["title"])
-print(titles)
-assert titles == ["起航", "靠岸"]
+lab = Path(os.environ["LAB"])
+expected = json.loads((lab / "expected.json").read_text(encoding="utf-8"))
+key, thread_id = expected["session"][0], expected["thread_id"]
+
+def read(name):
+    uri = (lab / name).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        row = get_session_row_for_ui(key, conn=conn)
+        assert row is not None, name
+        last = list_messages(thread_id, limit=1, conn=conn)
+        seqs = [m["seq"] for m in list_messages(thread_id, conn=conn)]
+        message = [[m["seq"], m["role"], m["content"]] for m in last]
+        session = [row["session_key"], row["title"]]
+        print(name, session, message, seqs)
+        return session, message, seqs
+
+old, old_last, old_seqs = read("old.sqlite")
+target, target_last, target_seqs = read("target.sqlite")
+live, live_last, live_seqs = read("live.sqlite")
+assert old == target == expected["session"]
+assert old_last == [[1, "user", "何时出发"]]
+assert target_last == [expected["last"]], "TARGET_LAST_MESSAGE"
+assert live == ["A", "靠岸"] and live_last == [[4, "assistant", "复制后"]]
+assert [old_seqs, target_seqs, live_seqs] == [[1], [1, 2], [1, 2, 3, 4]]
 PYTHON
 ```
 
+| 只读文件 | A 的标题 | 末条 `(seq, role, content)` | 哪次提交已可见 |
+|---|---|---|---|
+| `old.sqlite` | 起航 | `(1, user, 何时出发)` | 只有提问 |
+| `target.sqlite` | 起航 | `(2, assistant, 十点出发)` | 提问和回复 |
+| `live.sqlite` | 靠岸 | `(4, assistant, 复制后)` | 还包含复制中的第 3 条和结束后的第 4 条 |
+
+**怎样解释这个差别？** 如果业务要求至少找回这次回复，旧包就太早。目标包恰好覆盖该回复。第 3、4 条在读视图固定之后才提交，应排除在目标包之外。序号差不能换算成 RPO 的分钟数。要判断是否满足 RPO，还要知道故障时间、实际可恢复时点和允许丢失的时长。这里控制了写入顺序，真实并发下记录期望与首次读之间还可能有新提交。
+
 ### 四　保存故障测试
 
-`test_snapshot_cut_and_fresh_reader` 在尚有页待复制时从另一个连接提交 B，备份返回后再提交 C、修改 A。最后一次读来自第三个解释器。注入故障的回调在至少一批页已复制时抛异常；同名重试验证清理效果。损坏测试还用重算过摘要的截断库检验数据库层能独立拒绝。
+新建下方测试文件，整块保存。`test_same_title_last_message_at_cut` 把刚才的练习写成回归测试，备份前用元组保存期望，新进程只返回实际读数。`test_snapshot_cut_and_fresh_reader` 在尚有页待复制时从另一个连接提交 B，备份返回后再提交 C、修改 A。最后一次读来自第三个解释器。注入故障的回调在至少一批页已复制时抛异常；同名重试验证清理效果。损坏测试还用重算过摘要的截断库检验数据库层能独立拒绝。
 
 my-agent-flow/backend/tests/chapters/test_session_snapshot.py
 
 ```python
+# my-agent-flow/backend/tests/chapters/test_session_snapshot.py
 """一、文件说明
     对 10.4 的活动 WAL 源、备份包和新恢复库做进程与故障演练。
 
 二、覆盖
     test_snapshot_cut_and_fresh_reader    快照前、复制中、复制后分别提交，再由新进程回读。
+    test_same_title_last_message_at_cut  同标题两份包，按指定线程核对最后一条消息。
     test_cancel_then_retry                非末页中止，清理暂存后可原名重做。
     test_expired_copy                     推进单调时钟，下一批页必须超时。
     test_locked_source                    独占锁最多短等即失败。
@@ -433,6 +536,10 @@ from zipfile import BadZipFile, ZipFile
 import pytest
 from myagentflow.persistence import db
 from myagentflow.persistence import session_snapshot as snap
+from myagentflow.persistence.chat_message_repositories import (
+    append_message,
+    list_messages,
+)
 from myagentflow.persistence.session_repositories import (
     get_session_row_for_ui,
     upsert_session_row,
@@ -692,9 +799,99 @@ def test_empty_and_cli(live, tmp_path):
     with closing(sqlite3.connect(restored)) as conn:
         assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
     assert cli("restore", bundle, restored).returncode == 1
+
+
+def test_same_title_last_message_at_cut(live, tmp_path):
+    """两个合法包都有 A。用备份前记录的回复，辨认目标包和复制期间的写入。"""
+    source, writer = live
+    # 本例约定会话键和消息线程键同值，消息序号只在这个线程内比较。
+    key = thread_id = "A"
+    upsert_session_row(key, title="起航", conn=writer)
+    old, target = tmp_path / "old.zip", tmp_path / "target.zip"
+    assert append_message(thread_id, "user", "何时出发", conn=writer) == 1
+    old_meta = snap.backup(source, old)
+
+    seq = append_message(thread_id, "assistant", "十点出发", conn=writer)
+    assert seq == 2 and not writer.in_transaction
+    # 在调用目标备份之前固定期望，后续源库的写入不会改变这个元组。
+    expected = (seq, "assistant", "十点出发")
+    (reply,) = list_messages(thread_id, limit=1, conn=writer)
+    assert (reply["seq"], reply["role"], reply["content"]) == expected
+    during = []
+
+    def write_during(status, remaining, total):
+        """首次非末批写第三条，防止在复制已经结束时才触发。"""
+        if not during and 0 < remaining < total:
+            during.append(append_message(thread_id, "user", "复制中", conn=writer))
+            assert not writer.in_transaction
+
+    target_meta = snap.backup(source, target, progress=write_during)
+    assert during == [3]
+    assert append_message(thread_id, "assistant", "复制后", conn=writer) == 4
+    upsert_session_row(key, title="靠岸", conn=writer)
+    assert not writer.in_transaction
+
+    # 各自通过清单检查，再让全新进程读取三份文件，避免命中进程共享连接。
+    earlier, recovered = tmp_path / "old.sqlite", tmp_path / "target.sqlite"
+    for archive, path, meta in (
+        (old, earlier, old_meta),
+        (target, recovered, target_meta),
+    ):
+        result = cli("restore", archive, path)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == meta and meta["sessions"] == 1
+
+    reader = """
+import json, sqlite3, sys
+from contextlib import closing
+from pathlib import Path
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.persistence.session_repositories import get_session_row_for_ui
+
+key, thread_id = sys.argv[1:3]
+for path in sys.argv[3:]:
+    with closing(sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)) as conn:
+        row = get_session_row_for_ui(key, conn=conn)
+        last = list_messages(thread_id, limit=1, conn=conn)
+        seqs = [m["seq"] for m in list_messages(thread_id, conn=conn)]
+        print(json.dumps(dict(session=[row["session_key"], row["title"]], last=last, seqs=seqs)))
+"""
+    fresh = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            reader,
+            key,
+            thread_id,
+            str(earlier),
+            str(recovered),
+            str(source),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    before, at_cut, after = map(json.loads, fresh.stdout.splitlines())
+    assert before["session"] == at_cut["session"] == [key, "起航"]
+    assert after["session"] == [key, "靠岸"]
+
+    def last_message(observation):
+        """保留空结果，让断言也能说明完全没有消息时出了什么问题。"""
+        rows = observation["last"]
+        return [(m["seq"], m["role"], m["content"]) for m in rows]
+
+    assert last_message(before) == [(1, "user", "何时出发")]
+    assert last_message(at_cut) == [expected], "TARGET_LAST_MESSAGE"
+    assert last_message(after) == [(4, "assistant", "复制后")]
+    assert [obs["seqs"] for obs in (before, at_cut, after)] == [
+        [1],
+        [1, 2],
+        [1, 2, 3, 4],
+    ]
 ```
 
-7. 检查新章正反例、超时、版本与并发占名。预期 18 项通过。
+7. 检查新章正反例、超时、版本与并发占名。原 18 项和同标题末条消息测试共 19 项应通过。
 
 ```bash
 uv run pytest tests/chapters/test_session_wal_copy.py tests/chapters/test_session_snapshot.py -q
@@ -706,12 +903,13 @@ uv run pytest tests/chapters/test_session_wal_copy.py tests/chapters/test_sessio
 uv run pytest -q
 ```
 
-**改一处再预测。** 保持 B、C 的提交位置，把第 4 步写入的标题换成“靠港”，再从新的临时目录重做手工练习。检查第 6 步：新恢复库仍读到“起航”，在线临时库应改为“靠港”，原断言会准确指出变化。
+**改一处再预测。** 第 6 步只把 `read("target.sqlite")` 改为 `read("old.sqlite")`，复用同一个 `LAB`。会话断言依然通过，`TARGET_LAST_MESSAGE` 会指出读到的是问题。换回目标文件重跑第 6 步，应全部通过。这个练习只验证 A 的标题、序号列表和指定末条，不能据此断言其他会话、每一行正文或其他数据库都已恢复。
 
 ## 故障处理与交付判断
 
 | 观测 | 在哪一步停下 | 下一次如何复验 |
 |---|---|---|
+| 标题相同却读到问题 | 两包都能恢复，但第 6 步的末条与包外记录不同 | 核对目标包、恢复路径和线程键，保留原预期，查清时点后再切换 |
 | 源不存在 | 打开前失败，同时使用 `mode=ro` 防止竞态下误建空库 | 核对本轮临时源名；空数据库和已有结构但零会话要区分 |
 | 路径相同、已占用、路径别名或恢复目标有旁文件 | 拒绝既有最终名（含硬链接、软链接和悬空链接），保留文件；拒绝恢复名遗留的 `-wal/-shm/-journal` | 在已有且受控的目录另取全新名字 |
 | `locked`、截止期或 `interrupted` | 首次读取遇排他锁最多短等 50 毫秒；分批复制、长 SQL 与文件块之间检查总时限，CLI 默认 10 秒，可用 `--timeout` 调整；注入取消会清理暂存 | 释放演练锁后重试；慢磁盘系统调用与调用者自定义回调不能被 Python 强制抢占 |

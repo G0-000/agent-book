@@ -20,6 +20,8 @@ uv run --locked pytest -q
 
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
+**当前正文与固定版**　上面的 816 项对应固定篇分支。当前 [10.4](./04-SQLite备份与恢复/README.md#message-cut) 在固定版 18 项之外增加了同标题备份的末条回复测试。使用固定分支时请配套阅读固定正文。
+
 学习阶段为「接成产品」。先从本地图、HTTP 和渠道恢复入口查实际交付，再按同一份会话或业务登记验证备份、事务、批次额度及崩溃重放。
 
 **本篇从哪里开始：** 打开 [10.1 用户任务全链路](01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md)，先读知识和源码，再按章内顺序完成实现步骤并运行对应测试。
@@ -42,7 +44,7 @@ uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch13_01_
 
 这组用例核对 HTTP 聊天、图的本地集成、六个离线演示、三种摘要出口下主模型实收的旧事实与本地候选制品的摘要，以及从受理清单到真实本地归档的完成率。后续章节另验事务回滚、进程中断和本地补发；真实渠道、桌面安装与线上发布仍需联调。
 
-2. 在同一个 `my-agent-flow/backend` 目录验收临时 WAL 会话库的快照与新路径恢复，预期 18 项通过。
+2. 在同一个 `my-agent-flow/backend` 目录验收临时 WAL 会话库的快照与新路径恢复。按当前正文预期 19 项通过，固定版为 18 项。
 
 ```bash
 uv run pytest tests/chapters/test_session_wal_copy.py tests/chapters/test_session_snapshot.py -q
@@ -115,7 +117,7 @@ uv run pytest tests/chapters/test_intent_sealing.py -q
 | [10.1 用户任务全链路](./01-%E7%94%A8%E6%88%B7%E4%BB%BB%E5%8A%A1%E5%85%A8%E9%93%BE%E8%B7%AF/README.md) | [agent_learning · 端到端任务的观测点](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/05_practice_production_agent.md) |
 | [10.2 复刻对照与差异台账](./02-%E5%A4%8D%E5%88%BB%E5%AF%B9%E7%85%A7%E4%B8%8E%E5%B7%AE%E5%BC%82%E5%8F%B0%E8%B4%A6/README.md) | [agent_learning · 轨迹验收与差异记录](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_20_evaluation/06_agent_evaluation.md) |
 | [10.3 发布、回归与运维](./03-%E5%8F%91%E5%B8%83%E3%80%81%E5%9B%9E%E5%BD%92%E4%B8%8E%E8%BF%90%E7%BB%B4/README.md) | [agent_learning · 版本、产物与回归](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/03_containerization.md) |
-| [10.4 SQLite 备份与恢复](./04-SQLite备份与恢复/README.md) | 活动 WAL、快照切点、失败中止、校验和新进程读回 |
+| [10.4 SQLite 备份与恢复](./04-SQLite备份与恢复/README.md) | 活动 WAL、快照切点、失败中止、同标题两份包的新进程末条消息核对 |
 | [10.5 离线逐题回归](./05-离线逐题回归/README.md) | 固定题集、逐题对照和进程门槛 |
 | [10.6 持久向量与失败写入](./06-持久向量与失败写入/README.md) | 浮点舍入、维度登记、整批回滚与遗留数据诊断 |
 | [10.7 数据集身份与旧库迁移](./07-数据集身份与旧库迁移/README.md) | 可逆的逻辑身份、目录归属、原子归档、失败恢复 |
