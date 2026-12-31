@@ -34,7 +34,7 @@ uv run --locked pytest -q
 - 用特征哈希嵌入 + 余弦相似度做 TopK，并说出它为什么不懂语义
 - 写入三元组并按任意组合查询、扩展邻居
 - 用 ast 构建符号表，按名查到定义位置，解释编辑后何时需要重建
-- 用 Hit@k / MRR 给检索打分
+- 用 Hit@k、MRR 和 Precision@k 给排名打分，再单独核对必要证据
 - 把词项路和向量路的结果用 RRF 合成一份
 
 **本篇目录结构**（相对 `AgentFlowBot/`；⏩ 本篇新建，✏️ 本篇修改，✅ 已有）
@@ -98,4 +98,4 @@ make lint
 | 切块 | `knowledge/chunker.py:37 chunk_text` 按 token 预算组织片段 | 按字符数 | 接分词器后重新定义预算测试 |
 | 三元组抽取 | [kg_pipeline.run_kg_extract](./03-Owned%20Knowledge%20与知识地图/README.md#source) 可选模型和启发式抽取，交给 `kg.add_triples` | 手工写单表 | 需处理原文与多来源时再扩展 |
 | 代码索引 | `code_index/symbols.py` 多语言 + `store.py` 落库 | Python 内存快照，手动全量重建 | 频繁编辑时再评估增量更新 |
-| 评估 | 无独立模块 | `eval/retrieval_eval.py` | — |
+| 评估 | [`eval/eval_engine.py` 调度知识场景](./05-检索标注与离线评估/README.md#source)，核对接口返回和异常 | `eval/retrieval_eval.py` 接收标注和排名，测试另算必要证据覆盖 | 对比单路与融合时，沿用相同题目和块 ID |
