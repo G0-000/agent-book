@@ -6,7 +6,7 @@
 
 **知识点**　渠道把来源会话、发送者和正文转成内部消息，结果再按原会话路由回去。同一会话的稳定事件号标识一次入站；一份确认能留多久，还取决于同库其他会话的发送量。
 
-**动手观察**　收件器一回没写入，一回已经写入，两回都返回 `{}`。请先预测哪回会留下 `sent_at`，再运行[空回包实验](#receipt-lab)，核对重投后有几份相同的原文。
+**动手观察**　收件器一回没写入，一回已经写入，两回都返回 `{}`。先预测哪回会留下 `sent_at`。完成[渠道实现](#implementation)和[基础测试](#channel-tests)后，保存[回包测试](#receipt-tests)，再用[空回包实验](#receipt-lab)核对重投后有几份相同的原文。
 
 ## 先读发送结果，再决定能否确认 {#send-receipt}
 
@@ -36,7 +36,8 @@
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `app/channels/` 中的 `base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`、`recover.py`。
+- `packages/harness/myagentflow/tools/` 中的 `input_schema.py`、`registry.py` 和 `builtins/echo.py`。
+- `app/channels/` 中的 `recover.py`、`base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
 - `tests/chapters/` 中保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`、`test_channel_send_receipt.py` 和 `test_channel_receipt_window.py`。
@@ -55,7 +56,7 @@ my-agent-flow/backend/
     └── test_channel_receipt_window.py  新增：重投 A，比较调用次数、实际落件和只读查到的回执
 ```
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+> **动手顺序**　从 09.2 的 215 项开始。先看输入和输出，再按第 2 节保存实现与集成测试。第 3 节先保存完整的渠道基础测试，只跑该文件的 8 项。补齐回包和窗口测试后，再做[章末验收](#acceptance)。
 
 ## 1. 功能与知识点
 
@@ -63,7 +64,7 @@ my-agent-flow/backend/
 
 同一套 Agent 要服务 Web 与 IM。若每加一个渠道就在 Agent 里写一遍分支，渠道数 × 能力数会迅速失控。从入站、处理和出站三个环节看这条链路。
 
-1. **入站归一**：平台事件 → `InboundMessage(channel_name, chat_id, text, user_id, metadata)`，`thread_id` 由 `channel:chat` 派生。
+1. **入站归一**　`parse_message_event` 将文本事件转为 `InboundMessage`，填入渠道、聊天号、正文、发送者和元数据。例如聊天号 `oc_1` 对应会话 `feishu:oc_1`，事件号取自 `header.event_id`。
 2. **出站归一**：Agent 返回纯文本 → `OutboundMessage` → 渠道 `send(thread_id, text)`。
 3. **总线解耦**：`MessageBus.publish_inbound()` 处理入站，`recover_pending()` 补发已保存的回复。渠道不知道 Agent 存在，Agent 不知道飞书存在。
 4. **飞书最小适配**：`/api/channels/feishu/events` 处理 `url_verification`、校验 `verification token`、按 `event_id` 去重、解析 `im.message.receive_v1` 文本。
@@ -93,7 +94,9 @@ my-agent-flow/backend/
 
 ### 原理与调用逻辑：处理成功与投递成功分开
 
-ChannelService接入标准消息，agent_reply生成回答，保存回复后由Channel发送，再确认投递。第二工程用 `(thread_id, event_id)` 查记录；本例的 `thread_id` 由渠道名和聊天号组成，有话题时再加话题号。账号隔离需另行设计。投递失败复用已保存回复，避免模型重算改变内容。
+沿一条带稳定事件号的新消息跟读。路由把解析结果交给 `ChannelService.handle_event`，总线按 `(thread_id, event_id)` 认领事件，调用 `agent_reply` 生成回复。总线先用 `save_reply` 提交原文，再调用 `send(thread_id, text)`。只有发送正常返回且 `confirm` 写入成功，才会留下本地确认时间。
+
+同键重投时，已确认的记录让路由返回 `ignored=duplicate`。有原文但尚未确认的记录可在重新认领后复用原文。若对方已收下第一份，重发仍可能重复。会话键支持附加话题号，账号隔离需另行设计。
 
 **带着问题实现：** 检查发送失败重投与启动后主动恢复是两个不同入口；模拟确认丢失，承认对端无去重时可能重复。错误类别应保留，不能把未发送的结果标为已确认。
 
@@ -137,9 +140,9 @@ flowchart TD
 
 HTTP 路由校验事件，再把文本归一为 InboundMessage；总线按渠道选择出口。携带稳定事件 ID 时，总线先查同会话的投递记录，再决定生成、重发或忽略。正文示例默认只给远端会话 echo 工具，宿主文件和命令仍由本机审批入口控制。配置真实回调前应启用平台令牌校验。
 
-### 主动恢复已落盘的回复
+### 主动恢复已落盘的回复 {#channel-files}
 
-在 backend 保存下面文件。运维时运行 `uv run python -m app.channels.recover`，读取同一应用库，每次扫描最多 32 条。需要持续恢复时运行 `uv run python -m app.channels.recover --interval 15`，每隔 15 秒读取一页。单次模式适合手工排查，持续模式适合独立运行的补发进程。输出给出本轮成功与失败数，单次扫描遇到投递失败时退出码为 1。接入真实渠道时这条命令会实际发送；本章测试注入本地接收器。
+先保存入口文件。它依赖下文的渠道模块，跟练时无需启动补发进程。运维时运行 `uv run python -m app.channels.recover`，读取同一应用库，每次扫描最多 32 条。需要持续恢复时运行 `uv run python -m app.channels.recover --interval 15`，每隔 15 秒读取一页。单次模式适合手工排查，持续模式适合独立运行的补发进程。输出给出本轮成功与失败数，单次扫描遇到投递失败时退出码为 1。接入真实渠道时这条命令会实际发送；本章测试注入本地接收器。
 
 `my-agent-flow/backend/app/channels/recover.py`
 
@@ -803,9 +806,11 @@ async def feishu_events(request: Request) -> dict[str, Any]:
      return app
 ```
 
-### 按顺序保存本章文件
+### 先保存集成测试，等基础测试就绪后再运行 {#channel-integration}
 
-再让总线实际调用本地 Agent，连接消息表和检查点。分别让生成失败、让本地渠道首次发送抛错，再重投同一个事件。生成失败时重新调用模型；已有回复而发送失败时，总线从 SQLite 读取原回复再发送。用消息表核对一个事件只归档一问一答。
+这份文件中的用例会从下一节的 `test_ch09_03_channels.py` 导入 `_event` 和 `FakeChannel`。先把集成测试整块保存，等到第 4 节再一起执行。
+
+集成测试让总线实际调用本地 Agent，连接消息表和检查点。分别让生成失败、让本地渠道首次发送抛错，再重投同一个事件。生成失败时重新调用模型；已有回复而发送失败时，总线从 SQLite 读取原回复再发送。用消息表核对一个事件只归档一问一答。
 
 用应用库中的 `(thread_id, event_id)` 认领事件。生成完毕先提交回复，再调用渠道；投递失败释放认领并返回 HTTP 503。调用方重投同一事件时，新进程也能读取原文。成功发送后保留最近 500 条已确认回执；超过该窗口的旧事件可能重新处理。最多保留 500 条未确认记录，容量耗尽时拒绝新事件，原待发记录仍在。
 
@@ -1075,7 +1080,7 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 
 本节测试命令均在 `my-agent-flow/backend` 执行。
 
-正文的 `tests/chapters/test_ch09_03_channels.py` 有 8 个用例。
+以文本“你好”为例，先预测发给哪个会话、发出什么内容，再预测同一事件重投时的发送次数。下面 8 项用本地替身核对这些行为。假渠道能记录发送调用，真实适配器对坏回包的判断留到第 3.2 节验证。
 
 1. `test_url_verification`：回显 challenge。
 2. `test_text_event_to_channel_send`：回复发到 `feishu:oc_1`，内容含原文本。
@@ -1086,16 +1091,9 @@ def test_lost_remote_ack_can_repeat_delivery(tmp_path, monkeypatch):
 7. `test_feishu_api_token_cache_and_payload`：假传输断言 token 只取一次、`content` 是 JSON 字符串、Authorization 头正确。
 8. `test_scan_recovers_saved_reply_without_new_inbound_event` 在租约过期后用无模型总线补发，下一轮不再发送。
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+### 3.1 保存完整的渠道基础测试 {#channel-tests}
 
-```bash
-uv run pytest tests/chapters/test_ch09_03_channels.py -q
-# 核对事件校验、路由、本地传输和主动恢复。
-```
-
-累计回归在 backend 执行 `uv run pytest -q`；定向渠道测试与累计回归分别记录。
-
-### 3.1 完整测试文件（可直接保存后运行）
+新建下面的文件，整块复制到最后一行 `db.reset_db()`。开头的 `FakeChannel` 记录发送目标和原文，`_event` 构造入站事件，`client` 为每个用例隔离临时库。只复制测试函数会漏掉这些依赖。
 
 `my-agent-flow/backend/tests/chapters/test_ch09_03_channels.py`
 
@@ -1272,6 +1270,17 @@ def test_scan_recovers_saved_reply_without_new_inbound_event(tmp_path, monkeypat
     finally:
         db.reset_db()
 ```
+
+#### 保存后只跑这个文件 {#channel-check}
+
+确认文件已写入磁盘，在 `my-agent-flow/backend` 运行下方命令。
+
+```bash
+uv run pytest tests/chapters/test_ch09_03_channels.py -q
+# 核对事件校验、路由、本地传输和主动恢复。
+```
+
+预期 8 项通过。先看 `test_text_event_to_channel_send` 中发往 `feishu:oc_1` 的文本，再看 `test_duplicate_event_answered_once` 中两次请求为何只有一次发送。若提示 `file or directory not found`，检查当前目录和[保存路径](#channel-tests)。若集成测试找不到 `_event` 或 `FakeChannel`，检查文件开头是否复制完整。
 
 ### 3.2 让适配器真正读到坏回包 {#receipt-tests}
 
@@ -1729,9 +1738,9 @@ async def test_other_thread_evicts_receipt(app_db, monkeypatch):
     assert sum(sent is not None for _, sent in final.values()) == 500
 ```
 
-## 4. 验收
+## 4. 验收 {#acceptance}
 
-本章定向回归（工作目录为 `my-agent-flow/backend`）：
+确认集成、渠道基础、回包和窗口四份测试都已保存，再在 `my-agent-flow/backend` 运行章末定向回归。
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py -q
@@ -1745,7 +1754,7 @@ uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/
 uv run pytest -q
 ```
 
-按当前正文从第二工程基线逐章写到 09.3，预计累计 247 项（含 07.7 新增 4 项）。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
+按当前正文从第二工程基线逐章写到 09.3，预计累计 260 项。09.2 已有 215 项，本章新增 45 项。基础测试的 8 项和学习卡选做的 5 项都包含在这 45 项中。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
 
 ## 5. 完整化与边界
 

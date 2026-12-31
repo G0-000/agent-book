@@ -40,7 +40,7 @@ uv run --locked pytest -q
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
 ```
 
-09.3 先跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
+09.3 先读发送判定，写完渠道实现、集成测试和[完整的基础测试](03-渠道适配器与消息总线/README.md#channel-tests)，再单跑基础文件的 8 项。接着跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
 
 ## 章节
 
