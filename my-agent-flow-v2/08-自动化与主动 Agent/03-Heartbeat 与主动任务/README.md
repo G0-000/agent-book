@@ -2,7 +2,7 @@
 
 [学习卡 08.3](%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.3.md)
 
-[章节目录](../README.md#章节) · [agent_learning · Heartbeat 与主动决策](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md)
+[章节目录](../README.md#章节) · [agent_learning · 工作记忆与状态背景](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/04_working_memory.md)
 
 **知识点**　心跳是给系统一次检查当前状况的机会。当前任务、状态和节流策略决定这次检查是否产生动作。
 
@@ -12,7 +12,9 @@
 
 ## 把小时预算与完成指纹分开
 
-使用 ProactiveEngine.think 与 execute_initiative 对照“判断”和“执行”两个入口。教学版由串行循环调用 run_if_changed，给它传入同步业务函数；入场先计费，回调正常返回才更新成功指纹。旧 should_run 供只要一次性准入的调用者使用，不向它另行回报执行结果。时间使用同一单调时钟域，状态用有边界的 JSON 编码后再生成指纹。 [Python 3.12 单调时钟](https://docs.python.org/3.12/library/time.html#time.monotonic)
+**谁决定何时检查？** 外部调用者按间隔取状态，串行调用同一个 `Heartbeat` 实例的 `run_if_changed(state, action, now)`。本章用测试逐次传入同一单调时钟上的秒数，组件不会自行定时唤醒。换新实例会丢失内存中的预算和成功指纹。
+
+**谁决定这次要不要执行？** 先比较状态指纹和过去一小时的尝试次数。获准就先记一次尝试，再调用同步的 `action`。异常向外传播，只有正常返回才更新成功指纹。旧入口 `should_run` 传入空动作，适合只判断一次准入，无法跟踪后续业务是否成功。 [Python 3.12 单调时钟](https://docs.python.org/3.12/library/time.html#time.monotonic)
 
 ## 0. 前置与目录结构
 
@@ -24,6 +26,8 @@
 
 - `packages/harness/myagentflow/automation/` 中的 `heartbeat.py`。
 - `tests/chapters/` 中的 `test_ch08_03_heartbeat.py`。
+
+文件头的目录是示意。手写到本章应已有 `store.py` 和 `scheduler.py`，只需新建上列两个文件。`notify.py` 留到 08.4。第二工程仓库里的 `automation/__init__.py` 是包标记，已有就保留，按正文从空目录累建时无需补建。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -38,17 +42,17 @@
 
 fingerprint把关注字段变成稳定摘要，Heartbeat据此决定是否需要进一步工作。加入无关更新时间可能每轮都变化，遗漏关键字段又可能不唤醒；字段选择必须对应用户真正关心的状态。
 
-**带着问题实现：** 相同内容不同键顺序不应触发额外工作，关键字段变化必须触发。唤醒后任务失败要独立记录，不能因为指纹已更新就永久漏掉未完成工作。
+**先预测**　交换字段顺序会改变指纹吗？即使状态变化，预算耗尽时仍须等待。若上次动作失败，下一次检查同一输入时，哪两个条件决定能否重试？
 
 跨章节原理见[《时间调度投递与背压》](../../知识进阶/08-时间调度投递与背压.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
 ## 2. 最小实现 {#implementation}
 
-从 ProactiveEngine 读周期入口，再看 schedule、runner 和 employee_automation。记下普通配置执行与员工值班自动化的入口区别。
+从 EvoFlow 的[员工定时入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/proactive/runner.py#L1750)跟到 [调用 think 的位置](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/proactive/runner.py#L2053)。[think](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/proactive/engine.py#L227) 按角色配置选择处理方式，[execute_initiative](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/proactive/engine.py#L272) 执行已获批准的提议。页首工作记忆资料帮助理解状态选择。下面用本地回调练习节流，不启动员工进程。
 
 ### 2.1 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py` 创建或修改 `should_run`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch08_03_heartbeat.py -q`，确认状态没变不重复跑，总次数不超过每小时上限。
+先将下面的完整模块保存到已有的 `automation/`，再新建 §3.1 的测试文件，最后回到 §3 运行命令。
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/heartbeat.py
 
@@ -115,7 +119,7 @@ class Heartbeat:
 
 用仿写 Heartbeat 对同一数据运行两次，再改变一个字段比较指纹。对照原仓列出员工离线、超预算或需要审批时停止在哪一层。
 
-仿写代码对照见 [`h:automation/heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/heartbeat.py)、[`t:test_ch08_03_heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_03_heartbeat.py)。
+**旧版资料**　`ed842e66` 只有一次性准入入口，缺少 `run_if_changed` 和失败后重试的实验。复建请用本页的完整模块与测试。历史仿写对照见 [`h:automation/heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/heartbeat.py)、[`t:test_ch08_03_heartbeat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_03_heartbeat.py)。
 
 ## 3. 内嵌测试
 

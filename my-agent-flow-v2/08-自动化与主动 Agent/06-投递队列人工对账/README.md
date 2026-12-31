@@ -2,7 +2,7 @@
 
 [学习卡 08.6](%E5%AD%A6%E4%B9%A0%E5%8D%A1-08.6.md)
 
-[本篇目录](../README.md#章节) · [前置 08.5 有界投递队列](../05-有界投递队列与受控退避/README.md) · [下一章 09.1](../../09-产品化与治理/01-Gateway%20与聊天%20API/README.md)
+[本篇目录](../README.md#章节) · [前置 08.5 有界投递队列](../05-有界投递队列与受控退避/README.md) · [下一章 08.7 时隙与持久运行交接](../07-时隙与持久运行交接/README.md)
 
 容量只有 1 格。周一的日报已经发出，渠道在返回收据前断开。周二的日报因此进不了队列。重开 SQLite 仍然满载。怎样在保留周一的业务键、正文和尝试历史的同时，为周二腾出名额？
 
@@ -17,6 +17,15 @@
 08.5 用本地替身模拟这个边界。工作者先提交 running，再调用发送函数，再用第二个事务写收据。远端接受正文与本地提交收据分属两个系统，中间断连可能只丢了确认。替身调用一次后抛出超时，重开仍可观察到 uncertain；再调用 tick 也不会触碰这条记录。重读旧笔记的[常见坑](../../../my-agent-flow/08-自动化与主动Agent/04-通知投递与任务管理.md#常见坑)，把“渠道消息与任务中心状态不一致”具体化为这段窗口。[长任务队列与成本治理](../../../agent-learning/chapter_22_deployment/08_task_queue_cost.md#任务队列方案对比)讨论持久化作业状态；这里保留原行，才能在进程重启后辨认同一次业务意图。
 
 下面的本地决议表与人工入口是教学扩展。HTTP 的幂等语义解释了自动重试所需的前提；仅凭超时，操作者无法推断对端未执行。本实验把两次本地写入放入同一个 SQLite 写事务，一个库只有一个并发写者。资料核对日期为 2026-12-28。[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2) · [SQLite 事务](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
+
+## 先分清两份样本 {#two-samples}
+
+| 实验 | 最后一次已提交的状态 | 重开后能做什么 |
+|---|---|---|
+| [08.5 学习卡](../05-有界投递队列与受控退避/学习卡-08.5.md) 的 `test_worker_exit` 在回调中硬退出 | `running`，还没有写回结果 | 保留占位，`pending(scope)` 查不到这条记录。即使手填快照，`resolve` 也会拒绝 |
+| 本章第三步的 `blocked` 在另一临时库里模拟回执超时 | 回调抛出 `TimeoutError` 后结束，`tick` 捕获异常并提交 `uncertain` | 仍然占位，但能查到本次尝试，接下来可以核证 |
+
+两次实验沿用同一份代码，各自从空库开始。不要把前一条改成后一条，也不要按年龄重发。回调结束只能说明本地调用已返回或抛错，收件事实仍要另查。
 
 ## 谁可以决定，决定什么
 
@@ -188,7 +197,7 @@ my-agent-flow/backend/packages/harness/myagentflow/automation/reconciliation.py
 
 ### 第三步　新建临时库和发送替身
 
-从旧队列开始运行第一条通知，替身先记录调用再模拟超时。这样可以数到真实调用，而非从状态推测次数。用同一个库重开后再构造 Reconciler。
+在新的 `tmp_path` 下用 08.5 的队列发第一条通知。替身先记录调用再抛出超时。重开这个新库，确认下一条仍被拒绝，再构造 `Reconciler`，检查待核列表里恰有一条。这里的 `PROOF` 是测试预设的凭据，文末实验再把待核快照和替身的收件记录逐项比对。
 
 my-agent-flow/backend/tests/chapters/test_ch08_06_reconciliation.py
 
@@ -446,7 +455,7 @@ with TemporaryDirectory() as folder:
 PYTHON
 ```
 
-预期输出 `uncertain sent queued 1`。试着将凭据改为空白，resolve 会抛出 ValueError。用 pending 再查，周一仍待处理；不能用空凭据释放容量。
+预期输出 `uncertain sent queued 1`。依次读作审计中的原状态、核证后状态、周二入队结果和周一的发送次数。反例见下方定向测试中的 `test_incomplete_or_retry`。空凭据会触发 `ValueError`，独立连接仍读到 `uncertain` 和零条审计，第二份仍是 `full`。
 
 2. 执行本章定向测试。
 

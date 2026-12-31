@@ -4,7 +4,7 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 任务定义与独立执行](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_22_deployment/01_deployment_architecture.md)
 
-**知识点**　任务定义保存时间规则、输入和执行目标。调度器选择时刻，执行器记录该次运行的状态和结果。
+**知识点**　定义回答“何时做什么”，运行记录回答“这一次进展到哪里”。本章手动登记开始和结束，下一章再判断何时到期。
 
 **动手观察**　从原仓任务创建追到存储和执行器；用仿写用例区分创建任务与主动运行一次各新增了什么记录。
 
@@ -36,19 +36,19 @@
 
 ### 原理与调用逻辑：定义和运行实例分离
 
-AutomationStore保存任务定义，运行实例保存某个触发时段的状态。修改任务说明不应偷偷改变已经启动实例的输入，应保留执行采用的定义版本或快照。
+`AutomationStore.add` 把名称、cron、提示词和开关存入 `automations`。`begin_run` 在 `runs` 另开一行，保存运行 ID、任务 ID、状态和起止时间，结束时间先留空。`finish_run` 只更新状态和结束时间。这里没有保存计划分钟、定义版本、输入快照或业务输出。
 
-**带着问题实现：** 创建、禁用、更新后分别检查下一次运行和旧实例。保存定义不等于已启动执行，也不等于未来结果已投递。
+**先预测**　停用后，遍历 `enabled()` 和显式调用 `begin_run(id)` 各会多几行？如果后来改写提示词，单凭这张历史表还能还原昨天的输入吗？[08.7](../07-时隙与持久运行交接/README.md) 在独立的求和实验里保存配置版本和整数快照。
 
 跨章节原理见[《时间调度投递与背压》](../../知识进阶/08-时间调度投递与背压.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
 
 ## 2. 最小实现 {#implementation}
 
-原仓从 automation_task_create 读定义写入，再跟 automation_repositories 和 automation_runner。对应地，从 run 路由找手动触发与历史读取入口。
+在 EvoFlow 中分别读[创建任务](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/automation_scheduler.py#L357)、[手动运行](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/automation_scheduler.py#L598)和[查询历史](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/automation_scheduler.py#L330)。再看[运行记录入库](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/automation_repositories.py#L445)时怎样保存输出与错误。下面只练习登记，测试中的 `ok` 由调用者传入。
 
 ### 2.1 本章实现步骤
 
-按顺序完成：在 `my-agent-flow/backend/packages/harness/myagentflow/automation/store.py` 创建或修改 `begin_run`，将紧接着的代码写入该模块；从 `my-agent-flow/backend` 目录运行 `uv run pytest tests/chapters/test_ch08_01_automation.py -q`，确认运行结果落库；停用的自动化不再出现在 enabled()。
+先在已有的 `myagentflow` 下创建 `automation/` 目录，保存下方完整模块。再保存 §3.1 的测试文件，最后回到 §3 运行命令。
 
 my-agent-flow/backend/packages/harness/myagentflow/automation/store.py
 
@@ -106,9 +106,9 @@ class AutomationStore:
         self._conn.commit()
 ```
 
-用仿写 AutomationStore 增加任务、执行一次、读取历史、禁用后重试。记录定义与运行记录各有哪些字段。
+沿测试读两次登记。第一次的 `ok` 在停用后保留，第二次显式登记得到另一个运行 ID，状态为 `running`。
 
-仿写代码对照见 [`h:automation/store.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/store.py)、[`t:test_ch08_01_automation.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_01_automation.py)。
+**旧版资料**　`ed842e66` 的测试止于停用后的空列表。复建请用本页完整代码，保留 §3.1 的历史回读和第二次登记断言。历史仿写对照见 [`h:automation/store.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/automation/store.py)、[`t:test_ch08_01_automation.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch08_01_automation.py)。
 
 ## 3. 内嵌测试
 

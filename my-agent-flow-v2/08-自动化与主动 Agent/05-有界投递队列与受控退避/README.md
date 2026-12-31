@@ -35,7 +35,7 @@
 
 稳定键表示同一次业务意图，例如日报的计划日期和规则版本；范围由工作区、账号、渠道和收件人组成。一个范围一个键只接受第一份正文。相同请求即使满载仍返回 duplicate，改变正文返回 conflict。终态释放活动名额，但历史仍占磁盘，本章没有历史清理或字节配额。队列容量也不控制多个数据库的总并发。
 
-发送前要在一次写事务里选一条已到期记录，递增 attempt，提交 running 后才调用发送函数。网络等待不持有写锁。回执更新要求 id、状态和 attempt 同时匹配；本章没有租约续领或异步回调 API。确认丢失时，数据库无法证明对端没收到。人工应先比对稳定键、范围、对端收据，再决定如何处置；本章先保留只读观察，下一章[08.6 投递队列人工对账](../06-投递队列人工对账/README.md)再实现显式决议。[SQLite 事务与单写者，核对于 2026-12-28](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
+发送前要在一次写事务里选一条已到期记录，递增 attempt，提交 running 后才调用发送函数。网络等待不持有写锁。回执更新要求 id、状态和 attempt 同时匹配；本章没有租约续领或异步回调 API。确认丢失时，数据库无法证明对端没收到。人工应先比对稳定键、范围、对端收据，再决定如何处置；本章先保留只读观察。[08.6 投递队列人工对账](../06-投递队列人工对账/README.md)只受理已写回的 `uncertain`。硬退出遗留的 `running` 继续占位，下一章会另建一份回调已结束的超时样本。[SQLite 事务与单写者，核对于 2026-12-28](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
 
 ## 时间、抖动与失败分类
 
