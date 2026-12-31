@@ -18,11 +18,31 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **读写共有一个判断。** 工作区一致仅说明属于同一资源范围，还要比较会话属主。动作是第二道上限，只读凭证即使属于本人也不能发言。身份无效返回 401；只读凭证写入返回 403；不可见与不存在均返回 404。列表先在 SQL 内连接归属表并限定主体，再排序和分页。否则其他人的记录会挤掉本页条目。
 
-**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属，读取历史，让模型生成，然后在写事务中复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。数据库拒绝与模型已生成后的并发冲突具有不同的副作用。
+**跟进一次列表查询。** 在 EvoFlow 的 [list_chat_sessions](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L445) 找到 `_session_acl_kwargs(request)`，再看无搜索词时传给 `list_sessions_for_ui` 的作用域、页长和偏移量。下面用私有会话练习这个约束。受保护的纯文本问答、整轮提交和下表的 502 约定属于课程扩展，不能据此推断上游的响应。
+
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。数据库拒绝与模型已生成后的并发冲突具有不同的副作用。
+
+### 哪些内容可以进入下一轮 {#final-answer}
+
+假设 Alice 问“查到了吗”，模型返回“正在查资料”。相同的文字可能带一条待执行的工具调用，也可能带一条参数解析失败的调用。只查 `content` 的类型会漏掉两者。只查 `tool_calls` 也会漏掉后者。把过程文字写成历史，下一轮就会看到一问一答，误以为查询已经结束。
+
+先回看[第二工程基线](../../03-工具与行动/03-stage-baseline.md)中 `packages/harness/myagentflow/runtime/streaming.py` 的 `final_text`。它检查一条完整的 `AIMessage`。两个调用列表都要为空，`content` 必须是字符串，且 `content.strip()` 不能是空串。判空后返回原文，避免误删缩进或换行。这个约束只判断回复的形态，无法判断事实是否正确。
+
+下面让有写权限的属主向新会话提问。表中假定没有其他写者，`\n` 表示一个换行符。最后一列是同一会话再次提问时模型实际收到的消息。
+
+| 第一次调用的返回 | HTTP | 新增消息 | 第二次调用的输入 |
+| --- | --- | --- | --- |
+| `"  完成\n"`，没有工具调用 | 200，原文 | 用户和助手各一行 | 首问、原答、下一问 |
+| 文本块列表 | 502 | 0 | 仅下一问 |
+| “正在查资料”带 `tool_calls` | 502 | 0 | 仅下一问 |
+| 两个空格 | 502 | 0 | 仅下一问 |
+| “正在查资料”带 `invalid_tool_calls` | 502 | 0 | 仅下一问 |
+
+本入口不执行工具，也不把结构化内容强转成字符串。模型已经运行过，502 只能保证这次没有追加问答。已提交的历史保持原样。09.1 的本地流式入口需要先登记问题以便恢复，这里把问题和回答放在同一笔事务中，失败时两行一起舍弃。
 
 **从旧笔记走到实测。** v1 的 Principal/ACL/Workspace 图给出了主体到资源的阅读顺序。旧笔记《敏感数据保护》的“数据最小化原则”在这里落到两个决定：健康检查只给存活状态，产物 API 只返回登记的元数据。权限测试再断言拒绝分支没有读取 saver、调用模型或工具、写入数据库。[旧版身份章](../../../my-agent-flow/11-身份组织与运维治理/01-Principal-ACL与Workspace.md) · [敏感数据保护](../../../agent-learning/chapter_21_security/04_data_protection.md)
 
-以上源码和资料于 2026-12-28 核对。框架、校验库和事务语义分别见 [FastAPI HTTPBearer](https://fastapi.tiangolo.com/reference/security/#fastapi.security.HTTPBearer)、[PyJWT decode](https://pyjwt.readthedocs.io/en/stable/api.html#jwt.decode) 和 [SQLite 事务](https://www.sqlite.org/lang_transaction.html)。
+原有资料核对日期为 2026-12-28，列表调用与教学工程终态约定复核于 2027-01-01。框架、校验库和事务语义分别见 [FastAPI HTTPBearer](https://fastapi.tiangolo.com/reference/security/#fastapi.security.HTTPBearer)、[PyJWT decode](https://pyjwt.readthedocs.io/en/stable/api.html#jwt.decode) 和 [SQLite 事务](https://www.sqlite.org/lang_transaction.html)。
 
 ## 2. 文件和实现顺序 {#implementation}
 
@@ -35,6 +55,7 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 - `pyproject.toml` 加入凭证验证依赖。
 - `packages/harness/myagentflow/authz/acl.py` 与 `session_access.py` 定义动作判断、归属和事务；`persistence/db.py` 装配表结构。
+- 沿用 `packages/harness/myagentflow/runtime/streaming.py` 中的 `final_text`，无需新建流式接口。
 - `app/gateway/entry_auth.py` 验证主体，`protected.py` 声明公开与私有入口，`main.py` 在启动时选择模式。
 - `tests/chapters/test_ch11_01_acl.py` 保留组件断言，`test_entry_auth.py` 从 HTTP 入口贯穿上述层。
 
@@ -71,7 +92,7 @@ def can(principal: str, roles: dict[str, str], resource: Resource, action: str) 
 
 ### 2.2 安装校验库，再登记归属
 
-按差异修改已有项目声明，保留原依赖。保存后在 backend 执行 `uv sync --group dev`。
+本章三处差异只展示局部片段，请按未改动的上下文定位，不要把片段行号当作全文件行号。先修改已有项目声明，保留原依赖。保存后在 backend 执行 `uv sync --group dev`。
 
 `my-agent-flow/backend/pyproject.toml`
 
@@ -336,7 +357,13 @@ def current_actor(
 
 ### 2.4 只挂载完成归属检查的能力
 
-跟一次 `POST /api/chat`：Turn 校验输入 → current_actor 验证凭证 → require_session 判断资源和动作 → 读最近 50 条消息 → 调用文本模型 → commit_turn 保存两行。产物入口在 require_session 后读取指定检查点。公开分享允许持链接者读取当时的快照；缺快照的旧链接返回 410，冻结的空数组仍然有效。这里关闭分享管理，已有链接由可信管理员离线撤销。
+新建下面的文件，先写导入和只读路由，再写 `submit_turn`，最后接分享与工厂。用一笔 `POST /api/chat` 追踪三步。
+
+1. 框架将 `thread_id` 和 `text` 解析成 `Turn`，由 `current_actor` 提供主体。`require_session` 先判写权限和归属，拒绝时不调模型。
+2. 锁内取最近 50 条消息，锁外按角色恢复历史，把本次问题追加一次，调用 `invoke`。`final_text(reply)` 只校验这一次返回。只捕获校验的 `ValueError`，把它转为 502，立即退出。
+3. 将生成前的末序号、原问题、通过校验的原文交给 `commit_turn`。归属变化返回 404，序号冲突返回 409。成功才返回含 `thread_id` 和 `text` 的 JSON。
+
+产物入口在 require_session 后读取指定检查点。公开分享允许持链接者读取当时的快照；缺快照的旧链接返回 410，冻结的空数组仍然有效。这里关闭分享管理，已有链接由可信管理员离线撤销。
 
 `my-agent-flow/backend/app/gateway/protected.py`
 
@@ -364,6 +391,7 @@ from myagentflow.collab.export import render_json, render_markdown
 from myagentflow.models.factory import create_chat_model
 from myagentflow.persistence.chat_message_repositories import list_messages
 from myagentflow.persistence.db import db_connection_lock
+from myagentflow.runtime.streaming import final_text
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.gateway.entry_auth import current_actor, signing_key
@@ -454,18 +482,21 @@ def submit_turn(body: Turn, actor: Actor) -> dict:
         roles[r["role"]](content=r["content"]) for r in rows if r["role"] in roles
     ]
     reply = create_chat_model().invoke([*history, HumanMessage(content=body.text)])
-    if not isinstance(reply.content, str) or getattr(reply, "tool_calls", None):
-        raise HTTPException(502, "当前入口只接受文本回答")
+    # 只把终态校验失败映射为 502。模型调用和数据库错误各自处理。
+    # final_text 拒绝空白、非文本和两种工具调用，成功时返回未裁剪的原文。
+    try:
+        answer = final_text(reply)
+    except ValueError:
+        raise HTTPException(502, "当前入口只接受已完成的非空文本回答") from None
+    # 至此才能尝试整轮提交。事务内仍要核对归属和生成前读到的序号。
     seq = rows[-1]["seq"] if rows else 0
     try:
-        committed = access.commit_turn(
-            actor, body.thread_id, seq, body.text, reply.content
-        )
+        committed = access.commit_turn(actor, body.thread_id, seq, body.text, answer)
     except PermissionError:
         raise HTTPException(404, "会话不可见") from None
     if not committed:
         raise HTTPException(409, "会话已更新，请刷新消息后重试")
-    return {"thread_id": body.thread_id, "text": reply.content}
+    return {"thread_id": body.thread_id, "text": answer}
 
 
 def public_snapshot(token: str) -> tuple[str, list]:
@@ -957,30 +988,145 @@ def test_pre_upgrade_database(lab, monkeypatch, tmp_path):
     )
 ```
 
-工作目录为 `my-agent-flow/backend`。两个测试文件都在本章创建；到这里即可独立验收。
+### 3.1 保住原有 9 项
+
+在 `my-agent-flow/backend` 运行两个文件，预期 9 项通过。先确认身份、工作区、迁移、旧序号冲突和快照仍受保护。这一步使用正常的模型替身，还没有检查坏回答。
 
 ```bash
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-预期 9 项通过。想看到每个拒绝分支的状态和计数差，用 pytest 的 -s 开关运行 HTTP 测试。再运行累计回归。
+### 3.2 保持合法身份，只换模型返回
+
+在同一测试文件末尾追加下面的参数化测试，保留前面的夹具和断言。先让 `new(lab)` 经工厂创建真实会话，再用 `invoke` 记录两次输入。把历史接口看到的行和另一个只读 SQLite 连接看到的行分别与预期比较。只看 HTTP 状态会漏掉先写一半再报错的情形，只看库又不能证明下轮真的用了这些消息。
+
+追加 `my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+@pytest.mark.parametrize(
+    "reply, status",
+    [
+        pytest.param(AIMessage(content="  完成\n"), 200, id="valid"),
+        pytest.param(
+            AIMessage(content=[{"type": "text", "text": "部分"}]), 502, id="blocks"
+        ),
+        pytest.param(
+            AIMessage(
+                content="正在查资料",
+                tool_calls=[{"name": "lookup", "args": {}, "id": "c1"}],
+            ),
+            502,
+            id="pending",
+        ),
+        pytest.param(AIMessage(content="  "), 502, id="blank"),
+        pytest.param(
+            AIMessage(
+                content="正在查资料",
+                invalid_tool_calls=[{"name": "lookup", "args": "{", "id": "c2"}],
+            ),
+            502,
+            id="invalid",
+        ),
+    ],
+)
+def test_protected_final_answer(lab, tmp_path, monkeypatch, reply, status):
+    """每例新建一个会话。第一轮检验能否提交，第二轮检验模型真正读到了什么。"""
+    from contextlib import closing
+
+    key = new(lab)
+    owner = headers(lab.key)
+    inputs = []
+
+    def invoke(messages):
+        # 当场复制角色和正文，防止下一轮改动消息对象后掩盖首轮输入。
+        inputs.append([(m.type, m.content) for m in messages])
+        return reply if len(inputs) == 1 else AIMessage(content="第二轮完成")
+
+    monkeypatch.setattr(protected.create_chat_model.return_value, "invoke", invoke)
+
+    def send(text):
+        return lab.client.post(
+            "/api/chat", headers=owner, json={"thread_id": key, "text": text}
+        )
+
+    def check_rows(expected):
+        # HTTP 检查读者能看到什么。另开只读连接确认真实提交，不能复用写连接。
+        response = lab.client.get(f"/api/sessions/{key}/messages", headers=owner)
+        assert response.status_code == 200
+        rows = response.json()["messages"]
+        assert [(r["seq"], r["role"], r["content"]) for r in rows] == expected
+        uri = (tmp_path / "app.sqlite").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            actual = db.execute(
+                "SELECT seq, role, content FROM chat_messages "
+                "WHERE thread_id = ? ORDER BY seq",
+                (key,),
+            ).fetchall()
+        assert actual == expected
+
+    check_rows([])
+    first = send("首问")
+    assert first.status_code == status
+    assert inputs == [[("human", "首问")]]
+    history = []
+    context = []
+    if status == 200:
+        # 用常量核对首尾空白。若用模型返回值本身做期望，原地裁剪也可能漏检。
+        assert first.json() == {"thread_id": key, "text": "  完成\n"}
+        history = [(1, "user", "首问"), (2, "assistant", "  完成\n")]
+        context = [("human", "首问"), ("ai", "  完成\n")]
+    check_rows(history)
+    assert lab.calls["tool"] == 0
+
+    # 失败后继续问同一个会话，合法新轮应从序号 1 开始，成功对照则从 3 开始。
+    second = send("下一问")
+    assert second.status_code == 200 and second.json()["text"] == "第二轮完成"
+    assert len(inputs) == 2 and inputs[1] == context + [("human", "下一问")]
+    seq = len(history) + 1
+    check_rows(
+        history + [(seq, "user", "下一问"), (seq + 1, "assistant", "第二轮完成")]
+    )
+    assert lab.calls["tool"] == 0
+```
+
+### 3.3 逐层核对结果
+
+1. 仍在 `my-agent-flow/backend`，先看 5 个样本名。每例都要走第二轮，工具调用总数始终为零。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_protected_final_answer -v
+```
+
+2. 重跑两个文件，预期原 9 项与新增 5 项合计 14 项。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+3. 回归当前手写工程，09.3 的 260 项加上本章 14 项，累计 274 项。固定篇分支另用配套正文。
 
 ```bash
 uv run pytest -q
 ```
 
+**做一次对照。** 临时把 `answer = final_text(reply)` 改成 `answer = final_text(reply).strip()`，重跑第 1 步。`valid` 应在响应原文比较处失败。还原后再确认五项通过。
+
+**排错。** 若 `blank` 或 `invalid` 返回 200，先查受保护工厂和 `final_text`，尤其是是否仅检查了 `tool_calls`。若 502 后仍有消息，检查是否把写入提前到校验前。若两处回读都是空而下一轮多带了首问，查看构建 `history` 时是否混入上次请求对象。若第二轮只有新问题却从序号 3 开始，检查当前会话和实际写库路径。
+
 ## 4. 启用、迁移与使用边界
 
 **本地学习。** 默认 local 仅供单个可信操作者在环回地址使用。受保护学习服务使用独立的数据库和数据目录，两种模式不同时开放同一份数据。启动前设置 `MYAF_GATEWAY_MODE=protected`，将本次练习生成的高熵签发密钥注入 `MYAF_GATEWAY_KEY`。可用 `secrets.token_urlsafe(32)` 在自己的练习进程生成；密钥不得发给调用者。签发端按照上面测试的 headers 函数设置 sub、workspace、read/write、短期 exp、固定 iss 和 aud，使用 PyJWT 签名，客户端仅在 Authorization Bearer 中携带所得令牌。真实项目选择 `config.offline.yaml`，逐章复建工程使用阶段基线的 stub 配置。设好独立的 `MYAF_DB_PATH`、`MYAF_DATA_DIR` 后，在 backend 用 `uv run uvicorn app.gateway.main:app --host 127.0.0.1` 启动。模式拼错或受保护模式缺密钥会在启动时失败。
 
-**最短使用顺序。** 作者先送 `POST /api/sessions` 和空 JSON 对象，201 的 thread_id 决定资源。再向 `POST /api/chat` 提交 thread_id 和 text，200 的 text 是回答；用同一身份读取 messages 与 artifacts。其他用户或同用户在别的工作区读到 404。尝试把作者凭证换成只读凭证，列表仍能读，追加消息应变为 403。模型返回非文本或工具调用会终止该轮，数据库不追加消息。程序拒绝前后台共用的宿主工具。
+**最短使用顺序。** 作者先送 `POST /api/sessions` 和空 JSON 对象，201 的 thread_id 决定资源。再向 `POST /api/chat` 提交 thread_id 和 text，200 的 text 是回答；用同一身份读取 messages 与 artifacts。其他用户或同用户在别的工作区读到 404。尝试把作者凭证换成只读凭证，列表仍能读，追加消息应变为 403。模型返回非文本、纯空白、待执行或解析失败的工具调用时，入口返回 502，不追加用户或助手消息，不执行工具。
 
 **旧库练习。** 停止写入，在临时副本上核对会话 ID、工作区、原始所有者和数据来源。由管理员调用 `assign_legacy({"已核实的会话ID": ("工作区", "用户")})`；保留没有可靠归属的历史行。映射缺行或撞上已有不同归属会回滚整批，同一映射可重放。上线前需要独立备份和迁移审核；本章仅实际验证临时库。匿名分享凭证相当于读授权：只有有效且持有冻结快照的链接可读或导出；过期、吊销和未冻结的历史分享全部拒绝。
 
 | HTTP 边界 | 受保护模式可观察结果 |
 | --- | --- |
 | 健康检查、会话列表、建会话 | 匿名仅能取得健康状态；列表按工作区与属主过滤再分页；写凭证才能新建 |
-| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天按动作和版本提交 |
+| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答 |
 | 分享查看和导出 | 两处均调用 public_snapshot，仅持有效快照链接可读 |
 | 本地聊天取消、兼容聊天、渠道、审批、设置与 CUA | 均未挂载，返回 404；本地与课程各阶段已有的接口见对应篇章 |
 | 分享创建、按线程或凭证撤销 | 受保护 HTTP 未挂载；路径存在但方法未开放时返回 405 |
