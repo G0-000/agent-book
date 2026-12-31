@@ -1,114 +1,73 @@
 # 第 05.5 章　产物、事项与反思
 
-[篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 05.5](./学习卡-05.5.md)** · 上一章：[05.4 异步抽取与更新队列](../04-异步抽取与更新队列/README.md) · 下一章：[06.1 文档解析与切块](../../06-知识库与代码理解/01-文档解析与切块/README.md)
+[篇章目录](../README.md#_1-功能与知识点) · [学习卡 05.5](./学习卡-05.5.md) · [上一章 05.4](../04-异步抽取与更新队列/README.md) · [下一章 06.1](../../06-知识库与代码理解/01-文档解析与切块/README.md)
 
-**一句话**：会话留下的不只是聊天记录：产物（文件/链接）登记一次，事项按 open → in_progress → done 流转，反思带来源可回查。
-
-本章**新建 1 个模块**，收口线从 210 涨到 **213 passed**。
+一份报告已经生成，登记成功后程序却没收到回执。用户重试，同时另一个进程也在登记。它们应该拿到哪个 ID？先跟踪上游面板，再给自己的 SQLite 实现写下判断标准。
 
 ## 0. 前置与目录结构
 
-**前置**：04.1 的连接。
-
-**本章结束后你能**：
-
-- 登记产物并看到重复登记不重复
-- 走完事项状态机并说出 open → done 为什么被拒
-- 写反思并按时间倒序读回
-
-**本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建，✏️ 修改，✅ 已有）
+承接 04.1 的 SQLite 连接和 [05.1 的写事务与保存点](../01-长期记忆写入：atom%20与%20namespace/00-写事务与保存点.md)。从 05.4 结束时的工程继续。下列三个新文件按顺序创建，已有的 `transaction.py` 保持原样。
 
 ```text
-packages/harness/agentflowbot/memory/
-└── ⏩ assets.py                   artifacts / items / reflections / AssetStore
-tests/memory/
-└── ⏩ test_ch05_05_assets.py      3 个用例
+AgentFlowBot/backend/
+├── packages/harness/agentflowbot/memory/
+│   ├── transaction.py                    已有，提供 write_scope
+│   └── assets.py                         新建，三张表与 AssetStore
+└── tests/memory/
+    ├── test_ch05_05_assets.py             新建，三项基础行为
+    └── test_artifact_registration.py     新建，十一项登记回归
 ```
-
-| # | 文件 | 干什么 | 对应 EvoFlow |
-|---|---|---|---|
-| 01 | `assets.py` | 三张表与 `AssetStore`：产物、事项状态机、反思 | `memory/facade.py` 的资产段落 |
-| 2 | `test_ch05_05_assets.py` | 3 个用例 | 无 |
 
 ## 1. 功能与知识点
 
-### 知识点
+[从 EvoFlow 的面板入口读起](./01-资产登记.md#upstream)。上游先生成或沿用产物 ID，再按会话、线程和 ID 更新。这里练习更小的接口，先指定四个字符串 `thread_id、kind、name、ref` 共同代表一次登记的业务身份。
 
-| 知识点 | 体现在 | 为什么 |
-|---|---|---|
-| 状态机显式化 | `TRANSITIONS = {open: {in_progress, cancelled}, ...}` | open 直接 done 是漏步骤，数据层就该拒 |
-| 产物幂等 | `UNIQUE(thread_id, ref)` | 同一文件多次产出只登记一次 |
-| 反思带来源 | `source` 字段 | 没有来源的反思无法复核 |
-
-### 两个取舍
-
-| 取舍 | 本章选择 | 代价 | 什么时候换 |
-|---|---|---|---|
-| 状态机 vs 自由状态字符串 | 状态机 | 新增状态要改表 | 需要时扩 |
-| 反思排序 | created_at + rowid | 同一时刻写入靠 rowid | — |
+- **业务身份**决定两次请求是否相同。线程、类型、名称、引用只要有一个改变，就新建一行。路径按原字符串比较。
+- **主键**让别人能引用一行。两个随机 ID 可以各自合法，却代表同一次请求。业务唯一约束能阻止这类重复，但给含旧重复的表直接建四列唯一索引会失败。
+- **并发窗口**出现在先查后插之间。A 查空，B 也查空，随后都插入。把检查和写入交给同一条 SQLite 写语句，在事务结束前读回真正落表的 ID。已有重复行保留，重试取创建时间最早、同刻 ID 最小的一行。
 
 ## 2. 最小实现 {#implementation}
 
-### 2.1 步骤
-
-| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
-|---|---|---|---|
-| 1 | 建表 | 三张表 | `memory/facade.py` |
-| 2 | `add_artifact` | 同 thread 同 ref 不重复 | — |
-| 3 | 事项状态机 | 非法转移 ValueError | — |
-| 4 | `add_reflection/reflections` | 按 created_at 倒序 | — |
-| 5 | 3 个用例 | 213 passed | — |
-
-### 2.2 文件页
-
-| 文件 | 页 | 关键符号 |
-|---|---|---|
-| `assets.py` | [01 资产登记](./01-资产登记.md) | `AssetStore.add_artifact/list_artifacts/open_item/transition_item/get_item/open_items/add_reflection/reflections` |
-| `test_ch05_05_assets.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
+1. 在 [01 资产登记](./01-资产登记.md#write) 分条建表，跟着 `add_artifact` 走完一次条件插入与回读，再用 `list_artifacts` 按线程和类型核查。
+2. 同一文件里用 `open_item → transition_item → get_item` 跟踪未完事项。`open_items` 只列 open 和 in_progress。通过 `add_reflection → reflections` 记录并回看经验。
+3. 在 [02 测试](./02-测试-3个用例.md) 先写三项基础测试，再增加两个连接、重开、旧库、锁和回滚的测试。按[学习卡](./学习卡-05.5.md)只改一个参数，预测行数。
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（3 个用例）
-
-| # | 用例 | 挡什么错 | 关键断言 |
-|---|---|---|---|
-| 1 | `test_artifacts_are_registered_once` | 重复登记 | 两次 add 返回同一 artifact_id |
-| 2 | `test_item_state_machine` | 非法转移通过 | open → done 抛 ValueError；取消后不计入 open_items |
-| 3 | `test_reflections_keep_source` | 反思丢来源 | source 字段保留；limit 生效 |
-
-**210 + 3 = 213 passed**。
+| 观察对象 | 怎么判断 |
+|---|---|
+| 产物 | 串行重试、两个连接交错、两个线程同时出发，成功提交后 ID 一致，独立进程只读到一行 |
+| 旧库 | 原 ID、创建时间和指向各行的引用全部保留，历史重复可诊断 |
+| 事务 | 外层能决定提交或回滚，拒写和锁冲突向调用方报错 |
+| 事项 | open 直接到 done 抛 ValueError，缺失 ID 抛 KeyError，取消后从未完列表消失 |
+| 反思 | 限制条数，取回来源集合。原用例未断言同刻顺序，代码按时间和 rowid 倒序 |
 
 ## 4. 验收
 
+在自己累建的 `AgentFlowBot/backend` 依次执行。
+
+1. 本章定向，预期 14 项通过。
+
 ```bash
-cd /Users/main/AgentFlowBot/backend
-make test      # 本章累计 213 项
+.venv/bin/python3.12 -m pytest tests/memory/test_ch05_05_assets.py tests/memory/test_artifact_registration.py -q
+```
+
+2. 回归至本章，预期 223 + 3 + 11 = **237 项**。含后续章节的工程会收集更多用例。
+
+```bash
+make test
+```
+
+3. 静态检查，预期通过。
+
+```bash
 make lint
 ```
 
-### 4.1 施工进度
-
-| 步 | 状态 | 证据 |
-|---|---|---|
-| 1 建表 | ✅ | 三张表 |
-| 2 `add_artifact` | ✅ | 同 thread 同 ref 不重复 |
-| 3 事项状态机 | ✅ | 非法转移 ValueError |
-| 4 `add_reflection/reflections` | ✅ | 按 created_at 倒序 |
-| 5 3 个用例 | ✅ | 213 passed |
+[固定第五篇](../../按篇检出代码.md)保留当时的 210 → 213 项和旧登记实现。新增并发测试只随当前正文提供。
 
 ## 5. 完整化与边界
 
-### 5.1 坑：排序只按 `created_at`
+独立连接使用新版登记方法时，从无重复的库开始，同参成功重试只留一行。外层事务最终回滚时，本次新增 ID 也会消失。共享一条连接需调用方串行化。事项和反思写方法仍会自行提交，别把它们混入调用者需要整体回滚的批次。
 
-同一毫秒写入两条反思，顺序不稳定。**规则**：时间戳后加 `rowid` 作第二排序键。
-
-### 5.2 本章不做
-
-| 不做 | 为什么 | 谁做 |
-|---|---|---|
-| 产物内容存库 | 只存引用 | 文件内容走 02.1 落盘 |
-| 事项负责人 | 单用户 | 按需 |
-
-### 5.3 下一章依赖
-
-06 篇转向知识库：切块、向量、三元组、代码索引；本章的 `artifacts.ref` 可以指向 06 篇索引过的文档。
+06.1 需要读取原文后再切块。登记路径不会检查文件、保存副本或自动触发索引。内联文字则可以直接放进 `ref`。
