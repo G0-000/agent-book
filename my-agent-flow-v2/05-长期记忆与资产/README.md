@@ -12,7 +12,7 @@
 git switch 篇05-长期记忆与资产
 ```
 
-2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 213 项通过。
+2. 进入该分支的 `backend` 目录，运行全部离线回归。固定版为 213 项。
 
 ```sh
 uv run --locked pytest -q
@@ -20,7 +20,7 @@ uv run --locked pytest -q
 
 **一句话**：记忆是一行行带 namespace 的 atom：按关键词召回、按预算裁剪后注入 prompt；重复的合并、冲突的降权、长期不用的衰减归档；抽取放进队列由 worker 消费；产物和事项单独登记。
 
-在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。从固定分支读到本篇末是 213 项。若按当前正文保留 [04.4 的三项新增回归](../04-运行状态与持久化/04-分享、导出与一致性/README.md#implementation)，下表每章累计数加 3，篇末共 216 项。
+在第一工程 `AgentFlowBot/backend` 累建记忆存储、召回、治理、队列与资产，并新增共享事务边界和合并事件模块。固定版未包含空范围修复。按当前正文从空目录写来，保留 [04.4 的三项新增回归](../04-运行状态与持久化/04-分享、导出与一致性/README.md#implementation)，再加入 [05.2 的十项范围测试](./02-召回、快照与注入/02-测试-3个用例.md#scope-test)，篇末实测 **226 项**。下表分列两个版本。
 
 ## 0. 前置与目录结构
 
@@ -47,7 +47,7 @@ AgentFlowBot/backend/
 │   ├── ⏩ consolidate.py                   05.3 合并 / 冲突 / 衰减归档
 │   ├── ⏩ queue.py                         05.4 memory_jobs / MemoryWorker
 │   └── ⏩ assets.py                        05.5 artifacts / items / reflections
-└── tests/memory/                          本篇 12 个测试文件，57 个用例
+└── tests/memory/                          当前正文新增 13 个测试文件，67 个用例
 ```
 
 ## 1. 功能与知识点
@@ -55,20 +55,20 @@ AgentFlowBot/backend/
 | 章 | 功能 | 一句话知识点 |
 |---|---|---|
 | [05.1 长期记忆写入：atom 与 namespace](./01-长期记忆写入：atom%20与%20namespace/README.md) | `MemoryStore.upsert_atom()` 同抽屉同内容去重；置顶优先、优先级降序 | atom 带 namespace 落库；重复写只更新 |
-| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `MemoryRecall.recall()` 未置顶的零分行不召回；`memory_block()` 装不下从末尾丢非置顶 | 读回候选摘要；内存快照保留裁剪 ID，持久快照记录选中 ID |
+| [05.2 召回、快照与注入](./02-召回、快照与注入/README.md) | `None` 查全部，`[]` 不查，指定项目只查所列范围。范围内再排序、裁剪 | 置顶不能越过范围。空结果不触碰行、不新增快照、不给提示添加记忆 |
 | [05.3 巩固、冲突与治理](./03-巩固、冲突与治理/README.md) | `merge_duplicates` / `resolve_conflict` / `settle_decay` | 合并重复项；降权后用 05.2 对照异分、同分与零分；两轮间被用过不衰减；活力 ≤ 0.25 归档 |
 | [05.4 异步抽取与更新队列](./04-异步抽取与更新队列/README.md) | `MemoryQueue` + `MemoryWorker.tick()` | 两 worker 按租约接管；旧令牌拒写；同任务的 atom 与 done 一次提交 |
 | [05.5 产物、事项与反思](./05-产物、事项与反思/README.md) | `AssetStore` 三张表；事项状态机 | 产物登记一次；open → in_progress → done；反思带来源 |
 
 ## 2. 运行与验收
 
-1. 在第一工程 `AgentFlowBot/backend` 运行来源、召回、合并和队列的新增用例，预期 39 项通过。
+1. 在第一工程 `AgentFlowBot/backend` 运行当前正文的来源、召回、合并和队列回归，原 39 项加上 10 项范围测试，预期 49 项通过。
 
 ```bash
-uv run pytest tests/memory/test_memory_source.py tests/memory/test_memory_budget.py tests/memory/test_recall_source.py tests/memory/test_merge_audit.py tests/memory/test_queue_source.py tests/memory/test_queue_recovery.py -q
+.venv/bin/python3.12 -m pytest tests/memory/test_recall_scope.py tests/memory/test_memory_source.py tests/memory/test_memory_budget.py tests/memory/test_recall_source.py tests/memory/test_merge_audit.py tests/memory/test_queue_source.py tests/memory/test_queue_recovery.py -q
 ```
 
-2. 完成 05.5 后，在同目录回归本工程全部章节。
+2. 完成 05.5 后，在同目录回归本工程全部章节，预期 226 项通过。
 
 ```bash
 make test
@@ -80,19 +80,19 @@ make test
 make lint
 ```
 
-| 章 | 验收看到什么 | 固定版累计 |
-|---|---|---|
-| 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 163 项 |
-| 05.2 | 依次按 pin、分数、priority 排序；未置顶的零分行被排除；软目标，最后一条或剩余置顶可超额；内存快照记录 dropped_ids；seq=1 | ✅ 179 项 |
-| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 193 项 |
-| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 210 项 |
-| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 213 项 |
+| 章 | 验收看到什么 | 固定版累计 | 当前正文累计 |
+|---|---|---|---|
+| 05.1 | 来源与旧字段读回，外层回滚不提前提交；同内容仍返回已有 ID | ✅ 163 项 | 166 项 |
+| 05.2 | 当前正文先限定范围，再按 pin、分数、priority 排序。观察裁剪 ID、旧快照和实际组装的提示 | ✅ 179 项 | 192 项 |
+| 05.3 | 按 pin 与 priority 选保留方，带原始来源的事件随删除提交；可分页并跨轮回查 | ✅ 193 项 | 206 项 |
+| 05.4 | 硬退出后到期接管，半批 atom 回滚；按已删端点追到真实 job_id 或调用者的消息引用 | ✅ 210 项 | 223 项 |
+| 05.5 | 两次 add 返回同一 artifact_id；open → done 抛 ValueError；取消后不计入 open_items | ✅ 213 项 | 226 项 |
 
 ## 3. 与 EvoFlow 的差异（记账）
 
 | 项 | EvoFlow（v1.3.70 / 1.4.0） | 本篇 | 何时补 |
 |---|---|---|---|
-| 召回打分 | `memory/store.py:33 _keyword_search_terms` + 模型/embedding | 关键词二元组命中数 | 06 篇有向量索引可换 |
+| 召回打分 | [`memory/facade.py:249 recall`](./02-召回、快照与注入/01-召回与快照.md#scope) 按范围检索，尝试融合关键词与向量 | 范围内按命中查询词项比例打分 | 06 篇有向量索引可换 |
 | 衰减 | `memory/consolidate.py` | 半衰期 30 天 + 归档线 0.25 | 可按 layer 调半衰期 |
 | 抽取 | `memory/kg_pipeline` 用模型抽三元组 | `extractor` 由调用方注入 | 示例用本地固定候选；外部抽取可能重试 |
 | 快照 | `memory/recall_snapshot.py:27 record_thread_recall` | `recall_snapshots` 表 | 仅对照召回记录用途，两个工程各自读写自己的格式 |

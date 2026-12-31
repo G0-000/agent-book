@@ -2,135 +2,78 @@
 
 [篇章目录](../README.md#_1-功能与知识点) · **开始学习从这里进 → [学习卡 05.2](./学习卡-05.2.md)** · 上一章：[05.1 长期记忆写入：atom 与 namespace](../01-长期记忆写入：atom%20与%20namespace/README.md) · 下一章：[05.3 巩固、冲突与治理](../03-巩固、冲突与治理/README.md)
 
-**一句话**：用本轮问题去记忆里打分，取 top_k；装进预算时从末尾丢非置顶；有选中项时记录这轮选中的 ID，再由提示词组装器决定是否纳入。
+**先选范围，再排顺序。** 省略 `namespaces` 或传 `None` 允许在全部命名空间中查找。传 `[]` 就不查任何行，包括置顶行。只查一个项目却没命中时，读过这个项目，结果也是空串。后两种情况都不更新访问时间，不新增快照，也不替换上次的 `last_snapshot`。
 
-本章定向 16 项，从空目录累建至此共 179 项。
-
-从 05.1 读到的 atom 带有来源。召回器用内容、摘要、pin 和优先级筛选记忆块候选；`format_atoms_block` 只格式化展示字段。`recall_snapshots` 持久记录当轮选中的 ID、查询、时间和序号；被预算裁掉的 ID 只保存在本次 `last_snapshot`。这张表无法代替合并前的原文快照。
-
-沿用同一个 SQLite 连接实例化 MemoryStore 和 MemoryRecall。先观察 source 如何随 atom 读回，再观察模型块只包含正文或摘要。测试在外层 BEGIN 后构造召回器并注入，使用另一连接确认未提交的快照不可见。 [验证召回与来源隔离](./03-验证召回与来源隔离.md)
+按当前正文从空目录累建，05.1 结束时有 166 项。本章原有 16 项，加上 10 项范围回归，定向 **26 项**，累计 **192 项**。第五篇固定版当章定向 16 项、累计 179 项，未收录 04.4 新增的 3 项和本章的 10 项。固定版的空列表仍会误查全部。
 
 ## 0. 前置与目录结构
 
-**前置**：05.1 `MemoryStore.list_atoms()`；02.4 `format_atoms_block()`。
-
-**本章结束后你能**：
-
-- 用 `recall()` 拿到按置顶、分数和优先级排的命中
-- 说出「零分不召回，置顶例外」
-- 用 `memory_block()` 看到预算裁剪和 `last_snapshot.dropped_ids`
-
-**本章目录结构**（相对 `AgentFlowBot/backend/`；⏩ 新建，✏️ 修改，✅ 已有）
+先读 05.1 的 `MemoryStore.list_atoms`，确认什么参数会查全部。接着看 02.4 的 `format_atoms_block` 和 01.3 的 `build_system_prompt`，确定空串经过这两步后会不会出现在提示里。所有文件都在读者工程 `AgentFlowBot/backend` 下。
 
 ```text
 packages/harness/agentflowbot/memory/
-└── ⏩ recall.py                   recall_snapshots 表 / RecallHit / RecallSnapshot / MemoryRecall
+└── recall.py                    召回、裁剪、访问时间和快照
 tests/memory/
-├── ⏩ test_ch05_02_recall.py      3 个用例
-├── ⏩ test_memory_budget.py       软预算、快照与系统提示
-└── ⏩ test_recall_source.py
+├── test_ch05_02_recall.py       基础 3 项
+├── test_recall_scope.py         范围 10 项
+├── test_memory_budget.py        预算 12 项
+└── test_recall_source.py        来源与事务 1 项
 ```
-
-| # | 文件 | 干什么 | 对应 EvoFlow |
-|---|---|---|---|
-| 01 | `recall.py` | 关键词打分召回、预算裁剪、注入快照记录 | `memory/store.py:33 _keyword_search_terms`、`memory/recall_snapshot.py:27 record_thread_recall`、`memory/facade.py:317 format_atoms_block` |
-| 2 | `test_ch05_02_recall.py` | 3 个用例 | 无 |
 
 ## 1. 功能与知识点
 
-### 知识点
+假设 A 正好命中，B 属于另外一个项目且置顶。先预测传 `None`、`[]` 和 `["project-a"]` 各会选谁，然后比较候选、记忆块和实际组装的系统提示。前两层选中 A 也不能保证最后一层一定放得下。
 
-| 知识点 | 体现在 | 为什么 |
-|---|---|---|
-| 零分不召回 | `score > 0 or pin` | 和问题无关的记忆不该占预算 |
-| 从末尾丢 | 先按置顶、再按分数和优先级排序 | 低分置顶可以留下，高分普通条目可能先被裁掉 |
-| 快照可追溯 | `RecallSnapshot.atom_ids / dropped_ids` | 内存保留本次裁掉的候选，持久历史只供回查当时选中的 ID |
-
-### 两个取舍
-
-| 取舍 | 本章选择 | 代价 | 什么时候换 |
-|---|---|---|---|
-| 关键词 vs 向量 | 关键词 | 同义改写查不到 | 06 篇 |
-| 默认 600 字符 | 对整块做尾删 | 最后一条或置顶组可能超额 | 按模型窗口调 |
+- **范围由调用方核准。** 范围为空时，不用先看每一条是否置顶。置顶只影响范围内的入选与排序。
+- **分数看词项。** 按置顶、命中比例、优先级降序排列，先取前 `top_k` 条。置顶可保留零分，普通零分行不入选。
+- **字符预算是软目标。** 对格式化整块从末尾移除未置顶项，剩一条或余下全置顶时停。默认 600 字符可能超出。
+- **区分三处记录。** SQLite 持久化线程、序号、查询、选中 ID 和时间。`dropped_ids` 只保留在内存快照中。系统提示还要单独组装检查。
 
 ## 2. 最小实现 {#implementation}
 
-### 2.1 步骤
+2026-12-31 查阅本地 EvoFlow `c09c3b8cc9b534807cafaf8a2670eebb60324157`。先从[归档调用方](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/agents/lead_agent/prompt.py#L1593)追到 [memory/facade.py 的 recall](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/memory/facade.py#L249-L262)。上游要求列表，没有有效范围就返回空。第一工程另有一个可省略的参数，不能让 `[]` 也走省略时的分支。
 
-| 步 | 写什么 | 写完能验证什么 | 读 EvoFlow 哪段 |
-|---|---|---|---|
-| 1 | `_terms` 分词 | 中文二元组 | `memory/store.py:33` |
-| 2 | `recall()` | 零分排除，置顶例外；分数相同按 priority | `memory/store.py:178` |
-| 3 | `memory_block` 预算 | 装不下从末尾丢非置顶 | `memory/facade.py:317` |
-| 4 | 快照表 | 持久记录 seq、查询、选中 ID 和时间；dropped_ids 仅在最近的内存对象 | `memory/recall_snapshot.py:27` |
-| 5 | 基础 3 项、来源 1 项、预算 12 项 | 179 passed | — |
-
-### 2.2 文件页
-
-| 文件 | 页 | 关键符号 |
+| 顺序 | 文件与施工页 | 写完要观察什么 |
 |---|---|---|
-| `recall.py` | [01 召回与快照](./01-召回与快照.md) | `RecallHit`、`RecallSnapshot`、`MemoryRecall.recall`、`memory_block`、`snapshots`、`last_snapshot` |
-| `test_ch05_02_recall.py` | [02 测试-3个用例](./02-测试-3个用例.md) | 3 个用例 |
-| `test_memory_budget.py` | [双层预算练习](./02-测试-3个用例.md#budget) | 10 组裁剪对照、候选上限、同线程历史与系统提示 |
-| `test_recall_source.py` | [验证召回与来源隔离](./03-验证召回与来源隔离.md) | 验证召回与来源隔离 |
+| 1 | [召回与快照](./01-召回与快照.md#scope) · `recall.py` | `list_atoms(None)` 一次查全库，空列表一次也不查 |
+| 2 | [基础测试](./02-测试-3个用例.md) · `test_ch05_02_recall.py` | 置顶、同轮排序、连续序号和无命中 |
+| 3 | [范围实验](./02-测试-3个用例.md#scope-test) · `test_recall_scope.py` | 用独立连接回查两行访问时间和快照，比较本轮提示与上一轮快照 |
+| 4 | [双层预算](./02-测试-3个用例.md#budget) · `test_memory_budget.py` | 先看候选如何裁剪，再看系统提示是否放得下 |
+| 5 | [来源隔离](./03-验证召回与来源隔离.md) · `test_recall_source.py` | 来源仍在 atom 上，未随正文进入记忆块，外层事务仍可回滚 |
 
 ## 3. 内嵌测试
 
-### 3.1 覆盖矩阵（3 个用例）
-
-| # | 用例 | 挡什么错 | 关键断言 |
-|---|---|---|---|
-| 1 | `test_recall_ranks_by_match_then_priority` | 分数相同时顺序乱 | 按 priority 降序；零分不出现 |
-| 2 | `test_block_respects_budget_and_records_snapshot` | 超预算；快照没记 | 软目标，最后一条或剩余置顶可超额；dropped_ids 记录；seq=1 |
-| 3 | `test_no_match_returns_empty_block` | 没命中却注入了东西 | 返回空串 |
-
-基础 3 项、来源 1 项、预算 12 项一起验收，当前工程累计 179 项。
+| 哪一组 | 能抓住的错误 | 可观察的证据 |
+|---|---|---|
+| 基础 3 项 | 置顶排错、第二次注入覆盖第一次、无命中仍成块 | 依次比对命中、序号 1 和 2、空串 |
+| 范围 7 项 | 把省略、空列表或未知项目混用 | 看两个项目的文字和写入，空列表还要求没有 SQL |
+| 历史 2 项 | 空结果覆盖旧对象，或沿用上次文字填入提示 | `is` 仍指向原对象，历史逐列相同，提示与未传记忆时一致 |
+| 双项目 1 项 | 排序、候选上限和软目标的先后顺序颠倒 | `top_k=1` 只取 B，默认上限且目标为零时 A 进入 `dropped_ids` |
+| 预算 12 项 | 把块长度、候选上限和系统预算当作同一个量 | 比较整块、被裁 ID、系统提示和 SQLite 历史 |
+| 来源 1 项 | 把来源带进提示或提前提交 | 对照返回块、另一连接的可见性和回滚后的原行 |
 
 ## 4. 验收
 
-1. 在读者工程 `AgentFlowBot/backend` 运行定向用例。
+1. 在读者工程 `AgentFlowBot/backend` 运行四个文件，预期 26 项通过。
 
 ```bash
-uv run pytest tests/memory/test_ch05_02_recall.py tests/memory/test_memory_budget.py tests/memory/test_recall_source.py -q
+.venv/bin/python3.12 -m pytest tests/memory/test_ch05_02_recall.py tests/memory/test_memory_budget.py tests/memory/test_recall_source.py tests/memory/test_recall_scope.py -q
 ```
 
-2. 在同目录运行累计回归。
+2. 在同目录运行累计回归，当前正文预期 192 项通过。
 
 ```bash
 make test
 ```
 
-3. 检查代码。
+3. 检查代码，预期 `All checks passed!`。
 
 ```bash
 make lint
 ```
 
-### 4.1 施工进度
-
-| 步 | 状态 | 证据 |
-|---|---|---|
-| 1 `_terms` 分词 | ✅ | 中文二元组 |
-| 2 `recall()` | ✅ | 零分排除，置顶例外；分数相同按 priority |
-| 3 `memory_block` 预算 | ✅ | 装不下从末尾丢非置顶 |
-| 4 快照表 | ✅ | 持久记录 seq、查询、选中 ID 和时间；dropped_ids 仅在最近的内存对象 |
-| 5 基础 3 项、来源 1 项、预算 12 项 | ✅ | 179 passed |
-
 ## 5. 完整化与边界
 
-### 5.1 坑：测试里期待 4 条全召回
+调用方负责校验访问权限。这里用两个虚构项目验证已给出的范围，测试显式把返回块送给提示组装器。没有调用线上模型，也没有引入身份校验。只匹配词项可能漏掉同义改写，第六篇再练向量检索。
 
-「项目用 uv」和「用户喜欢什么风格」一个词都不重合，零分被排除是正确行为。**规则**：写断言前先算词项重合，别用「写进去的都应该出来」当预期。
-
-### 5.2 本章不做
-
-| 不做 | 为什么 | 谁做 |
-|---|---|---|
-| 按时间衰减召回权重 | 05.3 衰减在活力上 | 05.3 |
-| 多轮查询改写 | 只用本轮问题 | 按需 |
-
-### 5.3 下一章依赖
-
-05.3 的 `settle_decay()` 用 `touch()` 更新的 `last_accessed_at` 判断「两轮结算之间被用过」；本章仅对裁剪后选中的行调用 `touch`。
-
-先手算 53/54、77/78，再对照内存、SQLite 和系统提示的结果。[05.2 双层预算练习](./02-测试-3个用例.md#budget)
+到 [05.3 降权实验](../03-巩固、冲突与治理/02-测试-3个用例.md#demotion) 时，继续看相同查询在降权前后的命中顺序。`settle_decay` 会用 `last_accessed_at` 判断两轮结算间是否被使用过，因此空范围时误调用 `touch` 也会影响后续判断。
