@@ -4,7 +4,7 @@
 
 **一句话**：事实存成（主语，谓语，宾语）：可精确查、可扩展邻居；向量与词项找不到的「精确关系」由它回答。
 
-本章**新建 1 个模块**，收口线从 230 涨到 **234 passed**。
+本章**新建 1 个模块**，固定版累计从 230 到 234 项，按当前正文累建从 286 到 290 项。
 
 ## 0. 前置与目录结构
 
@@ -57,7 +57,7 @@ tests/knowledge/
 | 2 | `upsert` | `INSERT OR IGNORE` | `kg_pipeline.py` |
 | 3 | `query` | 任意组合 | `retrieve.py` |
 | 4 | `neighbors` | 双向 | `vector_index.py` |
-| 5 | 4 个用例 | 234 passed | — |
+| 5 | 4 个用例 | 当前正文累计 290 项 | — |
 
 ### 2.2 文件页
 
@@ -77,7 +77,7 @@ tests/knowledge/
 | 3 | `test_neighbors_expand_both_directions` | 只查了一个方向 | 两个对端都到 |
 | 4 | `test_init_table_idempotent` | 重复建表报错 | 不报错 |
 
-**230 + 4 = 234 passed**。
+当前正文累计 **286 + 4 = 290 项**。
 
 ## 4. 验收
 
@@ -101,7 +101,7 @@ make lint
 | 2 `upsert` | ✅ | `INSERT OR IGNORE` |
 | 3 `query` | ✅ | 任意组合 |
 | 4 `neighbors` | ✅ | 双向 |
-| 5 4 个用例 | ✅ | 234 passed |
+| 5 4 个用例 | ✅ | 当前正文累计 290 项 |
 
 ## 5. 完整化与边界
 
