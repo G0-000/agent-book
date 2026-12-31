@@ -30,7 +30,7 @@
 - [原生异步决策](./02-等待异步策略与取消.md) 从同步边界实验出发，再扩展同一中间件模块、执行器与图节点，最后增加异步测试。
 - [策略等待预算](./03-给策略判断设置等待预算.md) 为每条异步判定设置独立期限，新增 `tests/chapters/test_guardrail_budget.py`。
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+> **复现起点**　从 09.4 的 274 项继续。先保存本页的三个 JWT 文件，验证凭证，再按下列三步扩展工具策略。每步只测已经保存的文件，累计回归始终在同一个 `my-agent-flow/backend` 运行。
 
 ## 1. 功能与知识点
 
@@ -54,9 +54,9 @@
 
 ### 2.1 JWT 验签实作
 
-在 `authz/jwt.py` 中先添加下方 imports 与 `_b64d`，再实现 `verify`。正常签名应返回 claims。函数还检查 audience 和 issuer，本节测试实际断言的是主体、签名篡改和过期。
+在 `packages/harness/myagentflow/authz/jwt.py` 中先添加下方 imports 与 `_b64d`，再实现 `verify`。正常签名应返回 claims。函数还检查 audience 和 issuer，本节测试实际断言的是主体、签名篡改和过期。
 
-my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py
+新建 `my-agent-flow/backend/packages/harness/myagentflow/authz/jwt.py`
 
 ```python
 from __future__ import annotations
@@ -98,7 +98,7 @@ def verify(token: str, secret: str, audience: str, issuer: str,
 
 签发夹具输出无填充的 Base64URL；验签时也把期望签名编码成相同格式，再用标准库做常量时间比较。
 
-复跑仿写 verify 的篡改用例，比对本地签发夹具的有效和过期样本。完成下方 JWT 测试文件后，继续完成[工具调用前的策略](./01-工具调用前的策略.md)的实现和图测试。
+接下来先保存签发夹具和测试文件。用同一份样本对比签名有效与被改动的情况，再签发一份已过期的样本，分别检查拒绝位置。
 
 仿写代码对照见 [`h:authz/jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/packages/harness/myagentflow/authz/jwt.py)、[`t:test_ch11_02_jwt.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/tests/chapters/test_ch11_02_jwt.py)。
 
@@ -106,7 +106,7 @@ def verify(token: str, secret: str, audience: str, issuer: str,
 
 测试夹具只为本地校验生成临时示例 token，生产凭证由部署环境提供。
 
-`my-agent-flow/backend/tests/chapters/helpers_jwt.py`
+新建 `my-agent-flow/backend/tests/chapters/helpers_jwt.py`
 
 ```python
 """测试用 HS256 token 生成器，只服务测试，不参与运行时。"""
@@ -145,7 +145,7 @@ def make_token(sub: str = "u1", exp_offset: float = 60,
 
 ### 3.1 完整测试文件（可直接保存后运行）
 
-`my-agent-flow/backend/tests/chapters/test_ch11_02_jwt.py`
+新建 `my-agent-flow/backend/tests/chapters/test_ch11_02_jwt.py`
 
 ```python
 """一、文件说明
@@ -181,7 +181,7 @@ def test_tamper_detected():
         verify(make_token(sub="u1", exp_offset=-10), "k", "myaf", "myaf")
 ```
 
-### 3.2 验证凭证
+### 3.2 验证凭证 {#jwt-check}
 
 ```bash
 uv run pytest tests/chapters/test_ch11_02_jwt.py -q
@@ -191,25 +191,33 @@ uv run pytest tests/chapters/test_ch11_02_jwt.py -q
 
 ### 3.3 工具前决策实作
 
+对照 EvoFlow 的 [awrap_tool_call](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/guardrails/middleware.py#L82)，先找等待提供方判定的位置，再找等待下游执行的位置。上游按 `fail_closed` 处理提供方异常。这里固定遇错阻止，先验证等待判定时能否安全停止，再为每条判定单独设置期限。
+
 1. 按[工具调用前的策略](./01-工具调用前的策略.md)新建同步策略、修改图节点、装配渠道执行器并跑通同步图和异步图调用同步策略的实验。
-2. 继续[等待异步策略与取消](./02-等待异步策略与取消.md)。先在同步入口观察协程为何没有运行，再实现异步策略与执行器，最后从真实图里取消等待。保留第一步所有断言。
-3. 完成[策略等待预算](./03-给策略判断设置等待预算.md)。先重现等待，再只给提供方判定计时，最后让审批和工具各自慢一次。
+2. 继续[等待异步策略与取消](./02-等待异步策略与取消.md)。先在同步入口观察协程为何没有运行，再实现异步策略与执行器，最后从真实图里取消等待。保留第一步所有断言。按[第二步定向](./02-等待异步策略与取消.md#async-check)验证 33 项，还原实验后做[第二步累计回归](./02-等待异步策略与取消.md#async-regression)，应有 308 项通过。
+3. 完成[策略等待预算](./03-给策略判断设置等待预算.md)。先重现等待，再只给提供方判定计时，最后让审批和工具各自慢一次。写齐四段预算测试并还原实验后，再做下方章末验收。
 
-## 4. 验收 {#acceptance}
+## 4. 第三步完成后验收全章 {#acceptance}
 
-1. 在 `my-agent-flow/backend` 定向检查两个入口。对照[学习卡](./学习卡-09.5.md)核对分支与副作用。
+如果只完成了第二步，请先做[第二步累计回归](./02-等待异步策略与取消.md#async-regression)，再进入[第三步](./03-给策略判断设置等待预算.md)。下面的命令需要第三步才新建的 `tests/chapters/test_guardrail_budget.py`。
+
+在 `my-agent-flow/backend` 运行四个文件，预期 60 项通过。JWT 1 项、同步图 13 项、异步策略 20 项、预算 26 项。对照[学习卡](./学习卡-09.5.md)核对分支与副作用。
 
 ```bash
 uv run pytest tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py -v -W error::RuntimeWarning
 ```
 
-2. 保留已有文件和测试做累计回归。
+### 章末累计回归 {#chapter-regression}
+
+仍在 `my-agent-flow/backend`，保留第二步的 308 项及新增的 26 项预算测试。
 
 ```bash
 uv run pytest -q
 ```
 
-应看到所有用例通过。重点核对等待中取消时调用方收到取消、策略任务已退出、工具零次，以及混合批每条回执仍能对上自己的调用号。预算实验要区分 `policy_timeout` 与提供方主动报错的 `policy_error`。
+累计应有 334 项通过。定向中的 JWT 和两组工具策略已计入第二步累计。重点核对等待中取消时调用方收到取消、策略任务已退出、工具零次，以及混合批每条回执仍能对上自己的调用号。预算实验要区分 `policy_timeout` 与提供方主动报错的 `policy_error`。
+
+保留全部文件进入 [09.6 Trace、Eval 与成本](../06-Trace、Eval%20与成本/README.md)。用调用号串起判定与工具回执，诊断中只保留必要标识和结果类别。
 
 ## 5. 完整化与边界
 
