@@ -18,13 +18,13 @@
 
 **前置**：保留第二工程 `my-agent-flow/backend` 在 09.1 结束时的所有文件与测试。在同一目录按本页步骤累加。
 
-**本章要观察的结果**　空消息被拒绝；未支持的 stream 请求明确返回 501，不以普通同步响应冒充流。
+**本章要观察的结果**　聊天归档遇到零行拒写后能沿原事件号补交，目标批次合并失败时保留源意图。兼容路由另验输入与响应。空消息被拒绝；未支持的 stream 请求明确返回 501，不以普通同步响应冒充流。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
-- `app/gateway/routers/` 中的 `compat.py`。
-- `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中的 `test_ch09_2_entry.py`、`test_turn_recovery_tool.py` 与 `test_memory_retry_observation.py`。
+- `packages/harness/myagentflow/` 下的存储和配置、消息仓储、`memory/queue.py`、`memory/exchange_outbox.py`、抽取器和工作线程。完整顺序见[学习卡](./学习卡-09.2.md)。
+- `app/gateway/` 中的 `routers/chat.py`、`routers/compat.py` 和 `main.py`。
+- `tests/chapters/` 中的 `test_ch09_2_entry.py`、`test_turn_recovery_tool.py`、`test_memory_retry_observation.py` 与 `test_memory_handoff.py`。
 
 > **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
 
@@ -53,8 +53,8 @@ CompatIn处理外部请求形状，completions转换输入并取回结果。相�
 从上一章通过的第二工程开始，先按下面的文件页依次补齐本章使用的模块，再写本节后面的增量。
 
 1. [准备记忆库存储和事务](./01-记忆库与事务.md)
-2. [装配可消费的后台线程](./02-归档待办与工作线程.md)
-3. [在实际图工具执行后验证恢复](./03-恢复时不重复工具执行.md)。核对持久待办、图消息 ID 和文件写入次数。
+2. [装配可消费的后台线程](./02-归档待办与工作线程.md)。先区分源结算、目标接收、源清理，再核对新建与合并的写入结果。
+3. [在实际图工具执行后验证恢复](./03-恢复时不重复工具执行.md)。核对持久待办、图消息 ID 和文件写入次数，再按[两库回读练习](./03-恢复时不重复工具执行.md#handoff-lab)区分重放与拒写。
 
 
 在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用第二工程的起步骨架。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
@@ -259,11 +259,13 @@ PYTHON
 
 ## 4. 验收
 
-本章定向回归共 18 项（工作目录为 `my-agent-flow/backend`）：
+本章定向回归共 26 项（工作目录为 `my-agent-flow/backend`）：
 
 ```bash
-uv run pytest tests/chapters/test_memory_retry_observation.py tests/chapters/test_turn_recovery_tool.py tests/chapters/test_ch09_2_entry.py -q
+uv run pytest tests/chapters/test_memory_retry_observation.py tests/chapters/test_turn_recovery_tool.py tests/chapters/test_memory_handoff.py tests/chapters/test_ch09_2_entry.py -q
 ```
+
+其中抽取观察 11 项、工具恢复 2 项、两库交接 7 项、兼容端点 6 项。当前正文从第二工程基线累建到这里共 198 项。固定篇分支沿用原测试集。
 
 用 [学习卡 09.2](./学习卡-09.2.md) 的单章实验对照实际回执，再运行累计测试。
 
