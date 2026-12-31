@@ -18,7 +18,7 @@
 
 | 源码入口 | 学习项目落点 | 可观察的范围 |
 |---|---|---|
-| automation_runner.py 的运行结果 | 08.2 Scheduler、08.4 Notifier.send | 前者认领时段，后者同步调用渠道，进程内只记已成功的键 |
+| automation_runner.py 的运行结果 | 08.2 `Scheduler`、`claim_slot` 和 08.4 `Notifier.send` | 调度器选时，独立函数认领原分钟。通知器同步调用渠道，进程内只记已成功的键 |
 | channel_result_push.py 的渠道与目标 | 本章 delivery_queue.py 的 Scope、enqueue、tick | 教学扩展：保存生成结果、收件范围和下一次投递时间 |
 | channel_result_push.py 的发送结果 | 本章 delivery_policy.py 的 classify | 本地替身按回执分类；真实网络和供应商协议需要另行适配 |
 
