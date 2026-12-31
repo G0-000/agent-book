@@ -18,7 +18,7 @@ git switch 篇09-产品化与治理
 uv run --locked pytest -q
 ```
 
-**当前正文与固定版**　以上 602 项属于固定篇分支。按它学习时请配套使用固定正文。当前 [09.3 发送回包](03-渠道适配器与消息总线/README.md#send-receipt) 另有 30 项测试。按第二工程基线手写至 09.3，定向 45 项、累计 243 项，已包含 07.4 新增的 3 项与 [09.2 交接确认](02-兼容协议、语音与代理/02-归档待办与工作线程.md#write-check)新增的 8 项。完整整合工程可在 `AgentFlowBot/backend` 运行 `uv run python -m tests.examples.09_3`。手写时直接复制[交互示例](03-渠道适配器与消息总线/README.md#receipt-lab)，无需另建示例文件。
+**当前正文与固定版**　以上 602 项属于固定篇分支。按它学习时请配套使用固定正文。当前 [09.3 发送回包](03-渠道适配器与消息总线/README.md#send-receipt) 另有 30 项测试。按第二工程基线手写至 09.3，定向 45 项、预计累计 247 项，已包含 07.4 新增的 3 项、07.7 新增的 4 项与 [09.2 交接确认](02-兼容协议、语音与代理/02-归档待办与工作线程.md#write-check)新增的 8 项。完整整合工程可在 `AgentFlowBot/backend` 运行 `uv run python -m tests.examples.09_3`。手写时直接复制[交互示例](03-渠道适配器与消息总线/README.md#receipt-lab)，无需另建示例文件。
 
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 

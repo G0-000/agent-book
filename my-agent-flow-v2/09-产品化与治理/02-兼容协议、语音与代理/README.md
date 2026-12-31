@@ -265,7 +265,7 @@ PYTHON
 uv run pytest tests/chapters/test_memory_retry_observation.py tests/chapters/test_turn_recovery_tool.py tests/chapters/test_memory_handoff.py tests/chapters/test_ch09_2_entry.py -q
 ```
 
-其中抽取观察 11 项、工具恢复 2 项、两库交接 7 项、兼容端点 6 项。当前正文从第二工程基线累建到这里共 198 项。固定篇分支沿用原测试集。
+其中抽取观察 11 项、工具恢复 2 项、两库交接 7 项、兼容端点 6 项。当前正文从第二工程基线累建到这里预计 202 项（含 07.7 新增 4 项）。固定篇分支沿用原测试集。
 
 用 [学习卡 09.2](./学习卡-09.2.md) 的单章实验对照实际回执，再运行累计测试。
 

@@ -12,13 +12,13 @@
 git switch 篇07-编排与多-Agent
 ```
 
-2. 进入该分支的 `backend` 目录，运行全部离线回归。本次 336 项通过。
+2. 进入该分支的 `backend` 目录，运行全部离线回归。固定版历史记录为 336 项通过。
 
 ```sh
 uv run --locked pytest -q
 ```
 
-**当前正文与固定版**　[07.4 摘要与原件](04-子代理、隔离与结果汇总/README.md#summary-evidence)新增 `tests/chapters/test_subagent_summary.py` 中的 3 项。上面的固定版仍为 336 项，不含该文件。按固定版学习时使用对应固定正文。按当前正文手写第二工程时，07.4 章末 46 项，07.8 篇末 82 项，均不计第一工程。
+**当前正文与固定版**　[07.4 摘要与原件](04-子代理、隔离与结果汇总/README.md#summary-evidence)新增 `tests/chapters/test_subagent_summary.py` 中的 3 项。[07.7 第二次尝试对账](07-跨进程恢复与副作用对账/README.md#second-attempt)再增加 4 项。固定版保留原来的本篇 75 项、整合累计 336 项，请配套使用固定正文。按当前正文从第二工程基线手写时，07.4 章末 46 项，07.7 定向 21 项、累计 70 项，07.8 篇末 86 项（修订前 82 项），均不计第一工程。
 
 正文从空目录手写时沿用 `my-agent-flow/backend` 作为目录名。使用篇分支时，后文所有该目录下的命令都在 `AgentFlowBot/backend` 执行。两个包在同一 Python 环境中，累计数包含前六篇及跨篇检索工作流。
 
@@ -46,7 +46,7 @@ uv run pytest tests/chapters/test_ch07_01_plan.py tests/chapters/test_plan_refer
 
 07.3 通过 `input_steps` 显式选择接收直接依赖产物的节点；未选中的动作按零参数调用。自动推断哪些函数应接收哪些产物仍属扩展。
 
-2. 在 `my-agent-flow/backend` 验证持久路线。观察终态重复、参数冲突和未确认写入后的处理。
+2. 在 `my-agent-flow/backend` 验证持久路线。观察终态重复、参数冲突和未确认写入后的处理。再按[手动实验](07-跨进程恢复与副作用对账/README.md#replay)比较两份完全相同的收据，解释第 2 次中断后为什么要重新取证。
 
 ```bash
 uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable_plan_entry.py -q

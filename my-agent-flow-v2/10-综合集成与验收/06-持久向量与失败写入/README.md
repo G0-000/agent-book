@@ -66,7 +66,7 @@ my-agent-flow/backend/
 uv run pytest tests/chapters/test_persistent_vector_contract.py -q
 ```
 
-**步骤 2 · 累计回归**　按当前第二工程正文从基线累建到本章，10.5 的 432 项加上本章 17 项，预计 449 项通过。
+**步骤 2 · 累计回归**　按当前第二工程正文从基线累建到本章，10.5 的 436 项（含 07.7 新增 4 项）加上本章 17 项，预计 453 项通过。
 
 ```bash
 uv run pytest -q

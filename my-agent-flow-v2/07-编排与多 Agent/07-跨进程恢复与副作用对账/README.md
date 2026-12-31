@@ -8,11 +8,11 @@
 
 ## 先问接收方发生了什么
 
-本地已存尝试号而工作进程消失，此时接收方可能已经处理。旧笔记《LangGraph 持久化与记忆管理》区分内存检查点和数据库检查点；后者提供从哪一步恢复的证据。对外投递还要多问一句：当前尝试的外部收据能否和日志对上？只有两边证据一致才可解除停顿。 [内存与持久检查点](../../../langgraph/%E8%AF%BE%E4%BB%B6/03-LangGraph%E6%8C%81%E4%B9%85%E5%8C%96%E4%B8%8E%E8%AE%B0%E5%BF%86%E7%AE%A1%E7%90%86.md)
+本地已存尝试号而工作进程消失，此时接收方可能已经处理。旧笔记《LangGraph 持久化与记忆管理》区分内存检查点和数据库检查点；后者提供从哪一步恢复的证据。对外投递还要多问一句。看到第一张收据，能断定是第一次调用写的吗？先保留这个问题，后面用两次进程中断来验。 [内存与持久检查点](../../../langgraph/%E8%AF%BE%E4%BB%B6/03-LangGraph%E6%8C%81%E4%B9%85%E5%8C%96%E4%B8%8E%E8%AE%B0%E5%BF%86%E7%AE%A1%E7%90%86.md)
 
 ## 0. 从 EvoFlow 的两个入口读起
 
-在本地 EvoFlow 提交 `400459d13` 上沿两条路径阅读。第一条回答“谁能启动节点”，第二条回答“失联后谁来判定”。本章沿用这两项职责，单机账本和人工回执协议是新增的教学实现。
+在本地 EvoFlow 提交 `400459d13` 上沿两条路径阅读。第一条回答“谁能启动节点”，第二条回答“失联后谁来判定”。先看 `start` 以 `initial` 推进首波，再看巡检如何在用户暂停时停住、在需要重新调度时进入 `retry_wave`。下面的双库、同步收件箱和人工对账协议是本章教学扩展。上游重新调度一次，不能替这里的订单证明已经写入。
 
 | 源码入口与实际调用 | 观察什么 | 本章落点与取舍 |
 |---|---|---|
@@ -40,6 +40,25 @@
 **业务键与对账。** 本例把运行 ID 和步骤 ID 编成 JSON 数组，例如 `["order-7","deliver"]`，重试沿用它。收件箱故意允许同键写多行，这让错误重放立即可见。若接收方自己支持去重，应把唯一业务键和实际写入放入接收方自己的原子操作。旧[任务队列笔记“注意事项与最佳实践”](../../../agent-learning/chapter_22_deployment/08_task_queue_cost.md)中的先查 Redis、发邮件、再写标记仍有确认窗口。本例只凭可核验的收据补记成功。远端请求可能仍在执行时，“暂时没查到”不足以证明未生效，保留 `uncertain` 等待业务负责人核实。
 
 **为什么分两个库。** `owner.sqlite` 上的 `BEGIN IMMEDIATE` 在整个动作期间独占该运行的执行权；竞争者立即得到忙错误。另一个文件 `journal.sqlite` 只用短事务提交状态，所以动作中途退出后仍可读到意图。活着但卡住的进程仍持有锁，不能用超时猜测它已死亡。数据库须放在同机可靠文件系统，所有推进者使用同一根目录，运行期间保留锁文件。进程退出后系统回收锁，新进程才能作判断。这里验证的是进程终止，不包含磁盘损坏或多机接管。[SQLite 事务](https://www.sqlite.org/lang_transaction.html) · [SQLite 文件锁和恢复](https://www.sqlite.org/lockingv3.html)
+
+### 一张收据能说明第几次尝试吗？ {#second-attempt}
+
+设订单金额为 7。甲在第一次投递时写入，乙第一次在调用前退出、第二次才写入。把两组实验放在不同的空目录，接收方在两边写出的第一行可以**逐字节相同**。
+
+| 从哪里读 | 例如 | 能回答的问题 |
+|---|---|---|
+| 动作的 `business_key`，收据的 `key` | `["order-7","deliver"]` 编码成的字符串 | 哪个订单的哪一步？重试沿用同一个键。 |
+| 账本 `steps.deliver.attempt` | 甲为 1，乙为 2 | 第几次提交调用意图？即使没来得及调用，也已经加一。 |
+| 收据的 `number` | 两边都是 1 | 这是收件箱第几张收据？收据只有 `key`、`amount`、`number`，没有 `attempt`。 |
+| 账本 `steps.deliver.evidence.attempt` | 乙可能仍为 1 | 上一次核实的是哪一轮？开始第 2 次不会清掉第 1 次的结论。 |
+
+**先定归属，再填结论。** 本实验的父进程等每个子进程结束才启动下一个。目录起初为空，只有这一个同步写者，文件写完并关闭才模拟丢回包。已知第 1 次在调用前退出且查无收据，已经录入未生效。第 2 次结束后，再看账本仍为 `uncertain` 的那一轮，按业务键重新读取接收方原件。
+
+- 又在调用前退出，仍无同键记录。给第 2 次录入 `applied=False`，普通推进仍停在 `failed`。只有显式重试才产生第 3 次。
+- 写入后丢回包，同键只有一行且金额为 7。给第 2 次录入 `applied=True` 和这张真实收据。下一步直接生成摘要，不能再投递。
+- 只有旧说明、金额不符、同键多行，或旧写者还活着、远端队列可能迟到，都保留 `uncertain`。哪怕当前读到零行或一行，也不足以单独证明结果或归属。
+
+把旧 `note` 配上刚读到的尝试号，会把上一次判断伪装成本次证据。`reconcile` 检查参数，`Journal.record` 核对步骤、尝试号和状态。两者都无法替调用者证实外部事实。下面让第一次判断保持原号，再增加一个必须显式指定本次尝试号的入口。
 
 ## 2. 从空文件写到账本与运行入口 {#implementation}
 
@@ -395,7 +414,7 @@ class DurableWorkflow:
 
 ### 2.3 创建离线工作进程
 
-让第一步写一张收据，第二步取直接前置产物生成摘要。例子在新进程里重新构造动作，只有临时账本和业务收件箱能够穿过进程边界。收件箱中的每一行都表示一次写入。
+让第一步写一张收据，第二步取直接前置产物生成摘要。`lost-reply` 和 `lost-reply-retry` 都在写完后抛出异常，后者还会显式重试已经确认未生效的步骤。例子在新进程里重新构造动作，只有临时账本和业务收件箱能够穿过进程边界。收件箱中的每一行都表示一次写入。
 
 `my-agent-flow/backend/tests/chapters/durable_worker.py`
 
@@ -407,6 +426,7 @@ class DurableWorkflow:
 二、覆盖
     workflow      将写回执与生成摘要绑定为两步。
     inject_exit   在四种确定的提交边界退出。
+    check_delivery  分清首次与复核，按业务键重新读回同步收件箱。
     main          推进、查看或按本地收件箱的实际记录对账。
 
 三、运行
@@ -415,6 +435,7 @@ class DurableWorkflow:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -442,6 +463,11 @@ def receipts(root: Path) -> list[dict]:
     )
 
 
+def order_amount(variant: str) -> int:
+    """原订单与冲突样本分别为 7 和 8，建图和核对收据共用同一份约定。"""
+    return 8 if variant == "input" else 7
+
+
 def workflow(root: Path, mode: str, variant: str) -> DurableWorkflow:
     """以不变业务键重建写入与摘要动作；variant 用于制造身份冲突。"""
 
@@ -457,7 +483,7 @@ def workflow(root: Path, mode: str, variant: str) -> DurableWorkflow:
             "number": len(receipts(root)) + 1,
         }
         append(root / "receipts.jsonl", receipt)
-        if mode == "lost-reply":
+        if mode in {"lost-reply", "lost-reply-retry"}:
             raise OSError("回执传输中断")
         return {1, 2} if mode == "bad-output" else receipt
 
@@ -481,13 +507,13 @@ def workflow(root: Path, mode: str, variant: str) -> DurableWorkflow:
         plan,
         actions,
         plan_version="v2" if variant == "plan" else "v1",
-        inputs={"amount": 8 if variant == "input" else 7},
+        inputs={"amount": order_amount(variant)},
     )
 
 
 ```
 
-把下面的故障驱动与脚本入口追加到同一文件。`os._exit` 在测试约定的边界直接结束解释器。动作函数已返回但 `Journal.record` 还没运行的瞬间，可以精确截住。对账时在收件箱查真实业务键。这里能确认未生效的前提是本地同步调用已经停止，且不存在异步投递。
+把下面的故障驱动追加到同一文件。`os._exit` 在测试约定的边界直接结束解释器。动作函数已返回但 `Journal.record` 还没运行的瞬间，可以精确截住。对账时在收件箱查真实业务键。这里能确认未生效的前提是本地同步调用已经停止，且不存在异步投递。
 
 `my-agent-flow/backend/tests/chapters/durable_worker.py`
 
@@ -516,39 +542,79 @@ def inject_exit(mode: str):
     return patch.multiple(Journal, start=start_or_exit, record=record_or_exit)
 
 
-def main(root: Path, mode: str, variant: str = "same") -> int:
-    """按命令打开同一运行；对账只认本地接收方查到的结果。"""
+```
+
+### 2.4 追加按尝试核实的入口
+
+继续追加到同一文件，顶格定义 `check_delivery` 和 `main`。旧命令 `confirm`、`absent` 只提交 1，即使此时已能查到第二次写入的收据，也会被账本拒绝。给旧命令加 `--attempt` 同样会拒绝。新命令先比较显式传入的编号和账本，检查上一次是否已确认未生效，再重读收件箱，生成这一次的依据。`inspect` 与提交之间可能发生变化，所以最终仍须由 `record` 做条件更新。
+
+`recheck-absent` 要求没有同键收据，`recheck-confirm` 要求唯一收据且金额、流水号有效。这里由实验顺序保证同步写者已停，脚本没有探测异步队列的能力。模式名列在入口，防止把拼错的复核命令当成普通推进。
+
+`my-agent-flow/backend/tests/chapters/durable_worker.py`
+
+```python
+def check_delivery(
+    flow: DurableWorkflow, root: Path, mode: str, attempt: int | None, amount: int
+) -> dict:
+    """仅用于单一同步写者已经退出的实验。调用者先核实退出点，再指定判断。"""
+    if mode in {"confirm", "absent"}:
+        # 保留首次判断的身份，迟到时仍由 Journal.record 拒绝。
+        if attempt is not None:
+            raise ValueError("首次判断不能改绑，请重新取证")
+        attempt = 1
+        flow.inspect()  # 先检查运行身份，避免把输入冲突误报成收据错额。
+    else:
+        if attempt is None or attempt < 2:
+            raise ValueError("复核须显式指定 --attempt，且至少为 2")
+        row = flow.inspect()["steps"]["deliver"]
+        # 只比较调用者给出的代次，不把当前代次赋给旧判断。
+        if row["status"] != "uncertain" or row["attempt"] != attempt:
+            raise ValueError("步骤状态或尝试编号已改变")
+        prior = row["evidence"]
+        if not prior or prior["attempt"] != attempt - 1 or prior["applied"] is not False:
+            raise ValueError("缺少上一尝试未生效的依据")
+
+    key = encode(["order-7", "deliver"])
+    rows = receipts(root)
+    if any(not isinstance(r, dict) or not isinstance(r.get("key"), str) for r in rows):
+        raise ValueError("收据业务键无效，无法核实")
+    found = [r for r in rows if r["key"] == key]
+    note = f"第 {attempt} 次同步工作进程已退出，按业务键重查"
+    if mode in {"confirm", "recheck-confirm"}:
+        if len(found) != 1:
+            raise ValueError("收据数目不足以确认")
+        receipt = found[0]
+        # 金额取自本次运行的输入约定。流水号描述收件顺序，不参与尝试号匹配。
+        if type(receipt.get("amount")) is not int or receipt["amount"] != amount:
+            raise ValueError("收据金额与订单不符")
+        if type(receipt.get("number")) is not int or receipt["number"] < 1:
+            raise ValueError("收据流水号无效")
+        return flow.reconcile(
+            "deliver", attempt, applied=True, artifact=receipt,
+            evidence=f"{note}，唯一收据 #{receipt['number']}，金额 {amount}",
+        )
+    if found:
+        raise ValueError("已查到收据，不能确认未生效")
+    return flow.reconcile(
+        "deliver", attempt, applied=False, evidence=f"{note}，未找到收据"
+    )
+
+
+def main(root: Path, mode: str, variant: str = "same", *, attempt: int | None = None) -> int:
+    """旧命令只判断首次。复核命令需要显式传入独立核实的尝试号。"""
     flow = workflow(root, mode, variant)
     print(json.dumps({"pid": os.getpid(), "mode": mode}), flush=True)
     try:
         with inject_exit(mode):
-            if mode == "inspect":
+            if mode in {"confirm", "absent", "recheck-confirm", "recheck-absent"}:
+                result = check_delivery(flow, root, mode, attempt, order_amount(variant))
+            elif attempt is not None:
+                raise ValueError("只有复核命令可以指定尝试号")
+            elif mode == "inspect":
                 result = flow.inspect()
-            elif mode in {"confirm", "absent"}:
-                key = encode(["order-7", "deliver"])
-                found = [r for r in receipts(root) if r["key"] == key]
-                if mode == "confirm":
-                    if len(found) != 1:
-                        raise ValueError("收据数目不足以确认")
-                    result = flow.reconcile(
-                        "deliver",
-                        1,
-                        applied=True,
-                        artifact=found[0],
-                        evidence="已按业务键核对本地收据 #1",
-                    )
-                else:
-                    if found:
-                        raise ValueError("已查到收据，不能确认未生效")
-                    result = flow.reconcile(
-                        "deliver",
-                        1,
-                        applied=False,
-                        evidence="前次调用已停止，本地同步收件箱无该键",
-                    )
             else:
                 result = flow.advance(
-                    retry_failed=mode in {"retry", "before-call-retry"}
+                    retry_failed=mode in {"retry", "before-call-retry", "lost-reply-retry"}
                 )
     except RunBusy:
         print("BUSY", flush=True)
@@ -567,12 +633,23 @@ def main(root: Path, mode: str, variant: str = "same") -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]), *sys.argv[2:]))
+    parser = argparse.ArgumentParser(description="07.7 同步收件箱实验")
+    parser.add_argument("root", type=Path)
+    # 未知命令不能误入普通推进，尤其不能把拼错的复核当成新投递。
+    parser.add_argument("mode", choices=(
+        "inspect", "run", "retry", "hold", "reject", "bad-output",
+        "before-intent", "before-call", "before-call-retry", "after-call",
+        "after-commit", "after-terminal", "lost-reply", "lost-reply-retry",
+        "confirm", "absent", "recheck-confirm", "recheck-absent",
+    ))
+    parser.add_argument("variant", nargs="?", default="same")
+    parser.add_argument("--attempt", type=int, help="本次重新核实的尝试号")
+    raise SystemExit(main(**vars(parser.parse_args())))
 ```
 
 ## 3. 从父进程观察恢复
 
-创建测试文件。先让摘要明确拒绝，查收据的数量、内容和下游收到的产物。随后在意图前或提交后退出，终态重投应只返回上一次的结果。
+创建测试文件。`launch` 用 `subprocess.run` 等到当前工作进程退出，校验退出码后才返回。先让摘要明确拒绝，查收据的数量、内容和下游收到的产物。随后在意图前或提交后退出，终态重投应只返回上一次的结果。
 
 `my-agent-flow/backend/tests/chapters/test_ch07_07_durable.py`
 
@@ -586,6 +663,8 @@ if __name__ == "__main__":
     test_restart_boundary    核对意图前、步骤提交后及终态后的退出。
     test_uncertain_receipt   写入后失联或序列化失败都要按回执对账。
     test_uncertain_absence   调用前退出需确认未生效；旧尝试的判断不能覆写新尝试。
+    test_second_attempt      第二次未调用或写入失联，显式复核后只写一次。
+    test_recheck_ambiguous   错额、重复收据都不能解除不确定状态。
     test_conflicting_recipe  四种身份冲突均在执行前拒绝。
     test_competing_process   同一运行只允许一个推进者，持有者死亡后可对账。
     test_identity_and_graph  图校验先于写入；输入键序无关，新 ID 是新运行。
@@ -615,13 +694,14 @@ def command(root, mode, variant="same"):
     return [sys.executable, str(WORKER), str(root), mode, variant]
 
 
-def launch(root, mode, *, variant="same", code=0):
+def launch(root, mode, *options, variant="same", code=0):
     """记录实际 PID、输出、退出码；成功时解析最后一行状态。"""
     child = subprocess.run(
-        command(root, mode, variant), capture_output=True, text=True, timeout=15, check=False
+        [*command(root, mode, variant), *options],
+        capture_output=True, text=True, timeout=15, check=False
     )
     print(
-        f"{mode}/{variant} exit={child.returncode}\n{child.stdout}{child.stderr}",
+        f"{mode}/{variant} {options} exit={child.returncode}\n{child.stdout}{child.stderr}",
         flush=True,
     )
     assert child.returncode == code, child.stderr
@@ -667,6 +747,13 @@ def test_resume_failed(tmp_path):
     )
 
 
+```
+
+把下面的用例追加到同一文件。它们把“写入了但回执丢了”“尚未写但意图已记”“同一 ID 改了参数”分开核对。对第一次尝试作出的旧判断无法覆盖第二次不确定尝试。
+
+`my-agent-flow/backend/tests/chapters/test_ch07_07_durable.py`
+
+```python
 @pytest.mark.parametrize(
     ("mode", "code", "saved", "writes"),
     [
@@ -689,13 +776,6 @@ def test_restart_boundary(tmp_path, mode, code, saved, writes):
     assert len(entries(tmp_path)) == len(entries(tmp_path, "summary-attempts")) == 1
 
 
-```
-
-把下面的用例追加到同一文件。它们把“写入了但回执丢了”“尚未写但意图已记”“同一 ID 改了参数”分开核对。对第一次尝试作出的旧判断无法覆盖第二次不确定尝试。
-
-`my-agent-flow/backend/tests/chapters/test_ch07_07_durable.py`
-
-```python
 @pytest.mark.parametrize(
     ("mode", "code", "message"),
     [
@@ -865,6 +945,97 @@ def test_identity_and_graph(tmp_path):
         )
         assert flow.advance()["steps"]["one"]["output"] == data
     assert list(map(json.loads, invoked)) == [["A", "one"], ["B", "one"]]
+
+
+```
+
+### 追加第二次尝试的两条路径 {#second-test}
+
+继续向同一测试文件追加。先保留 `test_uncertain_absence` 的结尾，亲眼看到迟到判断被挡住。再用下面的测试独立重建两次中断。写入分支另开目录做首次写入对照，用 `read_bytes` 比较原件。最后把收据和摘要记录各解包成一个元素，多一行或少一行都会失败。
+
+第二组反例只改临时目录里的数据。即使尝试号填对了，同键错额或重复两行时，两种结论都不能提交。
+
+`my-agent-flow/backend/tests/chapters/test_ch07_07_durable.py`
+
+```python
+@pytest.mark.parametrize("written", [False, True], ids=["empty", "written"])
+def test_second_attempt(tmp_path, written):
+    """子进程逐个结束后再查同步收件箱。两个分支都先拒旧判断，再核实第 2 次。"""
+    launch(tmp_path, "before-call", code=72)
+    first = launch(tmp_path, "absent")["steps"]["deliver"]
+    assert first["status"] == "failed" and not entries(tmp_path)
+    assert first["evidence"]["attempt"] == 1 and first["evidence"]["applied"] is False
+
+    if written:
+        launch(tmp_path, "lost-reply-retry", code=26)
+        # 在独立目录让第 1 次就写入。两张收据逐字节相同，无法从中读出尝试号。
+        control = tmp_path / "first-write"
+        launch(control, "lost-reply", code=26)
+        assert launch(control, "inspect")["steps"]["deliver"]["attempt"] == 1
+        assert (control / "receipts.jsonl").read_bytes() == (
+            tmp_path / "receipts.jsonl"
+        ).read_bytes()
+        assert entries(tmp_path) == [{"key": '["order-7","deliver"]', "amount": 7, "number": 1}]
+        old, opposite = "confirm", "absent"
+    else:
+        launch(tmp_path, "before-call-retry", code=72)
+        assert not entries(tmp_path)
+        old, opposite = "absent", "confirm"
+
+    blocked = launch(tmp_path, "inspect")
+    step = blocked["steps"]["deliver"]
+    assert (step["status"], step["attempt"]) == ("uncertain", 2)
+    assert step["evidence"] == first["evidence"] and step["output"] is None
+    assert "已改变" in launch(tmp_path, old, code=25)
+    assert "不能改绑" in launch(tmp_path, old, "--attempt", "2", code=25)
+    mode = "recheck-" + old
+    assert "显式" in launch(tmp_path, mode, code=25)
+    assert "显式" in launch(tmp_path, mode, "--attempt", "1", code=25)
+    assert "已改变" in launch(tmp_path, mode, "--attempt", "3", code=25)
+    launch(tmp_path, "recheck-" + opposite, "--attempt", "2", code=25)
+    assert launch(tmp_path, "retry") == launch(tmp_path, "run") == blocked
+    assert not entries(tmp_path, "summary-attempts")
+
+    # 此处的 2 来自本次受控实验。旧 note 仍指向 1，不能拿它解释第 2 次。
+    checked = launch(tmp_path, mode, "--attempt", "2")
+    row = checked["steps"]["deliver"]
+    proof = row["evidence"]
+    assert row["attempt"] == proof["attempt"] == 2 and proof["applied"] is written
+    assert proof["note"] and proof["note"] != first["evidence"]["note"]
+    assert not entries(tmp_path, "summary-attempts")
+    if written:
+        assert row["status"] == "succeeded" and row["output"] == entries(tmp_path)[0]
+        assert checked["status"] == "pending"
+        done = launch(tmp_path, "run")
+    else:
+        assert row["status"] == "failed" and row["output"] is None
+        assert launch(tmp_path, "run") == checked and not entries(tmp_path)
+        done = launch(tmp_path, "retry")
+
+    assert done["status"] == "succeeded" and done["steps"]["summary"]["output"] == [7, 1]
+    assert done["steps"]["deliver"]["attempt"] == (2 if written else 3)
+    assert launch(tmp_path, "run") == done
+    (receipt,) = entries(tmp_path)
+    (summary,) = entries(tmp_path, "summary-attempts")
+    assert summary["received"] == {"deliver": receipt} and receipt["number"] == 1
+
+
+@pytest.mark.parametrize("duplicate", [False, True], ids=["amount", "duplicate"])
+def test_recheck_ambiguous(tmp_path, duplicate):
+    """仅在隔离的反例目录制造错额或多条记录。手中有正确尝试号依然不能下结论。"""
+    launch(tmp_path, "before-call", code=72)
+    launch(tmp_path, "absent")
+    launch(tmp_path, "lost-reply-retry", code=26)
+    before = launch(tmp_path, "inspect")
+    (original,) = entries(tmp_path)
+    rows = [original, dict(original, number=2)] if duplicate else [dict(original, amount=8)]
+    path = tmp_path / "receipts.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    message = launch(tmp_path, "recheck-confirm", "--attempt", "2", code=25)
+    assert ("数目" if duplicate else "金额") in message
+    assert "已查到" in launch(tmp_path, "recheck-absent", "--attempt", "2", code=25)
+    assert launch(tmp_path, "retry") == before and before["status"] == "uncertain"
+    assert entries(tmp_path) == rows and not entries(tmp_path, "summary-attempts")
 ```
 
 ### 先检查动作计数，再检查账本目录是否存在
@@ -909,7 +1080,7 @@ def test_reject_before_journal_or_action(tmp_path):
 
 ## 4. 运行与验收
 
-1. 在 `my-agent-flow/backend` 运行定向测试。应出现 17 个通过用例；测试使用临时目录和本地 Python 子进程。
+1. 在 `my-agent-flow/backend` 运行定向测试。原 17 项和新增 4 项共 21 项。测试使用临时目录和本地 Python 子进程。
 
 ```bash
 uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable_plan_entry.py -q
@@ -921,7 +1092,13 @@ uv run pytest tests/chapters/test_ch07_07_durable.py tests/chapters/test_durable
 uv run pytest tests/chapters/test_ch07_07_durable.py -q -s -k 'uncertain_receipt and after-call'
 ```
 
-3. 在同一 backend 运行累计回归，连同前章的内存恢复和显式 `input_steps` 一起检查。
+3. 在同一目录跟读两条第二次尝试及两条反例。先找第 1 次的退出码 72，再找第 2 次的 72 或 26。旧判断退出 25 后仍应看见 `attempt=2` 与旧 `evidence.attempt=1` 同时存在，摘要还没有执行。
+
+```bash
+uv run pytest tests/chapters/test_ch07_07_durable.py -q -s -k 'second_attempt or recheck_ambiguous'
+```
+
+4. 在同一 backend 运行累计回归，连同前章的内存恢复和显式 `input_steps` 一起检查。按当前正文从第二工程基线累建到这里共 70 项，修订前为 66 项。
 
 ```bash
 uv run pytest -q
@@ -929,14 +1106,59 @@ uv run pytest -q
 
 **改一处再试。** 在临时练习中把 `test_uncertain_receipt` 对账前预期收据行数从 1 改为 2，再运行第 2 条命令。断言应显示实际只有一张收据。恢复为 1 后重跑。这个观察独立于运行状态字符串。
 
+### 手动走两条路径 {#replay}
+
+在 `my-agent-flow/backend` 的同一个终端逐条执行，每次从新临时目录开始。用普通交互式 shell，遇到预期的非零退出码时继续下一行。不要并行运行这些命令。
+
+```bash
+lab=$(mktemp -d "${TMPDIR:-/tmp}/order-7.XXXXXX")
+```
+
+先做对照，再为两个分支分别制造第一次中断。表中预期栏开头的数字是**进程退出码**。命令返回 0 时仍要看步骤状态。
+
+| 按顺序执行 | 预期观察 |
+|---|---|
+| `uv run python tests/chapters/durable_worker.py "$lab/first" lost-reply` | 26，首次写入后丢回包 |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" before-call` | 72，意图已提交，尚未调用 |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" absent` | 0，`failed`，证据为 1、false |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" before-call` | 72，另一份空目录 |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" absent` | 0，首次未生效 |
+
+**路径 A · 再次未调用。** 第二次进程已退出。第 1 次的证明只解释第 1 次，即使这两次都没有写入也不能复用。
+
+| 按顺序执行 | 预期观察 |
+|---|---|
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" before-call-retry` | 72，第 2 次也停在调用前 |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" absent` | 25，旧 1 被拒 |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" inspect` | 0，当前尝试 2，旧证据 1 |
+| `test ! -e "$lab/empty/receipts.jsonl"` | 0，本地收件箱尚未创建 |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" recheck-absent --attempt 2` | 0，重查该键后记录 2、false |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" run` | 0，仍是 `failed` |
+| `uv run python tests/chapters/durable_worker.py "$lab/empty" retry` | 0，第 3 次才写入，摘要 `[7, 1]` |
+
+**路径 B · 写入后丢回包。** 先确认旧判断被拒，再比较两个目录的收据。`number=1` 在两个目录都成立，不能拿它给本次判断编号。
+
+| 按顺序执行 | 预期观察 |
+|---|---|
+| `uv run python tests/chapters/durable_worker.py "$lab/written" lost-reply-retry` | 26，第 2 次已写入 |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" confirm` | 25，旧 1 被拒 |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" inspect` | 0，仍为第 2 次 `uncertain` |
+| `cat "$lab/written/receipts.jsonl"` | 只有订单 7 的一张收据，金额 7，流水号 1 |
+| `cmp "$lab/first/receipts.jsonl" "$lab/written/receipts.jsonl"` | 0，无差异 |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" recheck-confirm --attempt 2` | 0，记录 2、true 和实际收据，摘要仍为 `pending` |
+| `uv run python tests/chapters/durable_worker.py "$lab/written" run` | 0，投递仍为第 2 次，摘要 `[7, 1]` |
+| `wc -l "$lab/empty/receipts.jsonl" "$lab/written/receipts.jsonl"` | 两个文件各一行 |
+
+若把新命令的 `--attempt 2` 改成 `--attempt 3` 或直接省略，复核退出 25，未核实前运行 `retry` 也不会放行。回到[任务队列笔记的“注意事项与最佳实践”](../../../agent-learning/chapter_22_deployment/08_task_queue_cost.md)，把写收据换成发邮件，把提交成功换成写 Redis 标记。两步之间中断时，用路径 B 解释为什么仅凭本地没有成功标记就重发可能产生第二封邮件。
+
 ## 5. 怎么定位失败
 
 | 表现 | 看哪个事实 | 如何处理 |
 |---|---|---|
 | 返回 `RunBusy` | 是否还有同一运行的推进者或对账者持锁 | 确认持有者结束后用同一 ID 再查看；保留原锁文件 |
 | 抛出 `RunConflict` | 当前金额、图结构、动作版本是否与首次绑定一致 | 恢复原版本继续旧意图；新业务意图分配新运行 ID |
-| `uncertain` 且收据唯一 | 业务键、尝试编号与收据对应的输入和结果 | `reconcile(applied=True, artifact=实际产物, ...)` 补记，再推进下游 |
+| `uncertain` 且能确认收据归属 | 同步写者已停，前次未生效，按业务键查到唯一且金额匹配的收据，另核账本尝试号 | `reconcile(applied=True, artifact=实际产物, ...)` 补记，再推进下游 |
 | `uncertain` 且无法确定远端结果 | 接收方是否有权威查询，旧请求是否可能稍后生效 | 停住该步骤并对账；对确证未生效的尝试才录入 `applied=False` |
 | 成功返回了不可编码对象 | 状态中的 error、接收方实际回执 | 提供符合 JSON 协议的真实产物。变更动作实现时更新版本，已绑定运行继续使用原约定 |
 
-进入 08 篇时区分**定时投递的身份**与**工作流的运行身份**。以上验证止于一个本机同步工作流；多机租约、外部服务去重及业务补偿需要各自的实现和证据。
+下一章[持久任务账本与认领代次](../08-持久任务账本与认领代次/README.md)要回答谁有权提交任务结果。进入 08 篇时区分**定时投递的身份**与**工作流的运行身份**。以上验证止于一个本机同步工作流；多机租约、外部服务去重及业务补偿需要各自的实现和证据。
