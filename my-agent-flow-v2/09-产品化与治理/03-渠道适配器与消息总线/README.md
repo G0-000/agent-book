@@ -8,6 +8,22 @@
 
 **动手观察**　收件器一回没写入，一回已经写入，两回都返回 `{}`。先预测哪回会留下 `sent_at`。完成[渠道实现](#implementation)和[基础测试](#channel-tests)后，保存[回包测试](#receipt-tests)，再用[空回包实验](#receipt-lab)核对重投后有几份相同的原文。
 
+## 收到 `echo: 离线验证`，谁执行了什么？ {#reply-path}
+
+先把同一条 `离线验证` 发给本地渠道。若收件箱里有 `echo: 离线验证`，先查模型返回了什么，再查注册表。只看 `echo` 这个单词会把三条不同路径混在一起。
+
+| 从哪个用例看 | 实际经过哪里 | 能证明什么 |
+|---|---|---|
+| `test_text_event_to_channel_send` | 测试把总线处理函数设为 `lambda`，手写回复 | 事件解析和发送目标正确，未进 Agent 图 |
+| `test_default_reply_persists_and_sends` | `agent_reply` 建图，离线模型直接返回带前缀的文本 | 消息已归档且发往本地渠道。该回答没有工具请求 |
+| [两组工具实验](#tool-lab) | 同一个 `agent_reply`，切换模型第一轮是否给出 `tool_calls` | 可逐项核对请求、真实函数返回、同号回执、归档和发送 |
+
+**按先后读一遍。** `agent_reply` 先把入站原文写为 `user`。`register_echo` 只登记函数，`schemas()` 和 `bind_tools` 让模型看到声明。模型若直接给出完整文本，图就可以结束。若它请求 `echo` 且预算允许，图进入 `ToolRegistry.call`，参数通过校验后执行函数，再把带调用号的 `ToolMessage` 交给模型生成最终回答。`final_text` 接受完成态后，`agent_reply` 将它写为 `assistant`，总线才调用 `send`。工具回执留在图消息中，聊天表里只看见这一问一答。[逐行找出分支](./01-渠道调用的工具注册表.md#tool-contract)
+
+**三种编号各管一件事。** `feishu:room` 是会话，`echo-09` 配对图里的一次请求与结果，入站 `event_id` 用来认领一次投递。下面的工具实验省略 `event_id`，直接发到本地收件器。要查待发原文和 `sent_at`，请换到带稳定事件号的[发送回包实验](#receipt-tests)。
+
+**上游和练习的边界。** EvoFlow 把入站消息放入队列，由 [渠道管理器取走](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/manager.py#L2471-L2476)，另有[响应文本提取逻辑](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/manager.py#L1085-L1095)。本章简化为总线直接等待处理函数。后面的本地计数和 SQLite 待发记录是教学扩展，无法推断真实模型选了哪个工具或飞书是否收件。
+
 ## 先读发送结果，再决定能否确认 {#send-receipt}
 
 先从 EvoFlow 的 [飞书入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/feishu.py#L3768) 跟进 [publish_inbound](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L151)。回程看 [publish_outbound](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L341) 如何[调用渠道回调并处理异常](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/channels/message_bus.py#L430)。回调抛错会记为 `callback_error`。假如适配器吞掉一个坏回包，总线还能从哪里知道发送有问题？
@@ -22,7 +38,7 @@
 
 这里的 `code` 来自发送接口。入站 Webhook 返回的 HTTP 200 或 503 是我们给调用方的回答。两者与收件器实际写入次数都要分开看。实验只约定普通整数零，不额外要求消息 ID，也不据此判断真人已读。线上飞书接口、重投策略和接收端去重能力需要另行核实。
 
-**当前修订**　固定篇分支和对应旧正文保留当时的判定。沿用当前正文时保存下面的适配器和新增测试。完整整合工程在 `AgentFlowBot/backend` 运行同名文件。独立工程在 `my-agent-flow/backend`，跨进程与确认丢失用例在 `test_ch09_03_channels.py` 内，另见[本篇入口](../README.md)。
+**当前修订**　固定篇分支和对应旧正文保留当时的判定。沿用当前正文时保存下面的适配器和新增测试。完整整合工程在 `AgentFlowBot/backend` 可运行原回包测试。本节新增的工具对照文件按手写路线创建，固定篇和未同步的成品工程不含该文件。独立工程在 `my-agent-flow/backend`，跨进程与确认丢失用例在 `test_ch09_03_channels.py` 内，另见[本篇入口](../README.md)。
 
 ## 回执丢失后查哪份记录
 
@@ -40,7 +56,7 @@
 - `app/channels/` 中的 `recover.py`、`base.py`、`feishu.py`、`delivery_store.py`、`message_bus.py`、`service.py`。
 - `app/gateway/routers/` 中的 `channels.py`。
 - `app/gateway/` 中的 `main.py`。
-- `tests/chapters/` 中保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`、`test_channel_send_receipt.py` 和 `test_channel_receipt_window.py`。
+- `tests/chapters/` 中保存 `test_ch09_03_channel_integration.py`、`test_ch09_03_channels.py`、`test_channel_send_receipt.py`、`test_channel_receipt_window.py` 和 `test_channel_tool_execution.py`。
 
 **回执窗口练习的目录**　完成本章渠道实现后，在第二工程按下图找到四个沿用文件，再新增测试。
 
@@ -56,7 +72,7 @@ my-agent-flow/backend/
     └── test_channel_receipt_window.py  新增：重投 A，比较调用次数、实际落件和只读查到的回执
 ```
 
-> **动手顺序**　从 09.2 的 215 项开始。先看输入和输出，再按第 2 节保存实现与集成测试。第 3 节先保存完整的渠道基础测试，只跑该文件的 8 项。补齐回包和窗口测试后，再做[章末验收](#acceptance)。
+> **动手顺序**　从 09.2 的 215 项开始。先看输入和输出，再按第 2 节保存实现与集成测试。第 3 节先保存完整的渠道基础测试，只跑该文件的 8 项。补齐回包和窗口测试后，[新建并追加工具对照测试](#tool-lab)，还原反例再做[章末验收](#acceptance)。
 
 ## 1. 功能与知识点
 
@@ -69,7 +85,7 @@ my-agent-flow/backend/
 3. **总线解耦**：`MessageBus.publish_inbound()` 处理入站，`recover_pending()` 补发已保存的回复。渠道不知道 Agent 存在，Agent 不知道飞书存在。
 4. **飞书最小适配**：`/api/channels/feishu/events` 处理 `url_verification`、校验 `verification token`、按 `event_id` 去重、解析 `im.message.receive_v1` 文本。
 5. **出站真调用**：`FeishuApi.tenant_token()` 缓存 token（提前 60 秒失效），`send_text()` 调 `im/v1/messages?receive_id_type=chat_id`。
-6. **回答复用主链路**：`agent_reply()` 与 `/api/chat` 建同一张图（本章只注册 echo，沿用会话检查点并归档消息），只是把流式换成 `ainvoke`。
+6. **回答复用图构造函数**　`agent_reply` 通过 `build_graph` 建立本次渠道图，注册 `echo`，用 `ainvoke` 获取最终回答。具体是否调用工具取决于模型请求与图的路由。
 
 ### 知识点如何体现
 
@@ -83,6 +99,7 @@ my-agent-flow/backend/
 | 事件类型过滤 | 图片/文件不进 Agent | `test_non_text_ignored` |
 | 提及清洗 | `@_user_xxx` 不进 prompt | `test_mention_stripped` |
 | 凭证缓存 | 两次发送只取一次 token | `test_feishu_api_token_cache_and_payload` |
+| 工具执行 | 跟踪一次明确请求，核对原函数返回和同号回执 | `test_channel_plain_text`、`test_channel_requests_echo` |
 | 发送判定 | 真实适配器检查回包，未知结果不能触发确认 | `test_invalid_first_receipt`、`test_invalid_scan_receipt` |
 | 重复风险 | 两次投递复用同一份原文，收件器可能写入两次 | `test_missing_after_landing_can_duplicate` |
 
@@ -106,7 +123,7 @@ my-agent-flow/backend/
 
 从上一章通过的第二工程开始，先按下面的文件页依次补齐本章使用的模块，再写本节后面的增量。
 
-1. [补齐渠道 Agent 实际调用的工具契约](./01-渠道调用的工具注册表.md)
+1. [补齐渠道 Agent 可用的工具契约](./01-渠道调用的工具注册表.md)
 
 
 ```mermaid
@@ -1738,15 +1755,186 @@ async def test_other_thread_evicts_receipt(app_db, monkeypatch):
     assert sum(sent is not None for _, sent in final.values()) == 500
 ```
 
+### 3.4 对照普通文本与显式工具请求 {#tool-lab}
+
+先完成上面的窗口测试。保留四份原测试，尤其是 `test_default_reply_persists_and_sends`。本节在手写工程单独新建第五份测试。两次都用同样的入站文本、新数据库和空检查点。先预测哪个值会出现在聊天表里，再运行。
+
+| 观察点 | 普通文本 | 明确请求 `echo` |
+|---|---|---|
+| 模型收到的末条消息 | 一次，`human` | 两次，依次为 `human`、`tool` |
+| 注册和公开的名称 | `echo` | `echo` |
+| 模型提出的请求 | 无 | `echo-09`，参数为 `{"text": "蓝票"}` |
+| 进入 `ToolRegistry.call` / 原函数成功返回 | 0 / 0 | 1 / 1，返回 `蓝票` |
+| 第二次输入里的 `ToolMessage` | 无 | `tool_call_id="echo-09"`，内容为 `蓝票` |
+| `assistant` 归档与发往 `feishu:room` 的文本 | `echo: 离线验证` | `已核对：蓝票` |
+
+#### 第一步　新建文件，先验证普通文本 {#tool-plain}
+
+从 `exercise` 末尾的 `bus.set_handler(agent_reply)` 往回读。图、注册表、参数校验、原始 `echo` 和 SQLite 都实际运行。`observe_call` 在进入保存下来的原方法前记录参数，`observe_echo` 在原函数返回后才记结果。两层记录都不提供答案。测试替换模型工厂，用本地 `Inbox` 代替远端渠道。`monkeypatch` 在每项结束时自动还原，`finally` 释放数据库和检查点。只打印这组虚构数据。
+
+新建 `my-agent-flow/backend/tests/chapters/test_channel_tool_execution.py`
+
+```python
+"""两种模型回复走同一条渠道路径。所有打印值都是本地练习数据。"""
+import asyncio
+from dataclasses import replace
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from myagentflow.agents.checkpointer import reset_checkpointer
+from myagentflow.models import factory
+from myagentflow.models.providers.stub import StubChatModel
+from myagentflow.persistence import db
+from myagentflow.persistence.chat_message_repositories import list_messages
+from myagentflow.tools.registry import ToolRegistry
+
+from app.channels.base import Channel
+from app.channels.message_bus import InboundMessage, MessageBus
+from app.channels.service import ChannelService, agent_reply
+
+
+def exercise(tmp_path, monkeypatch, *, ask_tool):
+    # 每次用新库和空检查点。两组输入相同，只有模型首轮的决定不同。
+    monkeypatch.setenv("MYAF_DB_PATH", str(tmp_path / "chat.sqlite"))
+    monkeypatch.setenv("MYAF_CHECKPOINTER", "memory")
+    registered, bound, turns, requests = [], [], [], []
+    calls, results, receipts, sent = [], [], [], []
+    register, call = ToolRegistry.register, ToolRegistry.call
+
+    def observe_register(registry, spec):
+        # 保留原来的 schema 和函数。只在原函数确实返回后记录它的结果。
+        def observe_echo(**kwargs):
+            result = spec.fn(**kwargs)
+            results.append(result)
+            return result
+
+        register(registry, replace(spec, fn=observe_echo))
+        registered.append(spec.name)
+
+    def observe_call(registry, name, args):
+        # 进入注册表与成功返回分别计数。参数校验、分派仍走原方法。
+        calls.append((name, dict(args)))
+        return call(registry, name, args)
+
+    class Model(StubChatModel):
+        def bind_tools(self, schemas):
+            bound.append([s["function"]["name"] for s in schemas])
+            return super().bind_tools(schemas)
+
+        def invoke(self, messages):
+            turns.append(messages[-1].type)
+            if not ask_tool:
+                # 直接运行课程的离线回显。不要手写一个带 echo 前缀的答案。
+                answer = super().invoke(messages)
+            elif len(turns) == 1:
+                assert isinstance(messages[-1], HumanMessage)
+                # 请求中的 text 故意不同于入站文本，便于看出谁产生了哪段文字。
+                answer = AIMessage(content="", tool_calls=[
+                    {"name": "echo", "id": "echo-09", "args": {"text": "蓝票"}}
+                ])
+            else:
+                # 从图送回的实际消息中取值。每个请求都要找得到自己的回执。
+                request, receipt = messages[-2:]
+                assert isinstance(request, AIMessage)
+                assert isinstance(receipt, ToolMessage)
+                assert receipt.tool_call_id == request.tool_calls[0]["id"]
+                receipts.append((receipt.tool_call_id, receipt.content))
+                answer = AIMessage(content=f"已核对：{receipt.content}")
+            requests.extend((c["id"], c["name"], c["args"]) for c in answer.tool_calls)
+            return answer
+
+    class Inbox(Channel):
+        name = "feishu"
+
+        def send(self, thread_id, text):
+            # 在 send 入口读库，验证最终回答此时已经归档。
+            rows = [(r["role"], r["content"]) for r in list_messages(thread_id)]
+            sent.append((thread_id, text, rows))
+
+    monkeypatch.setattr(ToolRegistry, "register", observe_register)
+    monkeypatch.setattr(ToolRegistry, "call", observe_call)
+    monkeypatch.setattr(factory, "create_chat_model", Model)
+    db.reset_db()
+    reset_checkpointer()
+    try:
+        bus = MessageBus()
+        bus.register(Inbox())
+        bus.set_handler(agent_reply)
+        msg = InboundMessage(channel_name="feishu", chat_id="room", text="离线验证")
+        reply = asyncio.run(ChannelService(bus).handle(msg))
+        print("注册", registered, "绑定", bound, "模型输入末条", turns, "请求", requests)
+        print("call 次数", len(calls), "原函数结果", results, "回执", receipts, "发送与归档", sent)
+        assert registered == ["echo"]
+        # 有的图会在第二轮重新绑定。每次公布的名单都应只有 echo。
+        assert bound and all(names == ["echo"] for names in bound)
+        expected = "已核对：蓝票" if ask_tool else "echo: 离线验证"
+        assert reply == expected
+        archive = [("user", msg.text), ("assistant", expected)]
+        assert sent == [("feishu:room", expected, archive)]
+        assert [(r["role"], r["content"]) for r in list_messages(msg.thread_id)] == archive
+        return turns, requests, calls, results, receipts
+    finally:
+        reset_checkpointer()
+        db.reset_db()
+
+
+def test_channel_plain_text(tmp_path, monkeypatch):
+    observed = exercise(tmp_path, monkeypatch, ask_tool=False)
+    # 模型收到用户消息后直接结束。没有请求、注册表调用、函数结果或工具回执。
+    assert observed == (["human"], [], [], [], [])
+```
+
+保存到第一项断言末尾。在 `my-agent-flow/backend` 运行，预期 1 项通过。`registered` 和 `bound` 都有 `echo`，但请求、调用、结果和回执四列都为空。模型沿用 `StubChatModel.invoke`，前缀就在这里生成。
+
+```bash
+uv run pytest tests/chapters/test_channel_tool_execution.py::test_channel_plain_text -q -s
+```
+
+#### 第二步　追加工具请求，核对调用号 {#tool-request}
+
+保留刚才的全部内容，在同一文件末尾空两行，顶格追加第二个函数。`ask_tool=True` 让模型首轮只提出请求。第二轮必须真的收到 `ToolMessage`，最终文本由它的 `content` 拼出。对照中间结果和最终文本，确认本地收件器只收到一次最终回答。
+
+追加 `my-agent-flow/backend/tests/chapters/test_channel_tool_execution.py`
+
+```python
+
+
+def test_channel_requests_echo(tmp_path, monkeypatch):
+    turns, requests, calls, results, receipts = exercise(tmp_path, monkeypatch, ask_tool=True)
+    assert turns == ["human", "tool"]
+    assert requests == [("echo-09", "echo", {"text": "蓝票"})]
+    # 请求、进入注册表、原函数返回、模型收到结果，各自都只能出现一次。
+    assert calls == [("echo", {"text": "蓝票"})]
+    assert results == ["蓝票"]
+    assert receipts == [("echo-09", "蓝票")]
+```
+
+仍在 `my-agent-flow/backend` 运行整个新文件。预期共 2 项通过，第一项已经算在里面。比对输出中的 `echo-09`、`蓝票` 和 `已核对：蓝票`。`send` 入口当场读取一次消息表，返回后再读一次。这样既能检查写入顺序，也能发现多写一条工具结果的问题。
+
+```bash
+uv run pytest tests/chapters/test_channel_tool_execution.py -q -s
+```
+
+#### 第三步　故意跳过执行，找出哪条断言能识别 {#tool-skip}
+
+只在本章的本地练习副本做。打开 `my-agent-flow/backend/packages/harness/myagentflow/agents/lead_agent/graph.py`，在 `call_tools` 内临时把唯一的 `return tools.call(name, args)` 换成 `return args["text"]`。重跑上面的两项。这个改动绕过了参数校验和工具执行，仅用于反例，不能留在工程中。
+
+普通文本仍通过。第二项的请求号、`ToolMessage`、最终回答甚至数据库行都可以保持原样，因为 `echo` 原本就原样返回参数。但输出显示 `call 次数 0`、`原函数结果 []`，`assert calls == …` 失败。若调用有记录而原函数结果为空，先查看参数校验与异常分支。**还原原行**，确认两项重新通过，再做章末回归。后续章节会在这里接入执行器。
+
 ## 4. 验收 {#acceptance}
 
-确认集成、渠道基础、回包和窗口四份测试都已保存，再在 `my-agent-flow/backend` 运行章末定向回归。
+确认集成、渠道基础、回包、窗口和工具对照五份测试都已保存，图已还原。在 `my-agent-flow/backend` 运行新定向命令。
+
+```bash
+uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py tests/chapters/test_channel_tool_execution.py -q
+```
+
+预期 47 项通过。原定向的 6 项集成、8 项渠道基础、1 项窗口和 30 项回包共 45 项，再加工具对照的 2 项。若只复核原四份文件，运行下面的旧范围。
 
 ```bash
 uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py -q
 ```
 
-预期 45 项通过，含 6 项集成、8 项渠道基础、1 项窗口和 30 项回包测试。窗口练习单独用一条回归串起四个观察点。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
+窗口练习单独用一条回归串起四个观察点。分别检查三次进程启动时的模型调用次数，以及确认丢失时接收器记录的两次相同投递。
 
 ### 4.1 从第二工程基线累建到本章
 
@@ -1754,7 +1942,7 @@ uv run pytest tests/chapters/test_ch09_03_channel_integration.py tests/chapters/
 uv run pytest -q
 ```
 
-按当前正文从第二工程基线逐章写到 09.3，预计累计 260 项。09.2 已有 215 项，本章新增 45 项。基础测试的 8 项和学习卡选做的 5 项都包含在这 45 项中。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
+按当前正文从第二工程基线逐章写到 09.3，预计累计 262 项。09.2 已有 215 项，原四份文件增加 45 项到 260 项，第五份再增加 2 项。基础测试的 8 项和学习卡的 7 项选例都包含在定向 47 项中。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
 
 ## 5. 完整化与边界
 
@@ -1778,7 +1966,7 @@ uv run pytest -q
 - `FeishuApiError: 缺少 FEISHU_APP_ID`：凭证未注入；真实联调前必须设置。
 - `FeishuSendRejected` 保留整数状态码。检查请求构造时先在本地验证 `content` 是 `json.dumps` 后的字符串，避免记录完整回包和凭证。
 
-**结论**：渠道层从「只有抽象类」推进到「飞书一条消息能进能出」，并且回答走的是只注册 echo 的阶段主图。它不是「IM 全平台接入完成」，只是第一个可运行渠道；微信/企微等按第3节逐项扩展。
+**结论**　本章在本地验证了渠道文本收发、消息归档和两条图路径。普通回显的工具调用为零，显式请求可通过真实注册表执行一次 `echo`。消息已归档、工具已执行、本地发送已确认是三个需要分别取证的结论。
 
 ## 审计补充：永久鉴权失败停用渠道 {#audit-permanent-auth}
 

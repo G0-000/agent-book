@@ -18,7 +18,7 @@ git switch 篇09-产品化与治理
 uv run --locked pytest -q
 ```
 
-**当前正文与固定版**　以上 602 项属于固定篇分支。按它学习时请配套使用固定正文。当前 [09.3 发送回包](03-渠道适配器与消息总线/README.md#send-receipt) 另有 30 项测试。按第二工程基线手写至 09.3，定向 45 项、累计 260 项，已包含 07.4 新增的 3 项、07.7 新增的 4 项、08.2 新增的 13 项与 [09.2 交接确认](02-兼容协议、语音与代理/02-归档待办与工作线程.md#write-check)新增的 8 项。完整整合工程可在 `AgentFlowBot/backend` 运行 `uv run python -m tests.examples.09_3`。手写时直接复制[交互示例](03-渠道适配器与消息总线/README.md#receipt-lab)，无需另建示例文件。
+**当前正文与固定版**　以上 602 项属于固定篇分支。按它学习时请配套使用固定正文。当前 [09.3 发送回包](03-渠道适配器与消息总线/README.md#send-receipt) 另有 30 项测试。按第二工程基线手写至 09.3，定向 47 项、累计 262 项，含[工具对照](03-渠道适配器与消息总线/README.md#tool-lab)新增的 2 项，已包含 07.4 新增的 3 项、07.7 新增的 4 项、08.2 新增的 13 项与 [09.2 交接确认](02-兼容协议、语音与代理/02-归档待办与工作线程.md#write-check)新增的 8 项。完整整合工程可在 `AgentFlowBot/backend` 运行 `uv run python -m tests.examples.09_3`。手写时直接复制[交互示例](03-渠道适配器与消息总线/README.md#receipt-lab)，无需另建示例文件。
 
 从空目录手写时，在 `my-agent-flow/backend` 运行当前正文命令。使用篇分支时，在 `AgentFlowBot/backend` 运行固定正文的命令。分支里的两个包共用 Python 环境，累计数包含前六篇及跨篇检索工作流。
 
@@ -32,7 +32,7 @@ uv run --locked pytest -q
 
 ## 运行与验收
 
-按当前正文手写到 09.7，累计 408 项。以下篇末分组练习选中 186 项。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-09-1)。
+按当前正文手写到 09.7，累计 410 项。以下篇末分组练习选中 186 项。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-09-1)。
 
 1. 在按当前正文手写的 `my-agent-flow/backend` 运行篇末分组测试。使用本地替身与测试数据。
 
@@ -40,7 +40,7 @@ uv run --locked pytest -q
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
 ```
 
-09.3 先读发送判定，写完渠道实现、集成测试和[完整的基础测试](03-渠道适配器与消息总线/README.md#channel-tests)，再单跑基础文件的 8 项。接着跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。还原混合批后，先跑两文件 33 项和[第二步累计回归](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md#async-regression) 308 项。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。还原后再做[四文件定向与章末累计](./05-JWT／OIDC%20与%20Guardrails/README.md#acceptance)。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
+09.3 先分清[模型回显与工具执行](03-渠道适配器与消息总线/README.md#reply-path)，再读发送判定，写完渠道实现、集成测试和[完整的基础测试](03-渠道适配器与消息总线/README.md#channel-tests)，再单跑基础文件的 8 项。接着跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。最后新建并追加两项工具对照，核对请求号、函数返回、最终归档与发送，做完反例还原图。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。还原混合批后，先跑两文件 33 项和[第二步累计回归](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md#async-regression) 310 项。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。还原后再做[四文件定向与章末累计](./05-JWT／OIDC%20与%20Guardrails/README.md#acceptance)。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
 
 ## 章节
 

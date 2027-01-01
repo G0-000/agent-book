@@ -1105,7 +1105,7 @@ uv run pytest tests/chapters/test_entry_auth.py::test_protected_final_answer -v
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-3. 回归当前手写工程，09.3 的 260 项加上本章 14 项，累计 274 项。固定篇分支另用配套正文。
+3. 回归当前手写工程，09.3 的 262 项加上本章 14 项，累计 276 项。固定篇分支另用配套正文。
 
 ```bash
 uv run pytest -q
