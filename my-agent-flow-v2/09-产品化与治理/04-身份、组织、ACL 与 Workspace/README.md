@@ -20,7 +20,33 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **跟进一次列表查询。** 在 EvoFlow 的 [list_chat_sessions](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L445) 找到 `_session_acl_kwargs(request)`，再看无搜索词时传给 `list_sessions_for_ui` 的作用域、页长和偏移量。下面用私有会话练习这个约束。受保护的纯文本问答、整轮提交和下表的 502 约定属于课程扩展，不能据此推断上游的响应。
 
-**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。数据库拒绝与模型已生成后的并发冲突具有不同的副作用。
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。
+
+### 两个答案都合格，为什么只能收一个 {#stale-turn}
+
+先完成 09.1 的消息排序和 09.3 的渠道实验，保留第二工程的 47 项渠道测试与累计 262 项。接下来用同一位 Alice、同一个 red 工作区和同一个已有问答的会话。两个窗口都读到“首问”和“答：首问”。左边问“旧问”，右边问“抢先问”。右边先拿到答案并提交。左边迟到的答案没有读过右边那一轮。把它排在右边后面，会让读历史的人误以为模型已经考虑了那次对话。
+
+**先区分分配序号和检查版本。** 以下路径以各自仓库的 `backend/` 为起点，2027-01-01 核对 EvoFlow 的 `c09c3b8c`（提交日期 2026-12-17）。顺着同一条批量追加路径读到分配序号的位置，观察哪一层知道模型读过哪些消息。
+
+| EvoFlow 已有的调用 | 手写工程的对应位置 | 本章取舍 |
+| --- | --- | --- |
+| [注册会话路由](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/router_registry.py#L100) → [chat_sessions.py 的 append_session_messages_batch](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L1409-L1426) 先检查会话访问权，再交给服务层 | `app/gateway/main.py` 的 `create_app` → `app/gateway/protected.py` 的 `create_protected_app`、`submit_turn` | 只接收会话 ID 和问题。上游这条批量追加路径接收消息，不能用它推断模型生成时机。 |
+| [chat_session_service.py 的 append_messages_batch_and_touch_session](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_session_service.py#L1641-L1651) 将消息与连接交给仓储 | `packages/harness/myagentflow/authz/session_access.py` 的 `commit_turn` | 课堂扩展在一次写事务中复核属主与原序号，按用户、助手的顺序各插一行，省去批量用量登记。 |
+| [chat_message_repositories.py 的 append_messages_batch](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L1092-L1107) → [append_message 中未传序号的分支](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L979-L989) → [_next_seq](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L87-L100) | `packages/harness/myagentflow/persistence/chat_message_repositories.py` 的 `list_messages`、`insert_message` 与 `_next_seq` | 课堂按 `thread_id` 排序，略去显式指定序号等分支。下一条能拿到 5，只代表有位置可写，仍需判断答案依据的历史是否有效。 |
+
+**在手写工程画出事务边界。** `list_messages(limit=50)` 取最近 50 条，再恢复正序。最后一条的 `seq` 充当本次生成的版本，空历史记 0。这里没有单独的版本列，也不能用这一页的长度代替末序号。`submit_turn` 在短暂持锁期间读取 `rows`，退出锁后调用模型。代码虽然在回答通过校验后才取 `rows[-1]["seq"]`，取的仍是生成前那批行。此时再查一次最新值当作原版本，就丢失了比较依据。
+
+模型可能很慢。若整个等待期间都占用写事务，第二个窗口也得等。这里允许两轮都生成，付出的代价是迟到的回答可能白算。回答通过终态校验后，`commit_turn` 在 `BEGIN IMMEDIATE` 后重新检查归属，比较当前 `MAX(seq)` 和传入的 `previous_seq`。归属不再有效时抛出权限异常，入口映射为 404。序号不等直接返回 `False`，入口映射为 409，响应只含刷新提示。两项都符合才写入完整问答。
+
+| 依次发生的动作 | 本轮生成依据 | 返回给客户端 | 独立连接应读到的内容 |
+| --- | --- | --- | --- |
+| 首问完成 | 0 | 200 | 1、2 为首问和首答 |
+| 左边进入模型，暂停返回 | 2 | 尚无响应 | 仍为 1、2，没有半条旧问 |
+| 右边抢先完成 | 2 | 200 | 3、4 追加抢先问和回答 |
+| 放行左边的合格回答 | 2，库中已到 4 | 409 | 1 到 4 的角色和原文完全不变 |
+| 刷新消息后只发续问 | 4 | 读 200，写 200 | 5、6 是续问和续答 |
+
+回看 [《18.2 多 Agent 通信模式》中的“共享状态的冲突解决”](../../../agent-learning/chapter_18_multi_agent/02_communication_patterns.md#共享状态的冲突解决)。这里选择版本号乐观并发。列表可以拼接，答案对历史的依赖却不能靠拼接补上。因此客户端先读最新历史，再决定要不要重新提问。409 不会撤回已经发生的推理，也不触发自动重试。这个判断依赖会话只追加消息，未覆盖改写原文后末序号相同、删尾再重用序号或跨进程重放。受保护问答的版本比较和 HTTP 409 都是课程扩展。
 
 ### 哪些内容可以进入下一轮 {#final-answer}
 
@@ -990,7 +1016,7 @@ def test_pre_upgrade_database(lab, monkeypatch, tmp_path):
 
 ### 3.1 保住原有 9 项
 
-在 `my-agent-flow/backend` 运行两个文件，预期 9 项通过。先确认身份、工作区、迁移、旧序号冲突和快照仍受保护。这一步使用正常的模型替身，还没有检查坏回答。
+在 `my-agent-flow/backend` 运行两个文件，预期 9 项通过。先确认身份、工作区、迁移和快照测试仍通过，仓储能拒绝旧序号。这一步使用正常的模型替身，还没有检查坏回答。
 
 ```bash
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
@@ -1105,7 +1131,7 @@ uv run pytest tests/chapters/test_entry_auth.py::test_protected_final_answer -v
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-3. 回归当前手写工程，09.3 的 262 项加上本章 14 项，累计 276 项。固定篇分支另用配套正文。
+3. 追加并发用例前先回归当前手写工程，09.3 的 262 项加上本章 14 项，累计 276 项。固定篇分支另用配套正文。
 
 ```bash
 uv run pytest -q
@@ -1114,6 +1140,176 @@ uv run pytest -q
 **做一次对照。** 临时把 `answer = final_text(reply)` 改成 `answer = final_text(reply).strip()`，重跑第 1 步。`valid` 应在响应原文比较处失败。还原后再确认五项通过。
 
 **排错。** 若 `blank` 或 `invalid` 返回 200，先查受保护工厂和 `final_text`，尤其是是否仅检查了 `tool_calls`。若 502 后仍有消息，检查是否把写入提前到校验前。若两处回读都是空而下一轮多带了首问，查看构建 `history` 时是否混入上次请求对象。若第二轮只有新问题却从序号 3 开始，检查当前会话和实际写库路径。
+
+### 3.4 让两个窗口真的走过聊天路由 {#stale-http}
+
+保留 §3.3 的 14 项。先复看 `test_create_atomic_and_stale_turn`。它经 HTTP 创建会话，再直接用同一序号调用两次 `commit_turn`，验证仓储接受第一次、拒绝第二次。即使入口错误地把拒绝翻译成 200，该测试仍然会通过。下面继续在同一测试文件末尾分两次追加，保留 `lab`、`new`、`headers` 和前面的所有断言。
+
+**第一步，独立查库。** `lab` 为本例指定临时的 `app.sqlite`。`get_db()` 会复用写连接，因此我们从文件地址新开只读连接，按同一个会话核对末序号、角色与内容。每次检查都打开新快照，避免上一次读取把后续提交挡在视野外。只读模式也能让拼错路径立刻暴露。
+
+追加 `my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def _check_committed(tmp_path, key, expected_seq, expected):
+    """另开只读连接，在同一个读事务中核对末序号和逐行问答。"""
+    from contextlib import closing
+
+    uri = (tmp_path / "app.sqlite").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("BEGIN")  # 两次 SELECT 读取同一个快照，退出时关闭连接。
+        latest = db.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM chat_messages WHERE thread_id = ?",
+            (key,),
+        ).fetchone()[0]
+        actual = db.execute(
+            "SELECT seq, role, content FROM chat_messages "
+            "WHERE thread_id = ? ORDER BY seq",
+            (key,),
+        ).fetchall()
+    assert latest == expected_seq  # 多写半轮或整轮都会推进末序号。
+    assert actual == expected  # 序号不变也可能覆盖原文，所以逐行比较。
+```
+
+在 `my-agent-flow/backend` 先确认原仓储用例仍通过 1 项。此时只有辅助函数，尚未增加测试项。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_create_atomic_and_stale_turn -q
+```
+
+**第二步，把暂停点放在模型里。** `lab` 用 `TestClient(create_app())` 打开受保护应用。这里沿用临时身份，只改离线模型的 `invoke`。让工作线程发旧问，进入模型后发出 `entered` 信号。主线程收到信号才发抢先问，先确认 200 和独立连接上的四行，再用 `release` 放行。若把暂停点移到发请求之前，旧问可能读到新历史，实验就无法验证旧序号。
+
+追加 `my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def test_stale_turn_http_409(lab, tmp_path, monkeypatch):
+    """两次生成基于同一历史，晚提交者收到 409，刷新后只沿有效问答续写。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    key = new(lab)  # 真实 POST /api/sessions，复用夹具的受保护工厂。
+    owner = headers(lab.key)
+    entered, release = Event(), Event()
+    inputs = []
+
+    def invoke(messages):
+        """按提问内容暂停旧轮，先复制每一轮模型真正收到的角色和原文。"""
+        inputs.append([(m.type, m.content) for m in messages])
+        question = messages[-1].content
+        if question == "旧问":
+            entered.set()  # 路由已读完历史，此时尚未交回合法答案。
+            if not release.wait(timeout=10):
+                raise TimeoutError("旧轮未等到放行")
+        return AIMessage(content="答：" + question)
+
+    monkeypatch.setattr(protected.create_chat_model.return_value, "invoke", invoke)
+
+    def send(question):
+        """所有写入均使用同一个会话、同一个属主和同一个 HTTP 入口。"""
+        return lab.client.post(
+            "/api/chat", headers=owner, json={"thread_id": key, "text": question}
+        )
+
+    def refresh(expected):
+        """客户端刷新时核对会话和整页消息，避免只用条数推断内容。"""
+        response = lab.client.get(f"/api/sessions/{key}/messages", headers=owner)
+        assert response.status_code == 200
+        page = response.json()
+        assert page["thread_id"] == key and page["count"] == len(expected)
+        rows = [(r["seq"], r["role"], r["content"]) for r in page["messages"]]
+        assert rows == expected
+
+    _check_committed(tmp_path, key, 0, [])
+    first = send("首问")
+    assert first.status_code == 200
+    assert first.json() == {"thread_id": key, "text": "答：首问"}
+    initial = [(1, "user", "首问"), (2, "assistant", "答：首问")]
+    context = [("human", "首问"), ("ai", "答：首问")]
+    _check_committed(tmp_path, key, 2, initial)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(send, "旧问")
+        try:
+            assert entered.wait(timeout=5), "旧轮未进入模型"
+            _check_committed(tmp_path, key, 2, initial)  # 旧问本身也不能提前落库。
+            winner = send("抢先问")
+            assert winner.status_code == 200
+            assert winner.json() == {"thread_id": key, "text": "答：抢先问"}
+            saved = initial + [(3, "user", "抢先问"), (4, "assistant", "答：抢先问")]
+            _check_committed(tmp_path, key, 4, saved)
+            assert not pending.done()  # 抢先轮已提交，旧轮仍在等待。
+        finally:
+            release.set()  # 中途断言失败也放行，随后退出线程池并回收工作线程。
+        stale = pending.result(timeout=5)  # 将后台请求抛出的异常传回测试线程。
+
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": "会话已更新，请刷新消息后重试"}
+    _check_committed(tmp_path, key, 4, saved)  # 先查库，再刷新，不能靠刷新修复。
+    refresh(saved)
+
+    # 客户端只送新问题。模型历史应由服务端重新读取，不能夹带旧问或旧答。
+    follow = send("续问")
+    assert follow.status_code == 200
+    assert follow.json() == {"thread_id": key, "text": "答：续问"}
+    assert inputs == [
+        [("human", "首问")],
+        context + [("human", "旧问")],
+        context + [("human", "抢先问")],
+        context + [("human", "抢先问"), ("ai", "答：抢先问"), ("human", "续问")],
+    ]
+    final = saved + [(5, "user", "续问"), (6, "assistant", "答：续问")]
+    _check_committed(tmp_path, key, 6, final)
+    refresh(final)
+    assert lab.calls["tool"] == 0
+```
+
+**第三步，在 `my-agent-flow/backend` 依次验收。**
+
+1. 单跑并发用例，预期通过 1 项。对照[两个窗口的时间顺序](#stale-turn)，解释为什么先发出的请求后完成。工具调用保持零次。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_stale_turn_http_409 -v
+```
+
+2. 重跑本章两个文件，预期 15 项。原 9 项、五组模型返回和这 1 项冲突测试都要保留。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+3. 回归同一手写工程。09.3 的 262 项加本章 15 项，共 277 项。将这个状态交给 09.5。
+
+```bash
+uv run pytest -q
+```
+
+### 3.5 检查测试能否分清两种错误 {#stale-check}
+
+只在临时复制的练习工程中做，每次改一处，保存原文件。用上面第 2 条命令检查，每次应有 14 项通过、仅新用例失败。还原后再确认 15 项通过，再做下一次实验。
+
+1. 在 `my-agent-flow/backend/app/gateway/protected.py` 中，暂时将 `if not committed` 下抛出 409 的那一行改成 `return {"thread_id": body.thread_id, "text": answer}`。仓储仍拒写，但旧请求拿到 200，`stale.status_code` 的比较应失败。
+2. 在 `my-agent-flow/backend/packages/harness/myagentflow/authz/session_access.py` 中，只在 `if latest != previous_seq` 分支的 `return False` 前加一层 `if previous_seq > 0:`，缩进一层执行 `insert_message(db, key, "user", question)`。这是模拟已有历史时误写半轮。原来从 0 开始的仓储用例仍会通过，新用例拿到 409 后立即查到末序号 5，预期为 4。还原后切回原练习工程。
+
+**遇到失败时按先后查。** 旧轮没进入模型，先查受保护模式、身份和会话 ID。旧轮等不到放行，检查是否跨 `invoke` 持锁，或在发抢先问前就调用了 `pending.result()`。超时只用来暴露卡住的路径，先后顺序由两个事件控制。库里四行正确但续问输入错误时，核对 `list_messages` 的排序和角色映射。数据库的 `user/assistant` 在模型侧变成 `human/ai`。本例只覆盖进程内真实应用路由、临时文件库与离线模型，未验证外部网络、真实模型服务和多进程并发。
+
+### 3.6 在成品工程中复验 {#stale-products}
+
+按所在工程选择一条命令，各应通过 1 项。整合工程沿用 `final_text`，独立工程在 `submit_turn` 内直接校验回答。两者均以生成前的末序号提交。固定篇分支保留原测试集。
+
+1. 整合工程在 `AgentFlowBot/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_stale_turn_http_409 -v
+```
+
+2. 独立工程在 `my-agent-flow/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_stale_turn_http_409 -v
+```
 
 ## 4. 启用、迁移与使用边界
 
@@ -1126,7 +1322,7 @@ uv run pytest -q
 | HTTP 边界 | 受保护模式可观察结果 |
 | --- | --- |
 | 健康检查、会话列表、建会话 | 匿名仅能取得健康状态；列表按工作区与属主过滤再分页；写凭证才能新建 |
-| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答 |
+| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答。旧序号返回 409，刷新后续问只带已提交历史 |
 | 分享查看和导出 | 两处均调用 public_snapshot，仅持有效快照链接可读 |
 | 本地聊天取消、兼容聊天、渠道、审批、设置与 CUA | 均未挂载，返回 404；本地与课程各阶段已有的接口见对应篇章 |
 | 分享创建、按线程或凭证撤销 | 受保护 HTTP 未挂载；路径存在但方法未开放时返回 405 |
