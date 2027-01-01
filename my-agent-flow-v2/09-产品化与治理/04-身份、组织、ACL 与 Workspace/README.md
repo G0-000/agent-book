@@ -20,7 +20,7 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **跟进一次列表查询。** 在 EvoFlow 的 [list_chat_sessions](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L445) 找到 `_session_acl_kwargs(request)`，再看无搜索词时传给 `list_sessions_for_ui` 的作用域、页长和偏移量。下面用私有会话练习这个约束。受保护的纯文本问答、整轮提交和下表的 502 约定属于课程扩展，不能据此推断上游的响应。
 
-**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。最后验证[第二条写入失败时的整轮回滚](#rollback-lab)。
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。随后验证[第二条写入失败时的整轮回滚](#rollback-lab)，最后试试[生成时失去归属](#owner-lab)。
 
 ### 两个答案都合格，为什么只能收一个 {#stale-turn}
 
@@ -63,7 +63,8 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 | 失败点 | 观察结果 | 到达了哪一步 |
 | --- | --- | --- |
 | 回答未完成 | 502 | 没有调用提交函数 |
-| 生成后序号已变化 | 409 | 已进事务，尚未插入用户行 |
+| 生成后原归属失效 | 404 | 已进事务，复核未通过，未比较序号 |
+| 归属有效但生成后序号已变化 | 409 | 已进事务，尚未插入用户行 |
 | 助手行插入被拒绝 | 默认测试客户端抛出 `sqlite3.IntegrityError`。关闭异常传播后，本例实测 500 | 用户行已写入，异常退出后整轮回滚 |
 
 `submit_turn` 只把提交中的权限异常映射成 404，把返回的 `False` 映射成 409。SQLite 异常继续向外传播。两个客户端设置决定测试能直接看到异常还是框架的错误响应。实验记录实际状态码，不给存储错误另定业务码。
@@ -71,6 +72,27 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 再对照 [09.1 的两个提交点](../01-Gateway%20与聊天%20API/04-未完成轮次与幂等恢复.md#先画出两个库的提交点)。流式入口先保存问题和标记，`reject_answer` 后还能补交回答。本章只在拿到最终文本后一次归档问答，失败后刷新应回到上一个完整轮次。做完[写入失败实验](#rollback-lab)，回看[旧笔记“生产级沙箱的额外要求”](../../../agent-learning/chapter_21_security/03_permission_sandbox.md#生产级沙箱的额外要求)的“快照与回滚”。用故障前的状态判断恢复是否完整，测试只做比较，手工把快照写回去反而会掩盖错误。
 
 2027-01-01 核对的官方说明包括 [SQLite 触发器与 RAISE](https://www.sqlite.org/lang_createtrigger.html)、[ABORT 与 ROLLBACK](https://www.sqlite.org/lang_conflict.html)、[Python 连接上下文](https://docs.python.org/3.12/library/sqlite3.html#how-to-use-the-connection-context-manager) 和 [Starlette 测试客户端](https://www.starlette.io/testclient/)。
+
+### 末序号没变，为什么还要查一次归属 {#owner-principle}
+
+Alice 在 red 工作区保存了首轮问答，接着发出“在途问”。模型根据首轮生成出了合格答案，但这期间会话的归属变了。消息表没有新行，末序号还是 2。只看序号会作出什么决定？
+
+**从 EvoFlow 的入口往下读。** 沿前面批量追加的调用进入 [chat_sessions.py 的 _require_session_access](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L43-L51)。它先整理会话 ID，再调用 [http_guard.py 的 require_session_visible](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/authz/http_guard.py#L229-L269)。沿已解析主体、非管理员且表中有归属字段的分支，查看 [session_ownership.py 的 session_visible_to_principal](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/authz/session_ownership.py#L126-L153)。创建者、个人或组织作用域、群组或频道成员资格都可能影响可见性。不可见的记录与查不到的记录都能走到 404。这里只借鉴入口的可见性判断。
+
+**把手写工程简化到一条私有会话。** 在 `session_access.py` 中，`owns_session` 先限制动作，再按会话 ID 和工作区查询归属，最后把属主交给 `acl.py` 的 `can`。这里传入的角色表为空。工作区相同但属主不同，能查到行却不能通过属主判断。只换工作区，即使主体相同也查不到匹配的归属行。下面两次实验各只改变一个值。
+
+| 生成期间改变了什么 | 提交时检查到什么 | 旧请求的结果 |
+| --- | --- | --- |
+| red 中的属主从 Alice 变为 Bob | 有归属行，当前属主与 Alice 不同 | 404，末序号仍是 2 |
+| Alice 的会话从 red 移至 blue | 旧凭证限定在 red，查不到匹配行 | 404，末序号仍是 2 |
+| 对照 §3.4，归属不变，另一轮先提交 | 归属仍有效，历史从 2 变为 4 | 409，已有四行保留 |
+
+**沿 `protected.py` 的 `submit_turn` 画两道检查。**
+
+1. 读历史前，`require_session` 先检查写权限和当时的归属。若此刻无权访问，本次请求不会读取消息或调用模型。第一次放行后，读历史与生成之间没有跨越整个请求的写事务。
+2. 生成结束，回答通过终态检查，才进入 `commit_turn`。`BEGIN IMMEDIATE` 成功后已经开启写事务，接下来按原请求的 `Principal` 重查数据库。复核失败抛出 `PermissionError`，退出事务，入口返回 404 和“会话不可见”。此时还没查询最新序号，也没执行两次插入和更新时间的语句。复核通过才比较版本。参阅 [SQLite 事务第 2.2 节](https://www.sqlite.org/lang_transaction.html)。
+
+回读[最小权限原则](../../../agent-learning/chapter_21_security/03_permission_sandbox.md#最小权限原则)。写凭证限定了可做的动作，实际写入还要落在当时允许访问的资源上。这里的二次复核是课堂扩展。它只重查会话归属，不重新签发或校验令牌，也无法收回模型已读到的内容。接下来用[两组实验](#owner-lab)分别观察提交阶段拒绝和入口直接拒绝。
 
 ### 哪些内容可以进入下一轮 {#final-answer}
 
@@ -1515,7 +1537,7 @@ uv run pytest tests/chapters/test_entry_auth.py::test_protected_turn_rollback -v
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-3. 回归本章全部依赖。09.3 的 262 项加上本章 16 项，累计 278 项。保留这个工程交给 09.5。
+3. 回归本章全部依赖。09.3 的 262 项加上本章 16 项，累计 278 项。保留这个工程，完成反例还原后继续 §3.10。
 
 ```bash
 uv run pytest -q
@@ -1546,6 +1568,194 @@ MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapte
 MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_turn_rollback -v -s
 ```
 
+### 3.10 在模型返回前改变归属 {#owner-lab}
+
+按 §3.8 还原后保留 16 项和累计 278 项。先回看[两道检查](#owner-principle)。在 `my-agent-flow/backend` 沿用 `lab`、`new`、`headers` 和 §3.7 的 `_turn_state`，只在原测试文件末尾依次追加两段。不改路由、仓储或凭证。所有 SQL 只针对 `tmp_path` 创建的临时文件，应用没有提供这样的转让接口。`assign_legacy` 会拒绝覆盖已有归属。
+
+**第一步，准备一次可观察的变更。** 服务端完成首轮后，让另一条写连接只匹配该 ID 和原归属。内层连接上下文负责结束事务，外层 `closing` 关闭连接。再从只读连接查新值，避免把尚未提交的结果当成有效变更。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def _change_owner(tmp_path, key, subject, workspace):
+    """仅改临时库中指定会话的归属。用另一条连接确认变更已经提交。"""
+    from contextlib import closing
+
+    path = tmp_path / "app.sqlite"
+    # 只匹配预期旧值。用独立写连接，不替应用提交事务，也不碰消息和会话时间。
+    with closing(sqlite3.connect(path, timeout=3)) as writer, writer:
+        result = writer.execute(
+            "UPDATE session_owners SET owner=?, workspace=? "
+            "WHERE session_key=? AND owner='alice' AND workspace='red'",
+            (subject, workspace, key),
+        )
+        assert result.rowcount == 1
+
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as reader:
+        current = reader.execute(
+            "SELECT owner, workspace FROM session_owners WHERE session_key=?", (key,)
+        ).fetchone()
+        assert current == (subject, workspace)
+```
+
+保存后跑原定向。辅助函数尚未被调用，应仍有 16 项通过。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+**第二步，固定先后顺序。** `invoke` 被调用时入口已放行，返回时路由才拿到回答。把变更放在这两点之间，就无需猜测线程调度。先记录模型收到的消息，改变归属后立刻核对原快照，再返回合格的 `AIMessage`。仓储的测试时钟依次取 100、200、300，若拒写时误改时间，即使三轮在同一秒内执行也能发现。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+@pytest.mark.parametrize(
+    "subject, workspace",
+    [
+        pytest.param("bob", "red", id="owner"),
+        pytest.param("alice", "blue", id="workspace"),
+    ],
+)
+def test_protected_owner_recheck(lab, tmp_path, monkeypatch, subject, workspace):
+    """生成期间只改变一个归属字段。旧请求不得归档，新归属能沿首轮续问。"""
+    key = new(lab)
+    old = headers(lab.key)
+    current = headers(lab.key, sub=subject, workspace=workspace)
+    url = f"/api/sessions/{key}/messages"
+    inputs = []
+    stamp = 100.0
+    # 只替换仓储模块的时钟，三个阶段的错误更新时间即使在同一秒也能区分。
+    monkeypatch.setattr(access, "time", SimpleNamespace(time=lambda: stamp))
+
+    def send(identity, text):
+        """只提交会话 ID 和问题，身份从服务端核验的凭证中取得。"""
+        return lab.client.post(
+            "/api/chat", headers=identity, json={"thread_id": key, "text": text}
+        )
+
+    def invoke(messages):
+        """入口已经放行并读取历史。交回合格回答前，先让归属变更生效。"""
+        inputs.append([(m.type, m.content) for m in messages])
+        question = messages[-1].content
+        if question == "在途问":
+            assert not get_db().in_transaction
+            _change_owner(tmp_path, key, subject, workspace)
+            assert _turn_state(tmp_path, key) == saved  # 版本仍是 2。
+        return AIMessage(content="答：" + question)
+
+    def invisible(response):
+        """初次拒绝和提交时拒绝应同样隐藏资源，响应体里也不能带出答案。"""
+        assert response.status_code == 404
+        assert response.json() == {"detail": "会话不可见"}
+
+    def refresh(identity, expected):
+        """比较 HTTP 读到的整页与独立读连接的快照，包括每条消息的创建时间。"""
+        response = lab.client.get(url, headers=identity)
+        assert response.status_code == 200
+        page = response.json()
+        assert page["thread_id"] == key and page["count"] == len(expected)
+        assert [
+            (r["seq"], r["role"], r["content"], r["created_at"])
+            for r in page["messages"]
+        ] == expected
+
+    monkeypatch.setattr(protected.create_chat_model.return_value, "invoke", invoke)
+    first = send(old, "首问")
+    assert first.status_code == 200
+    assert first.json() == {"thread_id": key, "text": "答：首问"}
+    saved = _turn_state(tmp_path, key)
+    latest, rows, updated = saved
+    assert latest == 2 and updated == 100.0
+    assert [row[:3] for row in rows] == [
+        (1, "user", "首问"),
+        (2, "assistant", "答：首问"),
+    ]
+    refresh(old, rows)
+    invisible(lab.client.get(url, headers=current))
+
+    stamp = 200.0
+    rejected = send(old, "在途问")
+    context = [("human", "首问"), ("ai", "答：首问")]
+    assert inputs == [[("human", "首问")], context + [("human", "在途问")]]
+    invisible(rejected)
+    assert not get_db().in_transaction
+    # 先查库再刷新。拒写必须保住原文、创建时间、末序号和会话时间。
+    assert _turn_state(tmp_path, key) == saved
+    invisible(lab.client.get(url, headers=old))
+    invisible(send(old, "重试问"))
+    assert len(inputs) == 2  # 这次在入口被拒，根本没有第三次生成。
+    refresh(current, rows)
+    assert _turn_state(tmp_path, key) == saved
+
+    stamp = 300.0
+    follow = send(current, "续问")
+    assert follow.status_code == 200
+    assert follow.json() == {"thread_id": key, "text": "答：续问"}
+    assert len(inputs) == 3 and inputs[-1] == context + [("human", "续问")]
+    last, final, touched = _turn_state(tmp_path, key)
+    assert last == 4 and touched == 300.0
+    assert final[:2] == rows
+    assert [row[:3] for row in final[2:]] == [
+        (3, "user", "续问"),
+        (4, "assistant", "答：续问"),
+    ]
+    refresh(current, final)
+    invisible(lab.client.get(url, headers=old))
+    assert lab.calls["tool"] == 0
+```
+
+**第三步，按顺序验证。**
+
+1. 定向运行两个参数。`owner` 只改属主，`workspace` 只改工作区。每个参数使用独立的临时库。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_protected_owner_recheck -v
+```
+
+两次旧请求都应返回 404。看 `inputs` 的第二条，证明“在途问”进入过模型。旧凭证随后刷新和重试也得到 404，这次输入数始终是 2。新归属刷新只看到首轮，续问时模型只收到首问、首答与续问，保存为序号 3、4。若只看 404，入口提前拒绝和提交时拒绝很容易混淆。
+
+2. 合跑本章两个文件。原 16 项和新增 2 项共 18 项。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+3. 继续做累计回归。09.3 的 262 项加本章 18 项，累计 280 项。做完下面的反例并恢复后再进入 09.5。
+
+```bash
+uv run pytest -q
+```
+
+### 3.11 分辨拒绝发生在哪一层 {#owner-check}
+
+只在临时练习副本操作，先备份原文件。每次只改一处，按 §3.10 第三步第 2 条命令复测。每组应恰好两个新参数失败，原 16 项通过。每次恢复原文件后确认 18 项全过，再试下一组。
+
+1. 在 `my-agent-flow/backend/packages/harness/myagentflow/authz/session_access.py` 的 `commit_turn` 内临时去掉 `if not owns_session(...)` 和对应的 `raise`。保留入口检查。末序号相同，旧请求会得到 200，`invisible` 的状态断言失败。
+2. 在 `my-agent-flow/backend/app/gateway/protected.py` 中只把捕获 `PermissionError` 后的 404 改成 409。数据库仍然拒写，但客户端收到了错误的重试信号。
+3. 回到第一个文件的 `commit_turn`，在归属复核失败的 `raise` 前故意用 `insert_message(db, key, "user", question)` 写入问题并调用 `db.commit()`。这次 404 看似正确，独立连接却会读到末序号 3。未提交的写入会随异常回滚，所以这个反例特意提前提交。
+
+若变更前就失败，先查临时库路径、工作区和原属主。若提示写库被锁，检查是否把写事务提前到了生成之前。若末序号仍为 2 但快照不同，逐项对照原文、`created_at` 和 `updated_at`。若旧凭证重试又调用了模型，检查入口的 `require_session`。本实验只覆盖变更在提交前已生效并持续到复核的情况，未验证短暂变更后恢复、其他读写时序或跨进程竞态。
+
+### 3.12 在成品工程复验归属变更 {#owner-products}
+
+按所在目录选用对应命令，均应看到 `owner` 和 `workspace` 两项通过。两边沿用 §3.9 各自的回答校验方式，均在写事务内重查归属。固定篇分支仍保留原有测试。
+
+1. 整合工程在 `AgentFlowBot/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_owner_recheck -v
+```
+
+2. 独立工程在 `my-agent-flow/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_owner_recheck -v
+```
+
 ## 4. 启用、迁移与使用边界
 
 **本地学习。** 默认 local 仅供单个可信操作者在环回地址使用。受保护学习服务使用独立的数据库和数据目录，两种模式不同时开放同一份数据。启动前设置 `MYAF_GATEWAY_MODE=protected`，将本次练习生成的高熵签发密钥注入 `MYAF_GATEWAY_KEY`。可用 `secrets.token_urlsafe(32)` 在自己的练习进程生成；密钥不得发给调用者。签发端按照上面测试的 headers 函数设置 sub、workspace、read/write、短期 exp、固定 iss 和 aud，使用 PyJWT 签名，客户端仅在 Authorization Bearer 中携带所得令牌。真实项目选择 `config.offline.yaml`，逐章复建工程使用阶段基线的 stub 配置。设好独立的 `MYAF_DB_PATH`、`MYAF_DATA_DIR` 后，在 backend 用 `uv run uvicorn app.gateway.main:app --host 127.0.0.1` 启动。模式拼错或受保护模式缺密钥会在启动时失败。
@@ -1557,7 +1767,7 @@ MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/
 | HTTP 边界 | 受保护模式可观察结果 |
 | --- | --- |
 | 健康检查、会话列表、建会话 | 匿名仅能取得健康状态；列表按工作区与属主过滤再分页；写凭证才能新建 |
-| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答。旧序号返回 409。助手写入异常时两行一起回滚，刷新后续问只带已提交历史 |
+| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答。提交复核发现归属变化返回 404，归属有效但序号过期返回 409。助手写入异常时两行一起回滚，刷新后续问只带已提交历史 |
 | 分享查看和导出 | 两处均调用 public_snapshot，仅持有效快照链接可读 |
 | 本地聊天取消、兼容聊天、渠道、审批、设置与 CUA | 均未挂载，返回 404；本地与课程各阶段已有的接口见对应篇章 |
 | 分享创建、按线程或凭证撤销 | 受保护 HTTP 未挂载；路径存在但方法未开放时返回 405 |
