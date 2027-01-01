@@ -38,7 +38,7 @@
 
 这里的 `code` 来自发送接口。入站 Webhook 返回的 HTTP 200 或 503 是我们给调用方的回答。两者与收件器实际写入次数都要分开看。实验只约定普通整数零，不额外要求消息 ID，也不据此判断真人已读。线上飞书接口、重投策略和接收端去重能力需要另行核实。
 
-**当前修订**　固定篇分支和对应旧正文保留当时的判定。沿用当前正文时保存下面的适配器和新增测试。完整整合工程在 `AgentFlowBot/backend` 可运行原回包测试。本节新增的工具对照文件按手写路线创建，固定篇和未同步的成品工程不含该文件。独立工程在 `my-agent-flow/backend`，跨进程与确认丢失用例在 `test_ch09_03_channels.py` 内，另见[本篇入口](../README.md)。
+**当前修订**　固定篇分支和对应旧正文保留当时的判定。沿用当前正文时保存下面的适配器和新增测试。完整整合工程在 `AgentFlowBot/backend` 可运行原回包测试。固定篇不含工具对照文件。两套成品工程已同步这两项测试，可直接跳到[成品工程运行入口](#product-tools)。独立工程在 `my-agent-flow/backend`，跨进程与确认丢失用例在 `test_ch09_03_channels.py` 内，另见[本篇入口](../README.md)。
 
 ## 回执丢失后查哪份记录
 
@@ -1943,6 +1943,24 @@ uv run pytest -q
 ```
 
 按当前正文从第二工程基线逐章写到 09.3，预计累计 262 项。09.2 已有 215 项，原四份文件增加 45 项到 260 项，第五份再增加 2 项。基础测试的 8 项和学习卡的 7 项选例都包含在定向 47 项中。完整整合工程另含前六篇、后续章节和跨篇测试。独立工程将部分测试放在不同文件里，按[学习卡](学习卡-09.3.md)核对共同的 30 项。
+
+### 4.2 在成品工程复验工具调用 {#product-tools}
+
+按手头的工程选一条命令。两边都已包含 `tests/chapters/test_channel_tool_execution.py`，各跑 2 项。这两项已经计入[手写路线](#acceptance)的 47 项定向和 262 项累计，无需重复相加。
+
+1. 整合工程。在 `AgentFlowBot/backend` 运行。渠道只登记 `echo`，测试文件与[第一块](#tool-plain)和[第二块](#tool-request)拼接后的内容相同。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapters/test_channel_tool_execution.py -q -s
+```
+
+2. 独立工程。在 `my-agent-flow/backend` 运行。渠道还登记了文件和命令工具，共八个。测试核对登记数、`echo` 只登记一次，以及每轮绑定名单与登记顺序一致。保留工程自带的断言，手写时仍只登记 `echo`。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_channel_tool_execution.py -q -s
+```
+
+从两边的 `app/channels/service.py` 看 `agent_reply`。成品图都经 `ToolExecutor.execute` 进入注册表，手写 09.3 的[跳过执行实验](#tool-skip)只适用于当时那张图。对照输出，普通文本执行零次，显式请求只执行一次 `echo`。原函数返回 `蓝票`，同号回执 `echo-09` 交回模型。本地 `send` 收到 `已核对：蓝票`，发送时和返回后都只查到完整的一问一答。
 
 ## 5. 完整化与边界
 
