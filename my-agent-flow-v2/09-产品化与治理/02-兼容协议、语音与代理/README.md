@@ -4,21 +4,13 @@
 
 [章节目录](../README.md#章节) · [agent_learning · 协议适配与语音管道](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_25_multimodal/03_voice_interaction.md)
 
-**知识点**　兼容接口需要在外部字段和内部运行间做映射。语音输入还多出转写或合成，所以错误可能来自不同服务。
+向 `/v1/chat/completions` 发“你好”，收到 `echo: 你好`。如果漏掉了应用工厂里的路由注册，这个例子还会通过吗？先看测试把请求发给谁。单独挂载路由能检查消息转换，这里要用 `create_app()` 创建应用，再发请求检查注册是否生效。
 
-**动手观察**　分别读正文列出的兼容聊天和语音入口，各记一组输入、输出及失败状态；用 09 篇 SSE 格式作文本响应对照。
-
-[本篇导航](../README.md)
-
-## 先判定兼容请求的形状
-
-外部请求先经历字段校验，再进入支持能力的分支。缺消息时调用模型毫无意义；请求流式输出而入口只支持同步时，需要返回未实现状态。若模型已经返回但没有完整答案，则定位到下游响应处理，三种错误的责任层不同。
+本章还要接好 09.1 的聊天归档。沿 `/api/chat` 追踪回答和记忆待办，沿 `/v1/chat/completions` 检查一次同步回答。两条路共用应用，兼容请求不会走聊天的归档回调。
 
 ## 0. 前置与目录结构
 
-**前置**：保留第二工程 `my-agent-flow/backend` 在 09.1 结束时的所有文件与测试。在同一目录按本页步骤累加。
-
-**本章要观察的结果**　聊天归档遇到零行拒写后能沿原事件号补交，目标批次合并失败时保留源意图。兼容路由另验输入与响应。空消息被拒绝；未支持的 stream 请求明确返回 501，不以普通同步响应冒充流。
+从 [09.1 章末](../01-Gateway%20与聊天%20API/README.md#acceptance) 的 `my-agent-flow/backend` 继续，保留已通过的 189 项、共享模型、恢复夹具和应用工厂。沿用[第二工程基线](../../03-工具与行动/03-stage-baseline.md)的离线配置、`StubChatModel` 和 `build_graph`。测试在进程内发请求，无需启动网关或配置在线模型。
 
 **本章文件**（相对 `my-agent-flow/backend`，其余文件沿用前章）
 
@@ -26,27 +18,21 @@
 - `app/gateway/` 中的 `routers/chat.py`、`routers/compat.py` 和 `main.py`。
 - `tests/chapters/` 中的 `test_ch09_2_entry.py`、`test_turn_recovery_tool.py`、`test_memory_retry_observation.py` 与 `test_memory_handoff.py`。
 
-> **复现起点**　先完成上一章。先按本章正文保存实现和测试，在 backend 运行定向用例，再运行 `uv run pytest -q` 回归已有章节。
+## 1. 先沿请求走一遍
 
-## 1. 功能与知识点
+1. **能不能接收？** `CompatIn` 要求 `messages` 是字典列表。缺字段会在进入函数前返回 422。空列表能通过形状校验。进入 `completions` 后先检查 `stream`，为真就返回 501。否则 `_last_user` 从后往前找最近一条用户消息，找不到、内容非字符串或全是空白都返回 422。最后一条用户消息无效时不会退回更早的问题。
+2. **模型看见什么？** 路由只把这条用户原文包成 `HumanMessage`，交给 `build_graph(create_chat_model())`，再调用 `graph.invoke`。这里没有传入历史检查点或工具。`model` 默认是 `myaf`，只回填到响应体，客户端改它不会切换模型。
+3. **何时可以说完成？** 检查图的最后一条消息。只有 `AIMessage` 带非空白文本，且没有待执行或解析失败的工具调用，才把原文放进 `choices[0].message.content`，标记 `finish_reason: stop`。否则返回 502。比如“正在查资料”后面还带着工具请求，直接交给客户端会让它误以为本轮已经结束。
 
-把模型兼容请求、工作流兼容端点和音频链路放进各自的协议边界。
+### 对照 EvoFlow 的两个入口 {#upstream}
 
-- 兼容层翻译消息、模型标识、响应结构和错误。
-- ASR 将音频变文字，TTS 将文字变音频。
-- 流式语音与 SSE 文本需要独立验收。
+2027-01-01 核对 [EvoFlow 路由注册](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/router_registry.py#L177-L178)。两个入口都以 `chat/completions` 结尾，执行对象不同。
 
-### 原理与调用逻辑：兼容协议应有明确支持范围
-
-CompatIn处理外部请求形状，completions转换输入并取回结果。相似的字段名不保证语义兼容；工具调用、流式响应、语音和代理参数都需要各自实现，不能未处理仍返回成功。
-
-**带着问题实现：** 列出支持字段、拒绝字段和默认行为，测试不支持请求明确失败。模型返回未完成tool_call或非最终答案时，不应包装成成功完成的普通文本。
-
-跨章节原理见[《接口权限与可观测评估》](../../知识进阶/09-接口权限与可观测评估.md)。下面按既有文件步骤实现，扩展设计不自动计入已实现范围。
+- [应用入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/openai_compat_apps.py#L273-L321)的 `/v1/chat/completions` 校验应用令牌，运行已发布的工作流。同步、流式和异步受理各有分支，流式和异步不能同时请求。
+- [模型入口](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/openai_compat_models.py#L48-L70)的 `/openai/v1/chat/completions` 调用已配置的模型。这里请求流式或传空列表会返回 400。
+- **课堂取舍**　借用应用入口的路径，用单轮图练习同步 JSON。422、501 和未完成回复的 502 是本章约定。后台记忆的两库交接与拒写实验是另一组教学扩展，单独验收。
 
 ## 2. 最小实现 {#implementation}
-
-原仓对比分别挂载模型与应用的 OpenAI 兼容路由，再看 speech 的 ASR WebSocket 与 TTS 流入口，最后在 LangGraph 模块查看已运行任务的续接流。
 
 ### 2.1 本章实现步骤
 
@@ -56,10 +42,11 @@ CompatIn处理外部请求形状，completions转换输入并取回结果。相�
 2. [装配可消费的后台线程](./02-归档待办与工作线程.md)。先区分源结算、目标接收、源清理，再核对新建与合并的写入结果。
 3. [在实际图工具执行后验证恢复](./03-恢复时不重复工具执行.md)。核对持久待办、图消息 ID 和文件写入次数，再按[两库回读练习](./03-恢复时不重复工具执行.md#handoff-lab)区分重放与拒写。
 
+### 2.2 写非流式兼容路由 {#compat-router}
 
-在 `my-agent-flow/backend/app/gateway/routers/compat.py` 按代码顺序新增 `CompatIn`、`_last_user` 和路由函数；模型工厂与图复用第二工程的起步骨架。运行 §3 的离线断言，检查「你好」返回 HTTP 200 和 `choices[0].message.content == "echo: 你好"`。
+前三页完成后，先写请求模型、用户文本选择和响应判定。等路由、工厂和完整测试文件都保存后再运行本页命令。
 
-my-agent-flow/backend/app/gateway/routers/compat.py
+新建 `my-agent-flow/backend/app/gateway/routers/compat.py`
 
 ```python
 # 文件职责：compat.py；本段实现“2.1 本章实现步骤”涉及的输入、输出和边界处理。
@@ -117,17 +104,11 @@ def completions(body: CompatIn) -> dict:
     }
 ```
 
-读仿写 completions 和主图调用，对照如何抽取最后一条用户消息和组装选择项。用本地替身列出正常 JSON、缺用户消息、流式请求和音频格式四项契约。
+### 2.3 把路由接到已有工厂 {#compat-app}
 
-仿写代码对照见 [`g:main.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py)、[`g:routers/compat.py`](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/compat.py)。
+保留前面接好的 `_lifespan` 和聊天路由。在导入 `chat_router` 后导入 `compat_router`，再在 `create_app()` 返回前挂载它。兼容路由已经声明 `/v1`，不要再加聊天路由的 `/api` 前缀。下面只添加两行，`+` 是差异标记。
 
-### 按顺序保存本章文件
-
-兼容端点使用 /v1 路径，直接挂载到同一个应用工厂。
-
-在已有应用工厂的对应行之后各追加一行，沿用本章前置文件页刚接好的 FastAPI lifespan。
-
-`my-agent-flow/backend/app/gateway/main.py`
+局部更新 `my-agent-flow/backend/app/gateway/main.py`
 
 ```diff
 --- a/app/gateway/main.py
@@ -146,11 +127,20 @@ def completions(body: CompatIn) -> dict:
 
 ```
 
-### 按顺序保存本章文件
+### 2.4 先辨认测试入口，再保存六项用例 {#compat-tests}
 
-把下面的断言保存在测试目录，后续章节运行累计测试时也会复验本章入口。§3 保留可直接执行的交互示范。
+先看每组测试创建的应用，再预测结果。`TestClient` 可以直接发请求。要观察启动与关闭，还需要用 `with` 进入并退出应用的生命周期。
 
-`my-agent-flow/backend/tests/chapters/test_ch09_2_entry.py`
+| 测试函数 | 请求交给谁 | 读哪条证据 |
+|---|---|---|
+| `test_chapter_entry_point` | 新建 `FastAPI()`，只挂 `router`。把模型工厂替换成返回 `StubChatModel` 的函数，发送“你好” | 200 且首个选项的正文为 `echo: 你好`。跳过了 `create_app()`，所以即使漏做 2.3，这一项也能通过 |
+| `test_gateway_rejects_unsupported_completion_requests` | `TestClient(create_app())` 先发空列表，再发带 `stream: true` 的正常用户消息 | 一项测试断言两次响应，依次为 422、501。两个分支都在创建模型之前返回 |
+| `test_gateway_keeps_memory_worker_lifespan` | 先停旧线程，再进入 `with TestClient(create_app())`，访问 `/health` | 返回 `{"ok": true}`，块内检查工作线程存活，退出后检查同一线程停止且 `_worker` 清空。这里没有检查批次是否被消费 |
+| `test_gateway_rejects_unfinished_model_reply` | 保留 `create_app()` 和图，只让模型工厂构造 `OfflineModel`。对同一句“你好”分别返回空白、带 `tool_calls` 的文本、带 `invalid_tool_calls` 的文本 | 参数化为三项，每项都要看到 502 且响应里没有 `choices`。替身模拟的是模型返回值，未连接外部服务 |
+
+把下面整段保存到同一文件，包含最后的参数化测试。四个函数共收集 1 + 1 + 1 + 3 项。
+
+新建 `my-agent-flow/backend/tests/chapters/test_ch09_2_entry.py`
 
 ```python
 import pytest
@@ -227,11 +217,17 @@ def test_gateway_rejects_unfinished_model_reply(monkeypatch, reply):
     assert "choices" not in response.json()
 ```
 
-## 3. 内嵌测试
+## 3. 内嵌测试 {#compat-check}
 
-本节测试命令均在 `my-agent-flow/backend` 执行。
+先在 `my-agent-flow/backend` 运行刚保存的完整文件。预期 6 项通过，注意最后一个函数的三行参数化结果。
 
-执行目录：`my-agent-flow/backend`（以下命令均从此目录运行）
+```bash
+uv run pytest tests/chapters/test_ch09_2_entry.py -v
+```
+
+再在同一目录执行下面的交互示范。它只重复第一项的单独路由回显，两条断言通过时没有业务输出。对照上一条命令，找出示范里缺少的应用工厂和生命周期。
+
+执行目录 `my-agent-flow/backend`
 
 ```bash
 # 本节命令：3. 内嵌测试。
@@ -255,9 +251,13 @@ assert response.json()["choices"][0]["message"]["content"] == "echo: 你好"
 PYTHON
 ```
 
-断言验证 JSON 结构与模型回显。在差异清单分开记录：仿写兼容路由固定返回 JSON；原仓的流式文本、ASR、TTS 需要独立用例。
+**按失败位置排查**
 
-## 4. 验收
+- 回显通过，工厂请求却是 404，先核对 [2.3](#compat-app) 的注册行和前缀。若是 422，先看请求体有没有 `messages`，再查最近一条用户文本。测 501 时使用合法文本，避免把字段错误当作流式拒绝。
+- 健康检查可读但线程状态不对，检查 `FastAPI(lifespan=_lifespan)`、`with` 的缩进和 `finally` 里的 `stop_worker()`。要证明消费结果，回到[抽取与队列实验](./02-归档待办与工作线程.md)读库。
+- 未完成回复被当成成功时，先看 `OfflineModel` 的替换位置，再逐项核对末条消息的文本和两个工具字段。这组三例没有单测结构化内容。
+
+## 4. 验收 {#acceptance}
 
 本章定向回归共 26 项（工作目录为 `my-agent-flow/backend`）：
 
@@ -265,12 +265,24 @@ PYTHON
 uv run pytest tests/chapters/test_memory_retry_observation.py tests/chapters/test_turn_recovery_tool.py tests/chapters/test_memory_handoff.py tests/chapters/test_ch09_2_entry.py -q
 ```
 
-其中抽取观察 11 项、工具恢复 2 项、两库交接 7 项、兼容端点 6 项。当前正文从第二工程基线累建到这里预计 202 项（含 07.7 新增 4 项）。固定篇分支沿用原测试集。
+按文件顺序核对抽取观察 11 项、工具恢复 2 项、两库交接 7 项、入口测试 6 项。[学习卡](./学习卡-09.2.md)另选其中的 1 + 2 + 4 项，重复运行不会增加总数。
 
-用 [学习卡 09.2](./学习卡-09.2.md) 的单章实验对照实际回执，再运行累计测试。
+仍在 `my-agent-flow/backend` 运行累计回归。
+
+```bash
+uv run pytest -q
+```
+
+当前手写工程应有 **215 项**，即 09.1 的 189 项加本章 26 项。若只收集到旧版的 202 项，回看 [08.2 调度实验](../../08-自动化与主动%20Agent/02-调度器与重启补偿/README.md#original-minute)。该章从 3 项增至 16 项，`test_ch08_02_scheduler.py` 新增 11 项，`test_automation_scheduler_slot_claim.py` 新增 2 项。先对照收集到的用例名，再判断是否漏写。
+
+[篇09 固定版](../README.md)配套的旧正文在本章选 3 个文件、18 项。当前手写版多了工具恢复中的 1 项和两库交接的 7 项。固定分支的 602 项是 `AgentFlowBot/backend` 整篇结束时的累计数，包含前六篇。
 
 ## 5. 完整化与边界
 
-本章将非流式兼容路由挂到主应用。请求缺少有效用户文本返回 422，要求流式响应返回 501。模型只返回空白、非文本内容或待处理的工具调用时，接口返回 502。只有最终助手文本能产生带 `finish_reason: stop` 的成功响应。ASR、TTS 和线上代理仍需各自的验收。
+入口文件的六项没有用 `create_app()` 验证兼容请求成功时的 200 正文。若要补这项练习，保留第一项的输入、替身和两条断言，另在交互示范中把客户端改接工厂，在同一路径核对回显。单独挂载路由的用例仍保留，便于定位失败发生在哪一层。
 
-记录输入、运行入口、预期输出、实测结果和失败位置。涉及真实服务时另记版本、身份和依赖。
+旧版独立工程的 [compat.py](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/routers/compat.py) 也定义了这个路径，但同版 [main.py](https://github.com/G0-000/my-agent-flow/blob/ed842e6692b63266cee435da6fb16dc6ff1b2119/backend/app/gateway/main.py) 没有挂载它。对照时分别找路由定义和注册行，练习继续使用本章手写工程。
+
+语音和代理只读源码。对照 [ASR WebSocket](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/speech.py#L340)、[TTS 流](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/speech.py#L526)和[已有运行的续接流](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/langgraph_proxy.py#L530)，分别找出语音转文字、文字合成音频、凭运行号继续读取事件的入口。这些能力和真实工作流均未在本章联调。
+
+保留现有文件，进入 [09.3 渠道适配器与消息总线](../03-渠道适配器与消息总线/README.md)。
