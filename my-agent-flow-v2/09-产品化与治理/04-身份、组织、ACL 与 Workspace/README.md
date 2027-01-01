@@ -20,7 +20,7 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **跟进一次列表查询。** 在 EvoFlow 的 [list_chat_sessions](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L445) 找到 `_session_acl_kwargs(request)`，再看无搜索词时传给 `list_sessions_for_ui` 的作用域、页长和偏移量。下面用私有会话练习这个约束。受保护的纯文本问答、整轮提交和下表的 502 约定属于课程扩展，不能据此推断上游的响应。
 
-**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。随后验证[第二条写入失败时的整轮回滚](#rollback-lab)，最后试试[生成时失去归属](#owner-lab)。
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。随后验证[第二条写入失败时的整轮回滚](#rollback-lab)和[生成时失去归属](#owner-lab)，最后在[长会话](#window-lab)里区分窗口长度和末序号。
 
 ### 两个答案都合格，为什么只能收一个 {#stale-turn}
 
@@ -93,6 +93,25 @@ Alice 在 red 工作区保存了首轮问答，接着发出“在途问”。模
 2. 生成结束，回答通过终态检查，才进入 `commit_turn`。`BEGIN IMMEDIATE` 成功后已经开启写事务，接下来按原请求的 `Principal` 重查数据库。复核失败抛出 `PermissionError`，退出事务，入口返回 404 和“会话不可见”。此时还没查询最新序号，也没执行两次插入和更新时间的语句。复核通过才比较版本。参阅 [SQLite 事务第 2.2 节](https://www.sqlite.org/lang_transaction.html)。
 
 回读[最小权限原则](../../../agent-learning/chapter_21_security/03_permission_sandbox.md#最小权限原则)。写凭证限定了可做的动作，实际写入还要落在当时允许访问的资源上。这里的二次复核是课堂扩展。它只重查会话归属，不重新签发或校验令牌，也无法收回模型已读到的内容。接下来用[两组实验](#owner-lab)分别观察提交阶段拒绝和入口直接拒绝。
+
+### 看见 50 条，为什么要拿 52 去提交 {#window-principle}
+
+第 26 问和第 27 问都带着 50 条历史。假设没有别人写入，第 27 问会因版本冲突收到 409 吗？先把**本次读了多少条**和**读到了哪一条**分开。
+
+**先读 EvoFlow 的两条读取路径。** 2027-01-01 核对固定提交 `c09c3b8c`。从 [chat_sessions.py 的 list_session_messages](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L1017-L1031) 进入。普通展示默认请求 40 条，[向前翻页](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L1054-L1070) 调用 [list_messages_for_display_paginated](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L2406-L2432)，还会尝试把页首对齐到用户轮次。`for_model` 分支另调 [list_messages_for_model_input](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L2711-L2725)，这里看到的是调试接口的消息格式，不能由此推出实际推理的上下文长度。再读基础仓储 [list_messages](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_message_repositories.py#L1146-L1187)，找出严格小于游标、倒序取最近记录、反转交回的三处代码。
+
+**手写工程的简化。** 在 `app/gateway/protected.py` 中分开追两个调用。`submit_turn` 给 `list_messages` 固定传 `limit=50`。仓储先取最近 50 条消息，再按序号从小到大交回。入口将 `user`、`assistant` 映射为 `human`、`ai`，最后只加一次新问题。这里每轮恰有两条，50 条历史才正好等于 25 轮。模型消息只带角色和原文，本练习用唯一轮号把它们和库里的序号逐条对应。
+
+| 送入的问题 | 生成前已存消息 | 模型收到的历史，再加本次问题 | 交给 `commit_turn` 的 `previous_seq` | 成功后新行 |
+|---|---|---|---|---|
+| 第 25 问 | 48 条 | 1–48 加第 25 问 | 48 | 49、50 |
+| 第 26 问 | 50 条 | 1–50 加第 26 问 | 50 | 51、52 |
+| 第 27 问 | 52 条 | 3–52 加第 27 问 | 52 | 53、54 |
+
+另一条路径是 `GET /api/sessions/{thread_id}/messages`。它的 `limit` 默认也为 50，可单独改为 1–200。`count` 只数本页，满页时 `next_before_seq` 取页首序号。下次带上 `before_seq`（正整数），只取严格更早的行。刚好 50 条时，游标 1 仍会返回，往前翻才得到空页。写完 54 条后，默认页是 5–54，带 `before_seq=5` 读回 1–4。把 GET 的页长改成 200 能读全库中这个会话的记录，下一问照旧只取最近 50 条。
+
+**本章扩展。** 在只追加的约定下，版本取生成前读到的末序号。第 27 问若传页长 50，事务查到 52，没人抢写也会误报 [409](#stale-turn)。传对 52 还要过[归属复核](#owner-principle)，写入失败仍须[整轮回滚](#rollback-principle)。这三个判断各有自己的依据。先预测第 27 问中消失的是哪一问一答，再做[长会话实验](#window-lab)。
+
 
 ### 哪些内容可以进入下一轮 {#final-answer}
 
@@ -1724,7 +1743,7 @@ uv run pytest tests/chapters/test_entry_auth.py::test_protected_owner_recheck -v
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-3. 继续做累计回归。09.3 的 262 项加本章 18 项，累计 280 项。做完下面的反例并恢复后再进入 09.5。
+3. 继续做累计回归。09.3 的 262 项加本章 18 项，累计 280 项。完成下面的反例并还原，继续 §3.13。
 
 ```bash
 uv run pytest -q
@@ -1755,6 +1774,144 @@ MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapte
 ```bash
 MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_owner_recheck -v
 ```
+
+### 3.13 在同一会话中问到第 27 次 {#window-lab}
+
+从 §3.11 还原后的 18 项继续。沿用 `lab` 创建的受保护应用、临时文件库和 `_turn_state`。只在下面这个测试文件末尾依次追加两段，不改路由和仓储。以下命令都在手写工程的 `my-agent-flow/backend` 运行。
+
+**第一步，检查每页的实际内容。** 调用方给出独立算好的期望行和游标。函数把接口给的游标传回去，下一页请求真的用它。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def _history_page(lab, owner, key, expected, cursor, **params):
+    """从消息接口核对整页原文和顺序，返回服务端给出的向前翻页游标。"""
+    response = lab.client.get(
+        f"/api/sessions/{key}/messages", headers=owner, params=params
+    )
+    assert response.status_code == 200
+    page = response.json()
+    assert page["thread_id"] == key and page["count"] == len(expected)
+    assert [
+        (row["seq"], row["role"], row["content"]) for row in page["messages"]
+    ] == expected
+    assert page["next_before_seq"] == cursor
+    return page["next_before_seq"]
+```
+
+先复跑两个文件，仍应通过 18 项。刚写的是辅助函数。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+**第二步，用一份凭证发出 27 次请求。** 离线模型回显带轮号的问题。`rows` 记录按约定应落库的三元组，`history` 保存对应的模型角色与原文。先比模型输入和提交结果，再把本轮放入期望历史，避免把本轮问题算两次。`record` 保存调用者给的版本，调用事先留好的原函数，不能替它计算版本或返回成功。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def test_protected_history_window(lab, tmp_path, monkeypatch):
+    """第 26、27 问都带 50 条历史，但提交时应分别比较序号 50 和 52。"""
+    owner = headers(lab.key)
+    created = lab.client.post("/api/sessions", headers=owner, json={})
+    assert created.status_code == 201
+    key = created.json()["thread_id"]
+    inputs, versions = [], []
+    commit = access.commit_turn
+
+    def record(actor, key, previous_seq, question, answer):
+        """只旁听版本。真实事务决定是否提交，返回值和异常都原样传递。"""
+        versions.append(previous_seq)
+        return commit(actor, key, previous_seq, question, answer)
+
+    def invoke(messages):
+        """逐条记录真实模型输入，用不同轮号和空白检查遗漏、反序及裁剪。"""
+        inputs.append([(m.type, m.content) for m in messages])
+        return AIMessage(content="回答 " + messages[-1].content + "\n")
+
+    monkeypatch.setattr(access, "commit_turn", record)
+    monkeypatch.setattr(protected.create_chat_model.return_value, "invoke", invoke)
+    # 期望值仅来自发出的轮号和约定的回答，不从数据库、HTTP 回包或模型输入反推。
+    rows, history = [], []
+    for turn in range(1, 28):
+        question = f"问 {turn:02d} "
+        answer = "回答 " + question + "\n"
+        last = 2 * (turn - 1)
+        response = lab.client.post(
+            "/api/chat", headers=owner, json={"thread_id": key, "text": question}
+        )
+        assert len(inputs) == len(versions) == turn
+        assert inputs[-1] == history[-50:] + [("human", question)]
+        assert (versions[-1], response.status_code) == (last, 200)
+        assert response.json() == {"thread_id": key, "text": answer}
+        rows.extend([(last + 1, "user", question), (last + 2, "assistant", answer)])
+        history.extend([("human", question), ("ai", answer)])
+
+        if turn < 25:
+            continue
+        # 在刷新前另开只读连接。先核对 50、52、54 条完整记录，再比较HTTP 返回的切片。
+        latest, saved, _ = _turn_state(tmp_path, key)
+        assert latest == last + 2
+        assert [row[:3] for row in saved] == rows
+        cursor = _history_page(lab, owner, key, rows[-50:], latest - 49)
+        _history_page(lab, owner, key, rows[:-50], None, before_seq=cursor)
+        # 只改读取页长，下一问仍须按原来的 50 条历史生成。
+        _history_page(lab, owner, key, rows, None, limit=200)
+
+    assert versions[-2:] == [50, 52]
+    assert lab.calls["tool"] == 0
+```
+
+**第三步，逐项核验。**
+
+1. 先单跑新例，预期 1 项通过。对照[窗口表](#window-principle)，第 27 问的输入从“问 02 ”开始，经第 26 个回答，到“问 27 ”结束。提交应为 52 和 HTTP 200。独立读库应有 54 行，最后两行保留问题末尾的空格和回答末尾的换行。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_protected_history_window -v
+```
+
+2. 合跑原 18 项与新增 1 项，预期 19 项通过。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+3. 从 09.3 的 262 项累建到这里，应有 281 项通过。
+
+```bash
+uv run pytest -q
+```
+
+回读旧笔记[《短期记忆》中的“策略二：滑动窗口”](../../../agent-learning/chapter_memory/02_short_term_memory.md#策略二-滑动窗口)和[固定版本的 _window 与 chat](https://github.com/Haozhe-Xing/agent_learning/blob/97fdec8cdfea84cdb5e57406e5f0dbffbeb9a82b/src/zh/chapter_memory/02_short_term_memory.md#L80-L100)（2027-01-01 查阅）。旧例先把本次提问放进 `all_messages` 再切片，还会按 token 预算缩短输入。这里先切已提交历史，再加新问题，所以满窗时有 51 条模型输入。第一轮已从输入中移出，却能在刷新后翻回。若问题特别长，按条数截断仍可能超过模型预算。本实验未做 token 裁剪、摘要或工具消息配对。
+
+### 3.14 让错误恰好暴露在窗口边界 {#window-check}
+
+只在临时副本备份并修改 `my-agent-flow/backend/app/gateway/protected.py` 的 `submit_turn`。每次只改一处，运行 §3.13 第三步的第 2 条命令。每次应只有新增用例失败，旧 18 项仍通过。逐次恢复备份，核对文件摘要与改前相同、19 项重新通过，再做下一次。
+
+1. 将 `seq = rows[-1]["seq"] if rows else 0` 换成 `seq = len(rows)`。第 26 问仍通过，第 27 问得到 `(50, 409)`，期望 `(52, 200)`。
+2. 只在 `invoke` 参数中把 `*history` 换成 `*(history[::-1] if len(rows) == 50 else history)`。第 26 问的历史从第 25 个回答开头，输入断言报错，单看条数发现不了。
+3. 同一处改为 `*(history[1:] if len(rows) == 50 else history)`。第 26 问缺失最早的用户提问，第一条变成首答。还原后带着 281 项进入 09.5。
+
+### 3.15 在成品工程复验长会话 {#window-products}
+
+选择对应成品的目录，各自预期 1 项通过。两者沿用 §3.9 各自的终态校验，输入窗口和提交依据相同。固定篇分支保持原样。
+
+1. 整合工程在 `AgentFlowBot/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_history_window -v
+```
+
+2. 独立工程在 `my-agent-flow/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_history_window -v
+```
+
 
 ## 4. 启用、迁移与使用边界
 

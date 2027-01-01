@@ -26,7 +26,9 @@ uv run --locked pytest -q
 
 **09.4 整轮回滚**　沿[事务边界](04-身份、组织、ACL%20与%20Workspace/README.md#rollback-principle)追到[助手行写入失败](04-身份、组织、ACL%20与%20Workspace/README.md#rollback-lab)。确认问题和回答都没留下，原时间未变，刷新后能继续问答。此时定向 16 项、累计 278 项。[成品回滚复验](04-身份、组织、ACL%20与%20Workspace/README.md#rollback-products)
 
-**09.4 提交时复核归属**　先读[两道检查](04-身份、组织、ACL%20与%20Workspace/README.md#owner-principle)，再做[生成期间改变归属](04-身份、组织、ACL%20与%20Workspace/README.md#owner-lab)的实验。比较旧凭证收到的两次 404，核对新归属看到的历史和续问。章末定向 18 项、累计 280 项。[成品归属复验](04-身份、组织、ACL%20与%20Workspace/README.md#owner-products)
+**09.4 提交时复核归属**　先读[两道检查](04-身份、组织、ACL%20与%20Workspace/README.md#owner-principle)，再做[生成期间改变归属](04-身份、组织、ACL%20与%20Workspace/README.md#owner-lab)的实验。比较旧凭证收到的两次 404，核对新归属看到的历史和续问。此时定向 18 项、累计 280 项。[成品归属复验](04-身份、组织、ACL%20与%20Workspace/README.md#owner-products)
+
+**09.4 长会话**　对照[模型窗口与消息游标](04-身份、组织、ACL%20与%20Workspace/README.md#window-principle)，再[问到第 27 次](04-身份、组织、ACL%20与%20Workspace/README.md#window-lab)。检查模型收到 3–52 对应的历史和本次提问，提交使用 52，独立读库看到 53、54。章末定向 19 项、累计 281 项。[成品长会话复验](04-身份、组织、ACL%20与%20Workspace/README.md#window-products)
 
 从空目录手写时，在 `my-agent-flow/backend` 运行当前正文命令。使用篇分支时，在 `AgentFlowBot/backend` 运行固定正文的命令。分支里的两个包共用 Python 环境，累计数包含前六篇及跨篇检索工作流。
 
@@ -40,7 +42,7 @@ uv run --locked pytest -q
 
 ## 运行与验收
 
-按当前正文手写到 09.7，累计 414 项。以下篇末分组练习选中 190 项。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-09-1)。
+按当前正文手写到 09.7，累计 415 项。以下篇末分组练习选中 191 项。逐章累建时，请查[本篇各章的定向全集、卡片选例与累计回归](../00-总览/过程记录/逐章验证入口.md#stage-09-1)。
 
 1. 在按当前正文手写的 `my-agent-flow/backend` 运行篇末分组测试。使用本地替身与测试数据。
 
@@ -48,7 +50,7 @@ uv run --locked pytest -q
 uv run pytest tests/chapters/test_ch01_02_r0_e2e.py tests/chapters/test_ch09_03_channels.py tests/chapters/test_channel_receipt_window.py tests/chapters/test_channel_send_receipt.py tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py tests/chapters/test_ch11_02_jwt.py tests/chapters/test_guardrail_graph.py tests/chapters/test_async_guardrail.py tests/chapters/test_guardrail_budget.py tests/chapters/test_ch11_05_eval.py tests/chapters/test_trace_integrity.py tests/chapters/test_rpc_dispatch_errors.py tests/chapters/test_rpc_boundary.py -q
 ```
 
-09.3 先分清[模型回显与工具执行](03-渠道适配器与消息总线/README.md#reply-path)，再读发送判定，写完渠道实现、集成测试和[完整的基础测试](03-渠道适配器与消息总线/README.md#channel-tests)，再单跑基础文件的 8 项。接着跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。最后新建并追加两项工具对照，核对请求号、函数返回、最终归档与发送，做完反例还原图。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。还原混合批后，先跑两文件 33 项和[第二步累计回归](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md#async-regression) 314 项。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。还原后再做[四文件定向与章末累计](./05-JWT／OIDC%20与%20Guardrails/README.md#acceptance)。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
+09.3 先分清[模型回显与工具执行](03-渠道适配器与消息总线/README.md#reply-path)，再读发送判定，写完渠道实现、集成测试和[完整的基础测试](03-渠道适配器与消息总线/README.md#channel-tests)，再单跑基础文件的 8 项。接着跟踪初发和补发收到空回包时的落件数、原文和确认，再在本地回读全库确认数，观察 B 的投递何时会挤出 A 的旧回执。最后新建并追加两项工具对照，核对请求号、函数返回、最终归档与发送，做完反例还原图。本地 SSE 和受保护文本聊天分别验收。后者通过真实 HTTP 工厂检查主体、工作区、归属和快照。用 [09.4 五组模型返回](04-身份、组织、ACL%20与%20Workspace/README.md#final-answer) 核对合法原文保真、错误问答拒写和下一轮输入。在 [09.5 异步策略实验](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md) 中，等策略进入等待点再取消，核对工具零次。还原混合批后，先跑两文件 33 项和[第二步累计回归](./05-JWT／OIDC%20与%20Guardrails/02-等待异步策略与取消.md#async-regression) 315 项。继续[策略等待预算](./05-JWT／OIDC%20与%20Guardrails/03-给策略判断设置等待预算.md)，确认过期许可无法写入，慢审批和慢工具仍可完成。还原后再做[四文件定向与章末累计](./05-JWT／OIDC%20与%20Guardrails/README.md#acceptance)。09.6 用受控时钟核对阶段毫秒数，以同一 run_id 回读固定模型、工具及归档的状态；按用例分别验收质量。09.7 的两种 RPC 入口另用调用计数验收单请求、通知及错误响应。外部 OIDC、IM 服务和桌面连接仍须独立联调。
 
 ## 章节
 
