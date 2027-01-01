@@ -20,7 +20,7 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 
 **跟进一次列表查询。** 在 EvoFlow 的 [list_chat_sessions](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/app/gateway/routers/chat_sessions.py#L445) 找到 `_session_acl_kwargs(request)`，再看无搜索词时传给 `list_sessions_for_ui` 的作用域、页长和偏移量。下面用私有会话练习这个约束。受保护的纯文本问答、整轮提交和下表的 502 约定属于课程扩展，不能据此推断上游的响应。
 
-**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。
+**写入有两个时间点。** 建会话时由服务端分配 ID，将目录行和归属行一起提交。聊天先判归属、读取历史，在事务外调用模型。只有拿到最终回答才进入写事务，复验归属和最后一条消息的 seq。另一轮抢先写入就返回 409，读者刷新再提交，库中不会只剩半轮问答。这个模式仅提供文本 JSON 问答，本地 SSE、共享长期记忆、宿主工具与后台 worker 留在本地路线。先预测[旧轮能否提交](#stale-turn)，再做[两个请求的实验](#stale-http)。最后验证[第二条写入失败时的整轮回滚](#rollback-lab)。
 
 ### 两个答案都合格，为什么只能收一个 {#stale-turn}
 
@@ -47,6 +47,30 @@ Alice 在工作区 red 的会话里问了一句，Bob 也在 red。列表应当�
 | 刷新消息后只发续问 | 4 | 读 200，写 200 | 5、6 是续问和续答 |
 
 回看 [《18.2 多 Agent 通信模式》中的“共享状态的冲突解决”](../../../agent-learning/chapter_18_multi_agent/02_communication_patterns.md#共享状态的冲突解决)。这里选择版本号乐观并发。列表可以拼接，答案对历史的依赖却不能靠拼接补上。因此客户端先读最新历史，再决定要不要重新提问。409 不会撤回已经发生的推理，也不触发自动重试。这个判断依赖会话只追加消息，未覆盖改写原文后末序号相同、删尾再重用序号或跨进程重放。受保护问答的版本比较和 HTTP 409 都是课程扩展。
+
+### 问题写好了，回答写不进去怎么办 {#rollback-principle}
+
+首轮已经占了序号 1 和 2。第二轮通过了身份、回答和版本检查，写连接已经能读到序号 3 的问题。此时序号 4 的回答插入失败。刷新时会看见孤零零的问题吗？先把“语句执行过”和“事务提交了”分开。
+
+**沿上表再读到提交处。** 在 EvoFlow 的同一固定版本，服务层把连接传给消息仓储，随后[更新会话的时间、消息数并提交](https://github.com/EvovexAI/EvoFlow/blob/c09c3b8cc9b534807cafaf8a2670eebb60324157/backend/packages/harness/evoflow/persistence/chat_session_service.py#L1715-L1733)。留意 `conn=conn` 和 `conn.commit()` 的先后。这里借鉴共用连接的写入顺序。下面仅验证手写工程的受保护问答，未在上游注入故障。
+
+**沿手写工程分三步推演。**
+
+1. `submit_turn` 在事务外拿到合格文本，交给 `commit_turn`。后者持锁执行 `BEGIN IMMEDIATE`，复核归属和序号。锁限制谁能同时使用共享连接，事务决定哪些修改一起生效。
+2. 两次 `insert_message` 都用同一连接。第一次返回 3，此时写连接可以看到问题。第二次准备写入 4 时，让 SQLite 触发器执行 `RAISE(ABORT, ...)`。它撤销出错的语句，之前的写入仍留在这个事务里。若此时吞掉异常，正常退出并提交，就可能留下半轮。
+3. 本章的 `with db_connection_lock(), db:` 让未捕获的异常先退出连接上下文。当前连接有打开的事务，Python 回滚它，再释放锁。更新 `sessions.updated_at` 的语句排在两次插入之后，这次根本没有执行。独立连接应只看到原来的两行、末序号 2 和原更新时间。模型已经做过的生成无法回滚。
+
+| 失败点 | 观察结果 | 到达了哪一步 |
+| --- | --- | --- |
+| 回答未完成 | 502 | 没有调用提交函数 |
+| 生成后序号已变化 | 409 | 已进事务，尚未插入用户行 |
+| 助手行插入被拒绝 | 默认测试客户端抛出 `sqlite3.IntegrityError`。关闭异常传播后，本例实测 500 | 用户行已写入，异常退出后整轮回滚 |
+
+`submit_turn` 只把提交中的权限异常映射成 404，把返回的 `False` 映射成 409。SQLite 异常继续向外传播。两个客户端设置决定测试能直接看到异常还是框架的错误响应。实验记录实际状态码，不给存储错误另定业务码。
+
+再对照 [09.1 的两个提交点](../01-Gateway%20与聊天%20API/04-未完成轮次与幂等恢复.md#先画出两个库的提交点)。流式入口先保存问题和标记，`reject_answer` 后还能补交回答。本章只在拿到最终文本后一次归档问答，失败后刷新应回到上一个完整轮次。做完[写入失败实验](#rollback-lab)，回看[旧笔记“生产级沙箱的额外要求”](../../../agent-learning/chapter_21_security/03_permission_sandbox.md#生产级沙箱的额外要求)的“快照与回滚”。用故障前的状态判断恢复是否完整，测试只做比较，手工把快照写回去反而会掩盖错误。
+
+2027-01-01 核对的官方说明包括 [SQLite 触发器与 RAISE](https://www.sqlite.org/lang_createtrigger.html)、[ABORT 与 ROLLBACK](https://www.sqlite.org/lang_conflict.html)、[Python 连接上下文](https://docs.python.org/3.12/library/sqlite3.html#how-to-use-the-connection-context-manager) 和 [Starlette 测试客户端](https://www.starlette.io/testclient/)。
 
 ### 哪些内容可以进入下一轮 {#final-answer}
 
@@ -1280,7 +1304,7 @@ uv run pytest tests/chapters/test_entry_auth.py::test_stale_turn_http_409 -v
 uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
 ```
 
-3. 回归同一手写工程。09.3 的 262 项加本章 15 项，共 277 项。将这个状态交给 09.5。
+3. 回归同一手写工程。09.3 的 262 项加本章 15 项，共 277 项。在这个状态完成两种反例并还原，再追加 §3.7 的实验。
 
 ```bash
 uv run pytest -q
@@ -1311,6 +1335,217 @@ MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapte
 MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_stale_turn_http_409 -v
 ```
 
+### 3.7 在助手行插入时制造一次故障 {#rollback-lab}
+
+沿用 §3.5 还原后的 15 项，在同一个测试文件末尾依次追加三段。只在 `lab` 为每例创建的临时文件库操作。勿把触发器装到日常使用的数据库。先说出[哪个动作会撤销用户行](#rollback-principle)，再按下面的顺序观察。
+
+**第一步，给首轮留一份可比较的记录。** §3.4 的只读检查已经能核对序号和原文。这里还要检查原行的创建时间和会话更新时间，因此另外写一个返回快照的函数。三次查询都在同一个只读事务里，`closing` 在读完后关闭连接。这一例总是先写首轮，所以不用把空表的 `MAX` 换成零。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def _turn_state(tmp_path, key):
+    """每次另开只读连接，在同一快照中读末序号、完整消息行和会话更新时间。"""
+    from contextlib import closing
+
+    uri = (tmp_path / "app.sqlite").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as reader:
+        reader.execute("BEGIN")
+        latest = reader.execute(
+            "SELECT MAX(seq) FROM chat_messages WHERE thread_id=?", (key,)
+        ).fetchone()[0]
+        rows = reader.execute(
+            "SELECT seq, role, content, created_at FROM chat_messages "
+            "WHERE thread_id=? ORDER BY seq",
+            (key,),
+        ).fetchall()
+        updated = reader.execute(
+            "SELECT updated_at FROM sessions WHERE session_key=?", (key,)
+        ).fetchone()[0]
+    return latest, rows, updated
+```
+
+**第二步，让数据库证明第一条已经写入。** 触发器会在每次尝试插入一行时检查条件，`NEW` 指向准备写入的行。使用 `TEMP` 将故障限于安装它的连接，所以要传入应用实际使用的 `get_db()`。在另一条只读连接上安装，应用写入就不会触发。
+
+用 `create_function` 给这条连接注册两个供 SQL 调用的 Python 函数。第一个返回本例会话 ID，第二个把即将失败的序号放进列表。只有新行恰好是这次故障回答，且 `EXISTS` 查到了同一会话第 3 行的故障问题，才会留下记录并中止第 4 行。列表保存在 Python 里，回滚后还能读。这里选 `ABORT`，让外层连接上下文负责撤销第一条。若改用 `ROLLBACK`，触发器就替被测代码完成了整轮回滚。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def _reject_second_insert(db, key, seen):
+    """仅在共享写连接上安装故障。先在事务内查到第三行，再拒绝第四行。"""
+    db.create_function("target_thread", 0, lambda: key)
+    # Python 列表不随 SQLite 回滚。记录触发器真正命中的序号，不能只看 HTTP。
+    db.create_function("record_attempt", 1, seen.append)
+    db.execute("""
+        CREATE TEMP TRIGGER reject_second BEFORE INSERT ON main.chat_messages
+        WHEN NEW.thread_id = target_thread() AND NEW.seq = 4
+          AND NEW.role = 'assistant' AND NEW.content = '答：故障问'
+          AND EXISTS (
+              SELECT 1 FROM chat_messages WHERE thread_id = NEW.thread_id
+              AND seq = 3 AND role = 'user' AND content = '故障问'
+          )
+        BEGIN
+            SELECT record_attempt(NEW.seq);
+            SELECT RAISE(ABORT, 'answer insert blocked');
+        END
+    """)
+```
+
+到这里还没调用新函数。在 `my-agent-flow/backend` 确认两段能随原文件导入，原 15 项仍应通过。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+**第三步，先留有效历史，再分别观察两次失败。** `lab` 调用真实的 `create_app`，`new` 通过受保护入口建会话。离线模型始终给出合格回答。两个故障请求各自触发一次插入，第二个客户端复用同一个应用。每次都先查触发记录和事务状态，再独立读库。两次都从相同的两行历史开始，因此各自都要尝试写第 4 行。
+
+如果两次读取时钟落在同一刻，误更新也可能碰巧写回原值。这里让 `session_access` 单独读取测试时钟，首轮、故障期、续问依次是 100、200、300。只替换这个模块里的 `time` 引用，令牌校验和消息创建照用系统时钟。撤掉触发器再刷新，只发新问题，检查模型收到的全部角色和原文。
+
+`my-agent-flow/backend/tests/chapters/test_entry_auth.py`
+
+```python
+
+
+def test_protected_turn_rollback(lab, tmp_path, monkeypatch):
+    """首轮已提交。分别观察异常和响应，再从同一条有效历史继续问答。"""
+    key = new(lab)
+    owner = headers(lab.key)
+    db = get_db()
+    inputs, seen = [], []
+    # 只替换会话仓储所用的时钟，避免改变 JWT 有效期或消息的真实创建时间。
+    stamp = 100.0
+    monkeypatch.setattr(access, "time", SimpleNamespace(time=lambda: stamp))
+
+    def invoke(messages):
+        inputs.append([(m.type, m.content) for m in messages])
+        return AIMessage(content="答：" + messages[-1].content)
+
+    monkeypatch.setattr(protected.create_chat_model.return_value, "invoke", invoke)
+
+    def send(client, text):
+        return client.post(
+            "/api/chat", headers=owner, json={"thread_id": key, "text": text}
+        )
+
+    def refresh(rows):
+        response = lab.client.get(f"/api/sessions/{key}/messages", headers=owner)
+        assert response.status_code == 200
+        page = response.json()
+        assert page["thread_id"] == key and page["count"] == len(rows)
+        assert [
+            (r["seq"], r["role"], r["content"], r["created_at"])
+            for r in page["messages"]
+        ] == rows
+
+    first = send(lab.client, "首问")
+    assert first.status_code == 200 and first.json()["text"] == "答：首问"
+    latest, saved, updated = _turn_state(tmp_path, key)
+    assert latest == 2 and updated == 100.0
+    assert [row[:3] for row in saved] == [
+        (1, "user", "首问"),
+        (2, "assistant", "答：首问"),
+    ]
+
+    def check_rollback(attempts):
+        # 先证明失败点确实到达，再从写连接之外验证结果，不能等刷新后才查。
+        assert seen == [4] * attempts
+        assert not db.in_transaction
+        last, rows, touched = _turn_state(tmp_path, key)
+        assert last == 2
+        assert rows == saved
+        assert touched == updated
+
+    stamp = 200.0
+    _reject_second_insert(db, key, seen)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="^answer insert blocked$"):
+            send(lab.client, "故障问")
+        check_rollback(1)
+
+        # 换客户端观察同一应用的错误响应。记录当前状态码，不规定专用业务码。
+        with TestClient(lab.client.app, raise_server_exceptions=False) as client:
+            failure = send(client, "故障问")
+            print("助手写入失败时的 HTTP 状态", failure.status_code)
+            assert failure.is_server_error
+        check_rollback(2)
+    finally:
+        db.execute("DROP TRIGGER temp.reject_second")
+        db.create_function("record_attempt", 1, None)
+        db.create_function("target_thread", 0, None)
+
+    refresh(saved)
+    stamp = 300.0
+    follow = send(lab.client, "续问")
+    assert follow.status_code == 200
+    assert follow.json() == {"thread_id": key, "text": "答：续问"}
+    context = [("human", "首问"), ("ai", "答：首问")]
+    assert inputs == [
+        [("human", "首问")],
+        context + [("human", "故障问")],
+        context + [("human", "故障问")],
+        context + [("human", "续问")],
+    ]
+    last, rows, touched = _turn_state(tmp_path, key)
+    assert last == 4 and touched == 300.0
+    assert rows[:2] == saved
+    assert [row[:3] for row in rows[2:]] == [
+        (3, "user", "续问"),
+        (4, "assistant", "答：续问"),
+    ]
+    refresh(rows)
+    assert lab.calls["tool"] == 0
+```
+
+**按顺序验收。** 以下命令都在同一个 `my-agent-flow/backend` 运行。
+
+1. 单跑新增的 1 项。`-s` 显示第二个客户端收到的状态码。第一个请求要匹配指定 SQLite 异常，第二次要收到服务端错误。两次触发记录依次为 `[4]`、`[4, 4]`。两次失败后均为原来的两行、末序号 2、更新时间 100。刷新后续问只带首问、首答和续问，最后两行序号为 3 和 4，更新时间为 300。
+
+```bash
+uv run pytest tests/chapters/test_entry_auth.py::test_protected_turn_rollback -v -s
+```
+
+2. 重跑本章两个文件，原 15 项与新 1 项合计 16 项。
+
+```bash
+uv run pytest tests/chapters/test_ch11_01_acl.py tests/chapters/test_entry_auth.py -q
+```
+
+3. 回归本章全部依赖。09.3 的 262 项加上本章 16 项，累计 278 项。保留这个工程交给 09.5。
+
+```bash
+uv run pytest -q
+```
+
+### 3.8 试着让两条断言分别失败 {#rollback-check}
+
+只在临时练习副本修改 `my-agent-flow/backend/packages/harness/myagentflow/authz/session_access.py` 的 `commit_turn`。先备份原文件。每次只做一种改动，重跑 §3.7 第 2 条命令，预期均为 15 项通过，只有新测试失败。每次都要恢复原文件并确认 16 项通过。
+
+1. 在用户行的 `insert_message` 后立即调用 `db.commit()`。助手行仍报同一异常，先前提交的问题却无法撤销。独立读回的末序号是 3，断言期望 2。
+2. 另从原文件开始，把末尾更新 `updated_at` 的整条 `db.execute(...)` 复制到用户行插入之前，紧接着执行 `db.commit()`。这次两行历史都没变，但更新时间是 200，断言期望 100。解释只数消息为何会漏检。
+
+**排错顺序。** 若没命中第 4 行，先查模式、身份、模型是否返回非空文本，再查临时触发器所在连接和 `EXISTS` 的会话、原文、序号。若默认客户端直接抛异常，核对 `pytest.raises` 的类型与消息。若只读结果正确而写连接仍在事务中，检查异常是否被提前捕获。若续问仍带着故障问，比较刷新结果与 `invoke` 收到的历史，定位读取或组装问题。
+
+### 3.9 在成品工程复验回滚 {#rollback-products}
+
+两份工程各跑 1 项，使用各自离线配置。整合工程通过 `final_text`，独立工程在路由里校验文本。两边都在校验成功后进入同一顺序的两次插入。本例未验证外部模型、跨进程写入或磁盘故障。
+
+1. 整合工程在 `AgentFlowBot/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/../config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_turn_rollback -v -s
+```
+
+2. 独立工程在 `my-agent-flow/backend` 运行。
+
+```bash
+MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/test_entry_auth.py::test_protected_turn_rollback -v -s
+```
+
 ## 4. 启用、迁移与使用边界
 
 **本地学习。** 默认 local 仅供单个可信操作者在环回地址使用。受保护学习服务使用独立的数据库和数据目录，两种模式不同时开放同一份数据。启动前设置 `MYAF_GATEWAY_MODE=protected`，将本次练习生成的高熵签发密钥注入 `MYAF_GATEWAY_KEY`。可用 `secrets.token_urlsafe(32)` 在自己的练习进程生成；密钥不得发给调用者。签发端按照上面测试的 headers 函数设置 sub、workspace、read/write、短期 exp、固定 iss 和 aud，使用 PyJWT 签名，客户端仅在 Authorization Bearer 中携带所得令牌。真实项目选择 `config.offline.yaml`，逐章复建工程使用阶段基线的 stub 配置。设好独立的 `MYAF_DB_PATH`、`MYAF_DATA_DIR` 后，在 backend 用 `uv run uvicorn app.gateway.main:app --host 127.0.0.1` 启动。模式拼错或受保护模式缺密钥会在启动时失败。
@@ -1322,7 +1557,7 @@ MYAGENTFLOW_CONFIG_PATH="$PWD/config.offline.yaml" uv run pytest tests/chapters/
 | HTTP 边界 | 受保护模式可观察结果 |
 | --- | --- |
 | 健康检查、会话列表、建会话 | 匿名仅能取得健康状态；列表按工作区与属主过滤再分页；写凭证才能新建 |
-| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答。旧序号返回 409，刷新后续问只带已提交历史 |
+| 消息、产物、聊天 | 同一会话归属检查；读产物只读 saver 元数据；聊天只提交通过终态、归属和版本检查的完整问答。旧序号返回 409。助手写入异常时两行一起回滚，刷新后续问只带已提交历史 |
 | 分享查看和导出 | 两处均调用 public_snapshot，仅持有效快照链接可读 |
 | 本地聊天取消、兼容聊天、渠道、审批、设置与 CUA | 均未挂载，返回 404；本地与课程各阶段已有的接口见对应篇章 |
 | 分享创建、按线程或凭证撤销 | 受保护 HTTP 未挂载；路径存在但方法未开放时返回 405 |
