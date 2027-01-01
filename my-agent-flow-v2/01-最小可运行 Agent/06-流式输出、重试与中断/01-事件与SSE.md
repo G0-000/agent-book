@@ -143,6 +143,48 @@ data: {"text": "你"}
 
 「正常结束」和「被用户中断」在 UI 上表现不同（后者通常要显示「已停止」）。让事件自己带这个位，前端不用猜「delta 少了是不是断了」。
 
+### 4.6 `def start(cls, prompt)` 里的 `cls` 是什么
+
+`cls` 就是**这个类本身**（`StreamEvent`），它是 `@classmethod` 自动传入的第一个参数——和普通方法自动传 `self` 是一回事，只是传的东西从「一个对象」换成了「类」。
+
+```python
+@dataclass(frozen=True)
+class StreamEvent:
+    event: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def start(cls, prompt: str) -> StreamEvent:
+        # cls == StreamEvent（谁调用就是谁；子类调用就是子类）
+        return cls("start", {"prompt": prompt})
+```
+
+| 对比 | 普通方法 `def f(self)` | 类方法 `def start(cls)` |
+|---|---|---|
+| 第一个参数 | `self` = **一个实例**（已经造好的对象） | `cls` = **类本身**（造对象的模板） |
+| 怎么调用 | `event.f(...)`，必须先有对象 | `StreamEvent.start(...)`，不用先有对象 |
+| 用途 | 读写这个对象自己的数据 | **当工厂**：造一个本类对象并返回 |
+
+所以 `StreamEvent.start("你好")` 等价于 `StreamEvent("start", {"prompt": "你好"})`。写 `start / delta / end / error` 这四个类方法，是为了得到四个「**命名构造器**」：比手写 `kind` 字符串更不容易拼错，字段名也固定，调用方（`run_stream`）一眼能看出自己发的是哪种事件。
+
+为什么写 `cls(...)` 而不是直接写 `StreamEvent(...)`：如果以后有人写 `class MyEvent(StreamEvent)`，那么 `MyEvent.start(...)` 得到的就是 `MyEvent` 对象；写死 `StreamEvent(...)` 的话，子类调用也会拿到父类对象，继承就失效了。
+
+验证：
+
+```bash
+cd AgentFlowBot/backend
+.venv/bin/python3.12 -c "
+from agentflowbot.runtime.events import StreamEvent
+e = StreamEvent.start('你好')
+print(type(e) is StreamEvent, e.event, e.data)
+
+class MyEvent(StreamEvent): pass
+print(type(MyEvent.start('x')) is MyEvent)   # True：cls 跟着调用者走
+"
+```
+
+期望：`True start {'prompt': '你好'}`，随后一行 `True`。
+
 ## 5. 自己动手验证
 
 ```bash
